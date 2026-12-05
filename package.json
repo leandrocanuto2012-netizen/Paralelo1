@@ -1,0 +1,1 @@
+{"description":"Rede Social ParaLelo — pacote inicial (placeholder) para o Render","engines":{"node":">=18"},"name":"paralelo1","private":true,"scripts":{"build":"echo \"placeholder: no build step\"","start":"node server.js"},"version":"0.1.0"}

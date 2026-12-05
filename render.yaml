@@ -1,0 +1,30 @@
+# Render — Rede Social ParaLelo
+#
+# Tipo: Web Service — só hospedagem.
+# O site vai ser um Web Service no Render, não um Static Site.
+#
+# ESTE ARQUIVO É UM PONTO DE PARTIDA, NÃO O DEPLOY FINAL.
+# O código completo do app (espaço Muse "rede-social-paralelo") NÃO pode
+# ser exportado como arquivos, por isso ainda não está neste repositório.
+# Hoje este render.yaml sobe apenas a página placeholder em public/.
+# Quando o código do app (Node/Next.js) for adicionado aqui, o Web Service
+# abaixo passa a rodar ele com os comandos de build/start.
+#
+# Variáveis de ambiente a configurar no painel do Render
+# (Environment → Add Environment Variable), com os valores do projeto
+# Supabase do ParaLelo — NUNCA coloque os valores reais neste arquivo:
+#   NEXT_PUBLIC_SUPABASE_URL
+#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+
+services:
+  - type: web
+    name: paralelo1
+    env: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
