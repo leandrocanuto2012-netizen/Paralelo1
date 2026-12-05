@@ -8,9 +8,12 @@ interface Props {
   memberships: string[];
   config: Acessibilidade;
   onAlternarMembership: (comunidade: string) => void;
+  // Assuntos de interesse marcados pela pessoa (salvos no perfil).
+  interesses: string[];
+  onAlternarInteresse: (assunto: string) => void;
 }
 
-export default function Explorar({ posts, memberships, config, onAlternarMembership }: Props) {
+export default function Explorar({ posts, memberships, config, onAlternarMembership, interesses, onAlternarInteresse }: Props) {
   const [busca, setBusca] = useState('');
 
   const termo = busca.trim().toLowerCase();
@@ -65,9 +68,10 @@ export default function Explorar({ posts, memberships, config, onAlternarMembers
 
       <div className="card">
         <h2>Comunidades</h2>
-        <p className="card-sub">Entre para acompanhar e participar. Você já participa de {memberships.length}.</p>
+        <p className="card-sub">Entre para acompanhar e participar. Você já participa de {memberships.length}. Marque com ★ os assuntos que são do seu interesse — o feed “Assuntos de interesse” mostra só posts sobre eles.</p>
         {COMUNIDADES.map((c) => {
           const participando = memberships.includes(c.nome);
+          const ehInteresse = interesses.includes(c.nome);
           return (
             <div key={c.nome} className="lista-item">
               <div className="avatar" aria-hidden="true" style={{ width: 44, height: 44, fontSize: '1rem' }}>
@@ -84,6 +88,15 @@ export default function Explorar({ posts, memberships, config, onAlternarMembers
                 aria-pressed={participando}
               >
                 {participando ? 'Participando ✓' : 'Entrar'}
+              </button>
+              <button
+                type="button"
+                className={`btn pequeno ${ehInteresse ? '' : 'secundario'}`}
+                onClick={() => onAlternarInteresse(c.nome)}
+                aria-pressed={ehInteresse}
+                aria-label={`Marcar ${c.nome} como assunto de interesse`}
+              >
+                {ehInteresse ? '★ Interesse' : '☆ Interesse'}
               </button>
               <button type="button" className="btn secundario pequeno" onClick={() => chamarWhatsApp(c.nome)}>
                 Chamar no WhatsApp

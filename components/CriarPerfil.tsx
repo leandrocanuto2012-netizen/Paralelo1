@@ -27,6 +27,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
       return;
     }
     onSalvar({
+      ...perfilInicial,
       nome: nome.trim(),
       usuario: usuario.trim() || '@leandro',
       bio: bio.trim(),

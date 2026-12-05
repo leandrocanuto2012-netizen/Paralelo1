@@ -26,6 +26,83 @@ export interface Escuta {
   parar: () => void;
 }
 
+type ConstrutorReconhecimento = new () => {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+function obterConstrutor(): ConstrutorReconhecimento | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const w = window as unknown as Record<string, unknown>;
+  return (w.SpeechRecognition || w.webkitSpeechRecognition) as ConstrutorReconhecimento | undefined;
+}
+
+// Ouve UMA frase (pt-BR) e devolve a transcrição. Para o ParaFala:
+// a pessoa fala um comando e o app responde. Não reinicia sozinho.
+export function ouvirUmaVez(callbacks: {
+  onTexto: (texto: string) => void;
+  onErro?: (motivo: string) => void;
+  onFim?: () => void;
+}): Escuta | null {
+  const Construtor = obterConstrutor();
+  if (!Construtor) {
+    callbacks.onErro?.('nao-suportado');
+    return null;
+  }
+  let parado = false;
+  let rec: InstanceType<ConstrutorReconhecimento>;
+  try {
+    rec = new Construtor();
+  } catch {
+    callbacks.onErro?.('nao-iniciou');
+    return null;
+  }
+  rec.lang = 'pt-BR';
+  rec.continuous = false;
+  rec.interimResults = false;
+  rec.onresult = (e) => {
+    try {
+      const texto = e.results[0][0].transcript || '';
+      if (texto.trim()) callbacks.onTexto(texto);
+    } catch {
+      /* ignora */
+    }
+  };
+  rec.onerror = (e) => {
+    if (!parado) callbacks.onErro?.(e?.error || 'erro');
+  };
+  rec.onend = () => {
+    callbacks.onFim?.();
+  };
+  try {
+    rec.start();
+  } catch {
+    callbacks.onErro?.('nao-iniciou');
+    return null;
+  }
+  return {
+    parar: () => {
+      parado = true;
+      try {
+        rec.stop();
+      } catch {
+        try {
+          rec.abort();
+        } catch {
+          /* ignora */
+        }
+      }
+    },
+  };
+}
+
 // Começa a ouvir o microfone (pt-BR). Chama onModo quando detecta uma
 // modalidade, onTexto com a transcrição, onErro quando não dá para ouvir.
 export function iniciarEscuta(callbacks: {

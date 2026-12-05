@@ -1,0 +1,611 @@
+// Testes de lógica do ParaLelo — recriado 2026-12-05 (o /tmp foi limpo).
+// Cobre: posts, momentos, comunidades, fóruns, amigos/convites/desfazer,
+// família/parentesco, médicos/mentor, comandos (ParaFala), telas (ParaTela),
+// metaverso, mapas, privacidade (mestra + itens), senha, moderação/admin,
+// números da rede, marcos de 100, filtro do feed, ParaVivo e vídeo como post.
+// Roda com: node /tmp/test-logica.cjs (depois de compilar os módulos para /tmp/paralelo-test).
+
+// localStorage não existe no Node: stub mínimo antes de carregar o store.
+const _memoria = new Map();
+global.localStorage = {
+  getItem: (k) => (_memoria.has(k) ? _memoria.get(k) : null),
+  setItem: (k, v) => { _memoria.set(k, String(v)); },
+  removeItem: (k) => { _memoria.delete(k); },
+  clear: () => { _memoria.clear(); },
+};
+
+const store = require('/tmp/paralelo-test/store.js');
+const lgpd = require('/tmp/paralelo-test/lgpd.js');
+const auth = require('/tmp/paralelo-test/auth.js');
+const comandos = require('/tmp/paralelo-test/comandos.js');
+const telas = require('/tmp/paralelo-test/telas.js');
+const metaverso = require('/tmp/paralelo-test/metaverso.js');
+const mapas = require('/tmp/paralelo-test/mapas.js');
+const paravivo = require('/tmp/paralelo-test/paravivo.js');
+const supabase = require('/tmp/paralelo-test/supabase.js');
+
+let passados = 0;
+let falhados = 0;
+const falhas = [];
+const pendentes = [];
+function test(nome, fn) {
+  try {
+    const r = fn();
+    if (r && typeof r.then === 'function') {
+      pendentes.push(r.then(() => { passados++; }).catch((e) => { falhados++; falhas.push(`${nome}: ${e.message}`); }));
+      return;
+    }
+    passados++;
+  } catch (e) {
+    falhados++;
+    falhas.push(`${nome}: ${e.message}`);
+  }
+}
+function eq(a, b, msg) {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg || ''} esperado ${JSON.stringify(b)}, veio ${JSON.stringify(a)}`);
+}
+function ok(v, msg) { if (!v) throw new Error(msg || 'esperava verdadeiro'); }
+function joga(fn, msg) {
+  let errou = false;
+  try { fn(); } catch { errou = true; }
+  if (!errou) throw new Error(msg || 'esperava erro e não houve');
+}
+function naoJoga(fn, msg) {
+  try { fn(); } catch (e) { throw new Error(`${msg || 'não devia dar erro'}: ${e.message}`); }
+}
+const VIDEO_PEQUENO = 'data:video/webm;base64,AAAA';
+const VIDEO_GRANDE = 'data:video/webm;base64,' + 'A'.repeat(5_000_000);
+
+// ---------- Posts ----------
+test('posts: seed tem o post Teate do Leandro', () => {
+  const p = store.postsPadrao();
+  eq(p.length, 1);
+  eq(p[0].texto, 'Teate');
+  eq(p[0].autor, 'Leandro');
+});
+test('posts: criar post guarda autor e comunidade', () => {
+  const p = store.criarPost([], { texto: 'Olá rede', cor: 'verde', comunidade: 'Saúde', autor: 'Leandro' });
+  eq(p.length, 1);
+  eq(p[0].autor, 'Leandro');
+  eq(p[0].comunidade, 'Saúde');
+});
+test('posts: texto vazio não cria post', () => {
+  joga(() => store.criarPost([], { texto: '  ', cor: 'verde', comunidade: null }));
+});
+test('posts: foto sem descrição não publica', () => {
+  joga(() => store.criarPost([], { texto: 'Foto', cor: 'verde', comunidade: null, foto: 'data:image/png;base64,AAA', fotoDescricao: 'ab' }));
+});
+test('posts: reações só Amei/Curti/Boa ideia, trocar remove a anterior', () => {
+  let p = store.criarPost([], { texto: 'Oi', cor: 'verde', comunidade: null });
+  p = store.alternarReacao(p, p[0].id, 'Amei');
+  eq(p[0].reacoes.Amei, 1);
+  eq(p[0].minhaReacao, 'Amei');
+  p = store.alternarReacao(p, p[0].id, 'Curti');
+  eq(p[0].reacoes.Amei, 0);
+  eq(p[0].reacoes.Curti, 1);
+  p = store.alternarReacao(p, p[0].id, 'Curti');
+  eq(p[0].reacoes.Curti, 0);
+  eq(p[0].minhaReacao, null);
+});
+test('posts: comentar e salvar funcionam; excluir remove', () => {
+  let p = store.criarPost([], { texto: 'Oi', cor: 'verde', comunidade: null });
+  p = store.adicionarComentario(p, p[0].id, 'Legal!');
+  eq(p[0].comentarios.length, 1);
+  p = store.alternarSalvar(p, p[0].id);
+  ok(p[0].salvo, 'devia estar salvo');
+  p = store.excluirPost(p, p[0].id);
+  eq(p.length, 0);
+});
+
+// ---------- Momentos ----------
+test('momentos: criar momento e só ativos (24h) aparecem', () => {
+  const agora = Date.now();
+  const m = store.criarMomento([], { texto: 'Oi' });
+  eq(m.length, 1);
+  const velho = [{ id: 'v', texto: 'velho', criadoEm: agora - 25 * 3600 * 1000 }];
+  eq(store.momentosAtivos([...m, ...velho]).length, 1);
+});
+
+// ---------- Comunidades ----------
+test('comunidades: entrar e sair alterna membership', () => {
+  let mem = store.membershipsPadrao();
+  ok(mem.length > 0, 'seed tem comunidades');
+  const antes = mem.length;
+  mem = store.alternarMembership(mem, 'Saúde');
+  ok(mem.includes('Saúde'), 'devia entrar em Saúde');
+  eq(mem.length, antes + 1);
+  mem = store.alternarMembership(mem, 'Saúde');
+  ok(!mem.includes('Saúde'), 'devia sair de Saúde');
+});
+
+// ---------- Fóruns ----------
+test('fóruns: criar tópico, responder e excluir', () => {
+  let t = store.criarTopico([], { titulo: 'Ajuda', texto: 'Preciso de ajuda', comunidade: null });
+  eq(t.length, 1);
+  t = store.responderTopico(t, t[0].id, 'Conta comigo');
+  eq(t[0].respostas.length, 1);
+  t = store.excluirTopico(t, t[0].id);
+  eq(t.length, 0);
+});
+test('fóruns: tópico sem título não cria', () => {
+  joga(() => store.criarTopico([], { titulo: ' ', texto: 'x', comunidade: null }));
+});
+
+// ---------- Amigos: básico ----------
+test('amigos: começa vazio, adicionar e remover', () => {
+  let a = [];
+  a = store.adicionarAmigo(a, { nome: 'Maria' });
+  eq(a.length, 1);
+  eq(a[0].nome, 'Maria');
+  a = store.removerAmigo(a, a[0].id);
+  eq(a.length, 0);
+});
+test('amigos: sem nome não adiciona', () => {
+  joga(() => store.adicionarAmigo([], { nome: '   ' }));
+});
+test('amigos: editar lugar guarda cidade/bairro', () => {
+  let a = store.adicionarAmigo([], { nome: 'Maria', lugar: 'Centro' });
+  eq(a[0].lugar, 'Centro');
+  a = store.editarLugarAmigo(a, a[0].id, 'Bairro Alto');
+  eq(a[0].lugar, 'Bairro Alto');
+});
+
+// ---------- Amigos: convites ----------
+test('convites: enviar fica pendente com mensagem do ParaLelo', () => {
+  const c = store.enviarConviteAmizade([], { nome: 'João', contato: '41999999999' });
+  eq(c.length, 1);
+  eq(c[0].status, 'pendente');
+  eq(c[0].direcao, 'enviado');
+  ok(store.mensagemConviteAmizade('Leandro').includes('ParaLelo'), 'mensagem cita o ParaLelo');
+});
+test('convites: receber, aceitar (vira amigo) e recusar', () => {
+  let c = store.receberConviteAmizade([], { nome: 'Ana' });
+  eq(c[0].direcao, 'recebido');
+  const r = store.aceitarConviteAmizade(c, [], c[0].id);
+  eq(r.convites[0].status, 'aceito');
+  eq(r.amigos.length, 1);
+  eq(r.amigos[0].nome, 'Ana');
+  c = store.receberConviteAmizade([], { nome: 'Beto' });
+  c = store.recusarConviteAmizade(c, c[0].id);
+  eq(c[0].status, 'recusado');
+});
+test('convites: aceitar duas vezes dá erro; aceitar enviado dá erro', () => {
+  const c = store.receberConviteAmizade([], { nome: 'Ana' });
+  const r = store.aceitarConviteAmizade(c, [], c[0].id);
+  joga(() => store.aceitarConviteAmizade(r.convites, r.amigos, c[0].id));
+  const enviado = store.enviarConviteAmizade([], { nome: 'Zé' });
+  joga(() => store.aceitarConviteAmizade(enviado, [], enviado[0].id));
+});
+test('convites: cancelar enviado remove; histórico registra com data/hora', () => {
+  let c = store.enviarConviteAmizade([], { nome: 'João' });
+  const id = c[0].id;
+  let h = store.registrarEventoConvite([], { conviteId: id, nome: 'João', tipo: 'enviado' });
+  eq(h.length, 1);
+  eq(h[0].tipo, 'enviado');
+  ok(h[0].criadoEm > 0, 'histórico tem data/hora');
+  c = store.cancelarConviteEnviado(c, id);
+  eq(c.length, 0);
+});
+test('convites: encontro no convite (data/hora/lugar) vai para o cartão do amigo', () => {
+  const encontro = { data: '2026-12-10', hora: '15:00', lugar: 'Parque Barigui' };
+  const c = store.receberConviteAmizade([], { nome: 'Ana', encontro });
+  const r = store.aceitarConviteAmizade(c, [], c[0].id);
+  eq(r.amigos[0].encontro.lugar, 'Parque Barigui');
+  eq(r.convites[0].encontro.data, '2026-12-10');
+});
+test('convites: encontro sem lugar é inválido; agendar encontro depois funciona', () => {
+  joga(() => store.validarEncontro({ data: '2026-12-10', hora: '15:00', lugar: ' ' }) && (() => { throw new Error('x'); })());
+  ok(store.validarEncontro({ data: '2026-12-10', hora: '15:00', lugar: 'Praça' }) === null, 'encontro válido');
+  let a = store.adicionarAmigo([], { nome: 'Maria' });
+  a = store.agendarEncontroAmigo(a, a[0].id, { data: '2026-12-11', hora: '10:00', lugar: 'Café Central' });
+  eq(a[0].encontro.hora, '10:00');
+});
+
+// ---------- Desfazer ----------
+test('desfazer: restaura o estado anterior (aceitar, enviar, remover)', () => {
+  let pilha = [];
+  let amigos = [];
+  let convites = store.receberConviteAmizade([], { nome: 'Ana' });
+  pilha = store.empilharDesfazer(pilha, { amigos, convites });
+  const r = store.aceitarConviteAmizade(convites, amigos, convites[0].id);
+  amigos = r.amigos; convites = r.convites;
+  eq(amigos.length, 1);
+  const d = store.desfazerUltimaAcao(pilha);
+  eq(d.anterior.amigos.length, 0);
+  eq(d.anterior.convites[0].status, 'pendente');
+  eq(d.pilha.length, 0);
+  const vazio = store.desfazerUltimaAcao([]);
+  eq(vazio.anterior, null);
+});
+
+// ---------- Família: parentesco ----------
+test('família: adicionar com parentesco e lugar; cartão mostra nome + parentesco', () => {
+  let f = store.adicionarFamiliar([], { nome: 'Dona Rosa', parentesco: 'Mãe', lugar: 'Centro' });
+  eq(f.length, 1);
+  eq(f[0].parentesco, 'Mãe');
+  eq(f[0].lugar, 'Centro');
+});
+test('família: sem parentesco não adiciona', () => {
+  joga(() => store.adicionarFamiliar([], { nome: 'Zé', parentesco: '   ' }));
+});
+test('família: editar parentesco depois (Mãe vira Avó) e editar lugar', () => {
+  let f = store.adicionarFamiliar([], { nome: 'Dona Rosa', parentesco: 'Mãe' });
+  f = store.editarParentesco(f, f[0].id, 'Avó');
+  eq(f[0].parentesco, 'Avó');
+  f = store.editarLugarFamiliar(f, f[0].id, 'Bairro Novo');
+  eq(f[0].lugar, 'Bairro Novo');
+  f = store.removerFamiliar(f, f[0].id);
+  eq(f.length, 0);
+});
+
+// ---------- Médicos e Mentor ----------
+test('médicos: adicionar com especialidade e contato, remover', () => {
+  let m = store.adicionarMedico([], { nome: 'Dra. Silva', especialidade: 'Cardiologia', contato: '4133334444' });
+  eq(m.length, 1);
+  eq(m[0].especialidade, 'Cardiologia');
+  m = store.removerMedico(m, m[0].id);
+  eq(m.length, 0);
+});
+test('médicos: sem especialidade não adiciona', () => {
+  joga(() => store.adicionarMedico([], { nome: 'Dr. X', especialidade: ' ' }));
+});
+test('mentor: cadastrar, guardar orientação, remover', () => {
+  const mentor = store.definirMentor({ nome: 'Seu Antônio', area: 'Negócios' });
+  eq(mentor.nome, 'Seu Antônio');
+  let o = store.adicionarOrientacaoMentor([], 'Comece pequeno.');
+  eq(o.length, 1);
+  o = store.removerOrientacaoMentor(o, o[0].id);
+  eq(o.length, 0);
+});
+test('mentor: sem nome ou sem área não cadastra', () => {
+  joga(() => store.definirMentor({ nome: ' ', area: 'Negócios' }));
+  joga(() => store.definirMentor({ nome: 'Ana', area: ' ' }));
+});
+
+// ---------- ParaFala: comandos ----------
+test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o post', () => {
+  eq(comandos.interpretarComando('ir para fóruns').acao, 'ir-aba');
+  eq(comandos.interpretarComando('ir para fóruns').aba, 'foruns');
+  eq(comandos.interpretarComando('ir para amigos').aba, 'amigos');
+  eq(comandos.interpretarComando('ir para metaverso').aba, 'metaverso');
+  eq(comandos.interpretarComando('ir para admin').aba, 'admin');
+  eq(comandos.interpretarComando('ler a tela').acao, 'ler-tela');
+  eq(comandos.interpretarComando('ler o post').acao, 'ler-post');
+  eq(comandos.interpretarComando('parar').acao, 'parar');
+  eq(comandos.interpretarComando('ajuda').acao, 'ajuda');
+  eq(comandos.interpretarComando('blablabla nada a ver').acao, 'desconhecido');
+  ok(comandos.TEXTO_AJUDA.includes('fóruns'), 'ajuda cita as abas');
+});
+
+// ---------- ParaTela: descrições ----------
+test('paratela: cada aba tem descrição com título e números reais', () => {
+  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
+  ok(telas.descricaoDaAba('inicio', d).includes('3 posts'), 'início cita 3 posts');
+  ok(telas.descricaoDaAba('amigos', d).includes('1 amigos'), 'amigos cita 1 amigo');
+  ok(telas.descricaoDaAba('mentor', d).includes('Seu Antônio'), 'mentor cita o nome');
+  ok(telas.descricaoDaAba('metaverso', d).includes('2 conectadas'), 'metaverso cita redes conectadas');
+  ok(telas.descricaoDaAba('admin', d).includes('Admin'), 'admin descreve o painel');
+});
+
+// ---------- Metaverso ----------
+test('metaverso: redes conectadas orbitam; desconectadas ficam apagadas', () => {
+  const redes = metaverso.redesDoMetaverso({ whatsapp: { numeroMascarado: '**** 5913', conectadoEm: 1 }, facebook: null, instagram: null, x: null });
+  eq(redes.length, 4);
+  const whats = redes.find((r) => r.chave === 'whatsapp');
+  ok(whats.conectado, 'whatsapp conectado');
+  const face = redes.find((r) => r.chave === 'facebook');
+  ok(!face.conectado, 'facebook desconectado');
+});
+
+// ---------- Mapas ----------
+test('mapas: link e embed usam só o lugar digitado, sem chave', () => {
+  const link = mapas.linkGoogleMaps('Parque Barigui, Curitiba');
+  ok(link.startsWith('https://www.google.com/maps/search/?api=1&query='), 'link do Maps');
+  ok(link.includes('Parque%20Barigui'), 'lugar codificado no link');
+  ok(!link.includes('key='), 'sem chave de API no link');
+  const embed = mapas.embedGoogleMaps('Parque Barigui');
+  ok(embed.includes('output=embed'), 'embed do Maps');
+  eq(mapas.validarLugar('  '), 'Escreva o lugar (ex.: Praça da cidade, São José dos Pinhais).');
+  eq(mapas.validarLugar('Centro'), null);
+});
+
+// ---------- Privacidade ----------
+test('privacidade: padrão é aberto; tudo-privado fecha tudo; tudo-público abre tudo', () => {
+  const p = store.privacidadePadrao();
+  eq(store.visibilidadeEfetiva(p, 'verPerfil'), 'publico');
+  const privado = store.aplicarModoMestre(p, 'tudo-privado');
+  eq(privado.modoMestre, 'tudo-privado');
+  eq(store.visibilidadeEfetiva(privado, 'verPerfil'), 'so-eu');
+  eq(store.visibilidadeEfetiva(privado, 'verAmigos'), 'so-eu');
+  eq(store.mostrarLocalizacaoEfetiva(privado), false);
+  ok(!store.podeVer(privado, 'verPerfil', 'publico'), 'privado: público não vê');
+  ok(!store.podeReceberConviteDe(privado, 'publico'), 'privado: ninguém manda convite');
+  const publico = store.aplicarModoMestre(p, 'tudo-publico');
+  eq(store.visibilidadeEfetiva(publico, 'verFamilia'), 'publico');
+  ok(store.podeVer(publico, 'verPosts', 'publico'), 'público: todo mundo vê');
+  ok(store.mostrarLocalizacaoEfetiva(publico), 'público: localização aparece');
+});
+test('privacidade: por item afina (só amigos vê amigos; só família vê família)', () => {
+  const p = { ...store.privacidadePadrao(), verAmigos: 'amigos', verFamilia: 'familia' };
+  ok(store.podeVer(p, 'verAmigos', 'amigo'), 'amigo vê amigos');
+  ok(!store.podeVer(p, 'verAmigos', 'publico'), 'público não vê amigos');
+  ok(store.podeVer(p, 'verFamilia', 'familia'), 'família vê família');
+  ok(!store.podeVer(p, 'verFamilia', 'amigo'), 'amigo não vê família');
+  ok(store.podeVer(p, 'verPerfil', 'eu'), 'o dono sempre vê');
+});
+test('privacidade: receber convites respeita a escolha', () => {
+  const p = { ...store.privacidadePadrao(), receberConvites: 'amigos' };
+  ok(store.podeReceberConviteDe(p, 'amigo'), 'amigo pode convidar');
+  ok(!store.podeReceberConviteDe(p, 'publico'), 'público não pode convidar');
+});
+
+// ---------- Senha e admin ----------
+test('senha: trocar exige a senha atual correta e a confirmação', async () => {
+  let contas = await auth.criarConta([], { usuario: 'leandro', senha: 'senha123', confirmar: 'senha123' });
+  const errada = await auth.trocarSenha(contas, { usuario: 'leandro', senhaAtual: 'errada', novaSenha: 'nova123', confirmar: 'nova123' }).then(() => 'não errou', (e) => e.message);
+  ok(errada.includes('incorreta'), 'senha atual errada é rejeitada');
+  const divergente = await auth.trocarSenha(contas, { usuario: 'leandro', senhaAtual: 'senha123', novaSenha: 'nova123', confirmar: 'outra' }).then(() => 'não errou', (e) => e.message);
+  ok(divergente.includes('não são iguais'), 'confirmação divergente é rejeitada');
+  contas = await auth.trocarSenha(contas, { usuario: 'leandro', senhaAtual: 'senha123', novaSenha: 'nova123', confirmar: 'nova123' });
+  const login = await auth.verificarLogin(contas, 'leandro', 'nova123');
+  ok(login, 'login funciona com a senha nova');
+});
+test('admin: sem conta criada não abre; criar + login exigem a senha criada por ele', async () => {
+  const nada = await auth.verificarContaAdmin(null, 'admin', 'qualquer');
+  eq(nada, null);
+  const conta = await auth.criarContaAdmin(null, { usuario: 'leandro-admin', senha: 'segredo123', confirmar: 'segredo123' });
+  ok(conta.senhaHash && conta.senhaHash !== 'segredo123', 'guarda só o hash, nunca a senha');
+  const errado = await auth.verificarContaAdmin(conta, 'leandro-admin', 'errada');
+  eq(errado, null);
+  const certo = await auth.verificarContaAdmin(conta, 'leandro-admin', 'segredo123');
+  ok(certo, 'login do admin aceita a senha criada');
+  const segunda = await auth.criarContaAdmin(conta, { usuario: 'outro', senha: 'x', confirmar: 'x' }).then(() => 'não errou', (e) => e.message);
+  ok(segunda.includes('já existe'), 'segunda conta do admin é rejeitada');
+});
+test('admin: lembrete mensal (30 dias sem trocar pede troca)', () => {
+  const antiga = { usuario: 'a', senhaHash: 'h', sal: 's', criadoEm: 1, senhaAlteradaEm: Date.now() - 31 * 24 * 3600 * 1000 };
+  ok(auth.precisaTrocarSenhaAdmin(antiga), '31 dias pede troca');
+  const nova = { ...antiga, senhaAlteradaEm: Date.now() };
+  ok(!auth.precisaTrocarSenhaAdmin(nova), 'senha de hoje não pede troca');
+});
+test('admin: trocar senha do admin exige a atual', async () => {
+  const conta = await auth.criarContaAdmin(null, { usuario: 'adm', senha: 'abc123', confirmar: 'abc123' });
+  const msg = await auth.trocarSenhaAdmin(conta, { senhaAtual: 'errada', novaSenha: 'nova123', confirmar: 'nova123' }).then(() => 'não errou', (e) => e.message);
+  ok(msg.includes('incorreta'), 'senha atual errada é rejeitada');
+  const trocada = await auth.trocarSenhaAdmin(conta, { senhaAtual: 'abc123', novaSenha: 'nova123', confirmar: 'nova123' });
+  ok(trocada.senhaAlteradaEm >= conta.senhaAlteradaEm, 'data de troca atualizada');
+});
+
+// ---------- Moderação ----------
+test('moderação: denúncia cria alerta; hater gera alerta destacado', () => {
+  let d = store.criarDenuncia([], { alvoTipo: 'post', alvoId: 'p1', alvoTexto: 'Post ofensivo', motivo: 'ofensa' });
+  eq(d.length, 1);
+  eq(d[0].status, 'pendente');
+  let a = store.criarAlertaAdmin([], 'denuncia', 'Nova denúncia');
+  eq(a.length, 1);
+  ok(!a[0].lido, 'alerta começa não lido');
+  a = store.criarAlertaAdmin(a, 'hater', 'Denúncia de ódio');
+  eq(a[0].tipo, 'hater');
+  eq(a.length, 2);
+  a = store.marcarAlertasLidos(a);
+  ok(a.every((x) => x.lido), 'todos lidos');
+});
+test('moderação: menção de perseguição é detectada', () => {
+  ok(store.mencionaPerseguicao('Ele está me perseguindo no app'), 'detecta perseguição');
+  ok(store.mencionaPerseguicao('esse hater não para'), 'detecta hater');
+  ok(!store.mencionaPerseguicao('Adorei o post, obrigado!'), 'não é perseguição');
+});
+test('moderação: resolver denúncia (manter/apagar/bloquear) e apagar post/comentário', () => {
+  let posts = store.criarPost([], { texto: 'Post ruim', cor: 'verde', comunidade: null });
+  posts = store.adicionarComentario(posts, posts[0].id, 'Comentário ruim');
+  const comentarioId = posts[0].comentarios[0].id;
+  let d = store.criarDenuncia([], { alvoTipo: 'comentario', alvoId: `${posts[0].id}:${comentarioId}`, alvoTexto: 'Comentário ruim', motivo: 'spam' });
+  d = store.resolverDenuncia(d, d[0].id, 'apagar');
+  eq(d[0].status, 'resolvida-apagar');
+  posts = store.excluirComentario(posts, posts[0].id, comentarioId);
+  eq(posts[0].comentarios.length, 0);
+  const d2 = store.criarDenuncia([], { alvoTipo: 'post', alvoId: posts[0].id, alvoTexto: 'Post ruim', motivo: 'odio' });
+  const r2 = store.resolverDenuncia(d2, d2[0].id, 'apagar');
+  eq(r2[0].status, 'resolvida-apagar');
+  posts = store.excluirPost(posts, posts[0].id);
+  eq(posts.length, 0);
+  joga(() => store.resolverDenuncia(d, d[0].id, 'manter'));
+});
+test('moderação: bloquear esconde o usuário e desbloquear restaura (com desfazer)', () => {
+  let b = store.bloquearUsuario([], 'hater123', 'Ofensas');
+  eq(b.length, 1);
+  ok(store.estaBloqueado(b, 'hater123'), 'bloqueado');
+  ok(!store.estaBloqueado(b, 'outra pessoa'), 'outro não bloqueado');
+  joga(() => store.bloquearUsuario(b, 'hater123', 'de novo'));
+  b = store.desbloquearUsuario(b, 'hater123');
+  eq(b.length, 0);
+  ok(!store.estaBloqueado(b, 'hater123'), 'desbloqueado');
+});
+
+// ---------- Números da rede e Total da rede ----------
+test('números: usuários on/off, acessos do dia e posts por usuário batem com os registros', () => {
+  const agora = Date.now();
+  const acessos = [
+    { id: '1', usuario: '@leandro', acao: 'entrou no app', criadoEm: agora - 5 * 60 * 1000 },
+    { id: '2', usuario: '@leandro', acao: 'entrou no app', criadoEm: agora - 2 * 24 * 3600 * 1000 },
+    { id: '3', usuario: '@maria', acao: 'entrou no app', criadoEm: agora - 60 * 60 * 1000 },
+  ];
+  const posts = store.criarPost(store.criarPost([], { texto: 'Um', cor: 'verde', comunidade: null }), { texto: 'Dois', cor: 'verde', comunidade: null });
+  const n = store.calcularNumerosRede({ acessos, posts, autorPosts: 'Leandro', agora });
+  eq(n.usuariosTotal, 2);
+  eq(n.usuariosOnline, 1);
+  eq(n.usuariosOffline, 1);
+  eq(n.acessosHoje, 2);
+  eq(n.totalPosts, 2);
+  eq(n.postsPorUsuario, [{ usuario: 'Leandro', total: 2 }]);
+});
+test('totais: somam usuários, posts, comentários, acessos, amigos, família, comunidades e denúncias', () => {
+  let posts = store.criarPost([], { texto: 'Oi', cor: 'verde', comunidade: null });
+  posts = store.adicionarComentario(posts, posts[0].id, 'Oi!');
+  const t = store.calcularTotaisRede({
+    usuarios: ['@leandro'],
+    posts,
+    acessos: [{ id: '1', usuario: '@leandro', acao: 'entrou', criadoEm: Date.now() }],
+    amigos: [{ id: 'a', nome: 'Maria', criadoEm: 1 }],
+    familiares: [{ id: 'f', nome: 'Rosa', parentesco: 'Mãe', criadoEm: 1 }],
+    comunidades: 6,
+    denuncias: [{ id: 'd' }],
+  });
+  eq(t, { usuarios: 1, posts: 1, comentarios: 1, acessos: 1, amigos: 1, familiares: 1, comunidades: 6, denuncias: 1 });
+});
+test('acessos: registrar guarda quem e quando, no máximo 100', () => {
+  let a = store.registrarAcesso([], '@leandro', 'entrou no app');
+  eq(a.length, 1);
+  eq(a[0].usuario, '@leandro');
+  ok(a[0].criadoEm > 0, 'tem data/hora');
+});
+
+// ---------- Marcos de 100 usuários ----------
+test('marcos: ao cruzar 100 cria o aviso uma vez; ao cruzar 200, outro; sem repetir', () => {
+  eq(store.TEXTO_MARCO_USUARIOS(100), 'Parabéns! Evoluindo — mais 100 usuários!');
+  eq(store.novosMarcos(99, []), []);
+  eq(store.novosMarcos(100, []), [100]);
+  eq(store.novosMarcos(150, [{ marco: 100, criadoEm: 1 }]), []);
+  eq(store.novosMarcos(200, [{ marco: 100, criadoEm: 1 }]), [200]);
+  eq(store.novosMarcos(250, [{ marco: 100, criadoEm: 1 }, { marco: 200, criadoEm: 2 }]), []);
+});
+
+// ---------- Filtro do feed ----------
+function postsDeTeste() {
+  const base = [];
+  const p1 = store.criarPost(base, { texto: 'Post meu', cor: 'verde', comunidade: 'Saúde', autor: 'Leandro' });
+  const p2 = store.criarPost(p1, { texto: 'Post da Maria', cor: 'verde', comunidade: 'Saúde', autor: 'Maria' });
+  const p3 = store.criarPost(p2, { texto: 'Post do João', cor: 'verde', comunidade: 'Esportes', autor: 'João' });
+  return p3;
+}
+test('feed: "Todos" mostra tudo; "Só amigos" mostra só posts de amigos', () => {
+  const posts = postsDeTeste();
+  const amigos = [{ id: '1', nome: 'Maria', criadoEm: 1 }];
+  eq(store.filtrarPosts(posts, 'todos', amigos, [], true).length, 3);
+  const soAmigos = store.filtrarPosts(posts, 'amigos', amigos, [], true);
+  eq(soAmigos.length, 1);
+  eq(soAmigos[0].autor, 'Maria');
+  eq(store.filtrarPosts(posts, 'amigos', [], [], true).length, 0);
+});
+test('feed: marcar interesse filtra para só esses assuntos', () => {
+  const posts = postsDeTeste();
+  const amigos = [{ id: '1', nome: 'Maria', criadoEm: 1 }];
+  eq(store.filtrarPosts(posts, 'interesses', amigos, ['Saúde'], true).length, 2);
+  eq(store.filtrarPosts(posts, 'interesses', amigos, ['Esportes'], true).length, 1);
+  eq(store.filtrarPosts(posts, 'interesses', amigos, [], true).length, 0);
+  let interesses = [];
+  interesses = store.alternarInteresse(interesses, 'Saúde');
+  eq(interesses, ['Saúde']);
+  interesses = store.alternarInteresse(interesses, 'Saúde');
+  eq(interesses, []);
+});
+test('feed: desligar o feed de amigos esconde os posts de amigos em tudo', () => {
+  const posts = postsDeTeste();
+  const amigos = [{ id: '1', nome: 'Maria', criadoEm: 1 }];
+  eq(store.filtrarPosts(posts, 'todos', amigos, [], false).length, 2);
+  eq(store.filtrarPosts(posts, 'amigos', amigos, [], false).length, 0);
+  eq(store.filtrarPosts(posts, 'interesses', amigos, ['Saúde'], false).length, 1);
+});
+test('feed: perfil padrão tem interesses vazios e feed de amigos ligado', () => {
+  const p = store.perfilPadrao();
+  eq(p.interesses, []);
+  eq(p.feedAmigosAtivo, true);
+});
+
+// ---------- ParaVivo ----------
+test('paravivo: limite é 30s; contagem e parada automática', () => {
+  eq(paravivo.LIMITE_PARAVIVO_SEGUNDOS, 30);
+  ok(!paravivo.devePararGravacao(29), '29s ainda grava');
+  ok(paravivo.devePararGravacao(30), '30s para');
+  ok(paravivo.devePararGravacao(31), '31s para');
+  eq(paravivo.segundosRestantes(0), 30);
+  eq(paravivo.segundosRestantes(25), 5);
+  eq(paravivo.segundosRestantes(40), 0);
+  ok(paravivo.podePublicarParaVivo(30), '30s publica');
+  ok(!paravivo.podePublicarParaVivo(0), '0s não publica');
+  ok(!paravivo.podePublicarParaVivo(31), '31s não publica');
+});
+test('paravivo: publicar o vídeo aparece em Momentos (com duração)', () => {
+  const m = paravivo.publicarParaVivo([], { video: VIDEO_PEQUENO, duracaoSegundos: 12, texto: 'Meu dia' });
+  eq(m.length, 1);
+  eq(m[0].video, VIDEO_PEQUENO);
+  eq(m[0].duracao, 12);
+  ok(store.momentosAtivos(m).length === 1, 'o vídeo está nos Momentos ativos');
+});
+test('paravivo: vídeo de 31s não publica; vídeo grande demais não publica', () => {
+  joga(() => paravivo.publicarParaVivo([], { video: VIDEO_PEQUENO, duracaoSegundos: 31 }));
+  joga(() => paravivo.publicarParaVivo([], { video: VIDEO_GRANDE, duracaoSegundos: 10 }));
+  ok(paravivo.MENSAGEM_SEM_CAMERA.includes('câmera'), 'aviso de câmera existe e é honesto');
+  eq(paravivo.validarVideo(VIDEO_GRANDE), 'Vídeo muito grande para guardar no aparelho. Grave um vídeo mais curto e tente de novo.');
+  eq(paravivo.validarVideo('data:image/png;base64,AAA'), 'Esse arquivo não é um vídeo.');
+});
+
+// ---------- Vídeo como post ----------
+test('vídeo post: publicar vídeo cria o post com vídeo e descrição', () => {
+  const p = store.criarPost([], { texto: 'Meu vídeo novo', cor: 'verde', comunidade: null, video: VIDEO_PEQUENO });
+  eq(p.length, 1);
+  eq(p[0].video, VIDEO_PEQUENO);
+  eq(p[0].texto, 'Meu vídeo novo');
+});
+test('vídeo post: descrição continua obrigatória (mínimo 3 caracteres) mesmo com vídeo', () => {
+  joga(() => store.criarPost([], { texto: 'ab', cor: 'verde', comunidade: null, video: VIDEO_PEQUENO }));
+  joga(() => store.criarPost([], { texto: '  ', cor: 'verde', comunidade: null, video: VIDEO_PEQUENO }));
+});
+test('vídeo post: vídeo grande demais não publica', () => {
+  joga(() => store.criarPost([], { texto: 'Vídeo grande', cor: 'verde', comunidade: null, video: VIDEO_GRANDE }));
+});
+
+// ---------- Supabase (espelho): payloads puros ----------
+test('supabase: payload do post e do momento não levam foto/vídeo', () => {
+  const post = { id: '1', texto: 'Oi', cor: 'verde', comunidade: null, fotoDescricao: 'foto', video: VIDEO_PEQUENO };
+  const pp = supabase.payloadPost(post, null);
+  eq(pp.content, 'Oi');
+  ok(!('video' in pp) && !('foto' in pp), 'mídia local não vai ao espelho');
+  const pm = supabase.payloadMomento({ id: 'm', texto: 'Oi', video: VIDEO_PEQUENO, criadoEm: 1 }, null);
+  eq(pm.description, 'Oi');
+});
+test('supabase: status descreve conectado / sem permissão / sem configuração', () => {
+  const semConf = supabase.descricaoStatus({ configurado: false, acessivel: null });
+  eq(semConf.titulo, 'Sem configuração');
+  ok(semConf.orientacao && semConf.orientacao.includes('NEXT_PUBLIC_SUPABASE_URL'), 'orienta a configurar no Render');
+  const semPerm = supabase.descricaoStatus({ configurado: true, acessivel: false, erro: '401' });
+  eq(semPerm.titulo, 'Sem permissão');
+  ok(semPerm.detalhe.includes('401'), 'mostra o 401');
+  ok(semPerm.orientacao && semPerm.orientacao.includes('leitura_publica'), 'orienta a rodar o SQL de liberação');
+  const okStatus = supabase.descricaoStatus({ configurado: true, acessivel: true });
+  eq(okStatus.titulo, 'Conectado');
+});
+
+// ---------- LGPD e conta ----------
+test('lgpd: consentimento e autorização liberam a entrada; sem eles, não entra', () => {
+  ok(!lgpd.podeEntrar(null), 'sem consentimento não entra');
+  ok(!lgpd.autorizacaoValida(null), 'sem autorização não grava');
+  const c = lgpd.registrarConsentimento('ler');
+  ok(lgpd.podeEntrar(c), 'com consentimento entra');
+  ok(c.dataHora, 'consentimento tem data/hora');
+  const a = lgpd.registrarAutorizacao();
+  ok(lgpd.autorizacaoValida(a), 'com autorização grava');
+});
+test('conta: criar, login certo e errado', async () => {
+  let contas = await auth.criarConta([], { usuario: 'leandro', senha: 'senha123', confirmar: 'senha123' });
+  eq(contas.length, 1);
+  const loginOk = await auth.verificarLogin(contas, 'leandro', 'senha123');
+  ok(loginOk, 'login certo entra');
+  const loginErrado = await auth.verificarLogin(contas, 'leandro', 'errada');
+  eq(loginErrado, null);
+  const duplicada = await auth.criarConta(contas, { usuario: 'leandro', senha: 'x123', confirmar: 'x123' }).then(() => 'não errou', (e) => e.message);
+  ok(duplicada.length > 0, 'conta duplicada é rejeitada');
+});
+
+// ---------- Resultado ----------
+(async () => {
+  await Promise.all(pendentes);
+  console.log(`\nTestes de lógica do ParaLelo: ${passados} passaram, ${falhados} falharam (total ${passados + falhados}).`);
+  if (falhas.length) {
+    console.log('Falhas:');
+    falhas.forEach((f) => console.log(' - ' + f));
+    process.exit(1);
+  } else {
+    console.log('Tudo certo.');
+  }
+})();

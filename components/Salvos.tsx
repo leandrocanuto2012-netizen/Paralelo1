@@ -1,4 +1,4 @@
-import type { Acessibilidade, Perfil, Post, Reacao } from '../lib/types';
+import type { Acessibilidade, AlvoDenuncia, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
 import PostCard from './PostCard';
 
 interface Props {
@@ -9,9 +9,10 @@ interface Props {
   onComentar: (postId: string, texto: string) => void;
   onSalvar: (postId: string) => void;
   onExcluir: (postId: string) => void;
+  onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
 }
 
-export default function Salvos({ posts, perfil, config, onReagir, onComentar, onSalvar, onExcluir }: Props) {
+export default function Salvos({ posts, perfil, config, onReagir, onComentar, onSalvar, onExcluir, onDenunciar }: Props) {
   const salvos = posts.filter((p) => p.salvo);
   return (
     <div>
@@ -27,7 +28,7 @@ export default function Salvos({ posts, perfil, config, onReagir, onComentar, on
         </div>
       )}
       {salvos.map((p) => (
-        <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} />
+        <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
       ))}
     </div>
   );

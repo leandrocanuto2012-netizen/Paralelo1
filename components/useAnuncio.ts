@@ -7,8 +7,22 @@
 
 import { useEffect, useRef } from 'react';
 import type { Acessibilidade } from '../lib/types';
-import { falarEntrada, pararFala } from '../lib/voz';
+import { descrever, falarEntrada, pararFala } from '../lib/voz';
 import { ativarLibras } from '../lib/libras';
+
+// Anúncio de uma aba do app (Amigos, Família, Médicos, Mentor…): ao abrir
+// a aba, descreve a tela UMA vez com a voz ROBÓTICA de descrição — nunca
+// com a voz de conversa (Alex). O usuário também tem sempre o botão
+// "Ouvir" na tela para ouvir de novo.
+export function useAnuncioTela(texto: string, config: Acessibilidade) {
+  const anunciado = useRef(false);
+  useEffect(() => {
+    if (anunciado.current) return;
+    anunciado.current = true;
+    void descrever(texto, config);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
 
 export function useAnuncioAutomatico(texto: string, config: Acessibilidade, ativo: boolean) {
   const falouOk = useRef(false);

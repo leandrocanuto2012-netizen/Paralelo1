@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import type { Acessibilidade, Perfil, Post, Reacao } from '../lib/types';
+import type { Acessibilidade, AlvoDenuncia, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
 import { CORES_POST, REACOES, tempoRelativo } from '../lib/types';
 import { descrever, pararFala } from '../lib/voz';
+import Denunciar from './Denunciar';
 
 interface Props {
   post: Post;
@@ -11,6 +12,7 @@ interface Props {
   onComentar: (postId: string, texto: string) => void;
   onSalvar: (postId: string) => void;
   onExcluir: (postId: string) => void;
+  onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
 }
 
 const EMOJI_REACAO: Record<Reacao, string> = {
@@ -19,11 +21,13 @@ const EMOJI_REACAO: Record<Reacao, string> = {
   'Boa ideia': '💡',
 };
 
-export default function PostCard({ post, perfil, config, onReagir, onComentar, onSalvar, onExcluir }: Props) {
+export default function PostCard({ post, perfil, config, onReagir, onComentar, onSalvar, onExcluir, onDenunciar }: Props) {
   const [mostrarComentarios, setMostrarComentarios] = useState(false);
   const [comentario, setComentario] = useState('');
   const [confirmarExcluir, setConfirmarExcluir] = useState(false);
   const [ouvindo, setOuvindo] = useState(false);
+  const [denunciarPost, setDenunciarPost] = useState(false);
+  const [denunciarComentarioId, setDenunciarComentarioId] = useState<string | null>(null);
 
   const cor = CORES_POST.find((c) => c.id === post.cor) || CORES_POST[0];
 
@@ -79,6 +83,12 @@ export default function PostCard({ post, perfil, config, onReagir, onComentar, o
         </figure>
       )}
 
+      {post.video && (
+        <figure className="post-foto">
+          <video src={post.video} controls playsInline style={{ maxWidth: '100%', borderRadius: 12 }} aria-label="Vídeo do post" />
+        </figure>
+      )}
+
       <div className="reacoes" role="group" aria-label="Reações — só três opções">
         {REACOES.map((r) => (
           <button
@@ -123,6 +133,9 @@ export default function PostCard({ post, perfil, config, onReagir, onComentar, o
         <button type="button" className="acao-btn" onClick={() => compartilhar('x')}>
           ↗ X
         </button>
+        <button type="button" className="acao-btn" onClick={() => setDenunciarPost((v) => !v)}>
+          🚩 Denunciar
+        </button>
         {confirmarExcluir ? (
           <>
             <button type="button" className="acao-btn" onClick={() => onExcluir(post.id)} style={{ color: '#c0392b' }}>
@@ -138,6 +151,18 @@ export default function PostCard({ post, perfil, config, onReagir, onComentar, o
           </button>
         )}
       </div>
+
+      {denunciarPost && (
+        <Denunciar
+          alvoTipo="post"
+          alvoTexto={post.texto}
+          onEnviar={(motivo, detalhe) => {
+            onDenunciar({ tipo: 'post', id: post.id, texto: post.texto }, motivo, detalhe);
+            setDenunciarPost(false);
+          }}
+          onCancelar={() => setDenunciarPost(false)}
+        />
+      )}
 
       {mostrarComentarios && (
         <div className="comentarios">
@@ -155,6 +180,25 @@ export default function PostCard({ post, perfil, config, onReagir, onComentar, o
                   <span className="comentario-tempo">{tempoRelativo(c.criadoEm)}</span>
                 </div>
                 <div>{c.texto}</div>
+                <button
+                  type="button"
+                  className="acao-btn"
+                  style={{ padding: '4px 6px', fontSize: '0.85rem' }}
+                  onClick={() => setDenunciarComentarioId(denunciarComentarioId === c.id ? null : c.id)}
+                >
+                  🚩 Denunciar comentário
+                </button>
+                {denunciarComentarioId === c.id && (
+                  <Denunciar
+                    alvoTipo="comentario"
+                    alvoTexto={c.texto}
+                    onEnviar={(motivo, detalhe) => {
+                      onDenunciar({ tipo: 'comentario', id: c.id, texto: c.texto }, motivo, detalhe);
+                      setDenunciarComentarioId(null);
+                    }}
+                    onCancelar={() => setDenunciarComentarioId(null)}
+                  />
+                )}
               </div>
             </div>
           ))}

@@ -88,6 +88,8 @@ body.modo-clique .nav-item { min-height: 56px; }
 /* ---------- layout do app ---------- */
 .app-shell { max-width: 1240px; margin: 0 auto; padding: 24px 20px 96px; display: flex; gap: 24px; align-items: flex-start; }
 .sidebar { width: 236px; flex-shrink: 0; position: sticky; top: 92px; }
+/* 11 abas: a lista rola na vertical, sem esconder nenhuma. */
+.sidebar nav.sidebar-card { max-height: calc(100vh - 220px); overflow-y: auto; }
 .sidebar-card { background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio); box-shadow: var(--sombra); padding: 12px; }
 .nav-item {
   display: flex; align-items: center; gap: 12px; width: 100%;
@@ -296,10 +298,13 @@ body.modo-clique .nav-item { min-height: 56px; }
   background: #fff; border-top: 1px solid var(--borda); box-shadow: 0 -4px 16px rgba(7, 94, 84, 0.08);
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
 }
-.bottom-nav-itens { display: grid; grid-template-columns: repeat(7, 1fr); }
+/* 11 abas: rola na horizontal, sem esconder nenhuma. */
+.bottom-nav-itens { display: flex; overflow-x: auto; scrollbar-width: none; }
+.bottom-nav-itens::-webkit-scrollbar { display: none; }
 .bottom-nav-item {
   background: none; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
-  font-size: 0.62rem; font-weight: 700; color: var(--muted); padding: 6px 0 2px; min-height: 52px;
+  font-size: 0.62rem; font-weight: 700; color: var(--muted); padding: 6px 8px 2px; min-height: 52px;
+  flex: 0 0 auto; min-width: 62px;
 }
 .bottom-nav-item.ativo { color: var(--verde-escuro); }
 .bottom-nav-item.ativo svg { color: var(--verde); }
@@ -329,6 +334,61 @@ body.modo-clique .nav-item { min-height: 56px; }
 .switch input:checked + .trilho::after { transform: translateX(22px); }
 input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
 
+/* ---------- ferramentas de acessibilidade (ParaFala, ParaLook, ParaTela) ---------- */
+.ferramentas { max-width: 1240px; margin: 0 auto; padding: 16px 20px 0; }
+.ferramentas-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.ferramenta-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%;
+  text-align: left; background: var(--card); border: 2px solid var(--borda-forte);
+  border-radius: var(--raio); padding: 16px; color: var(--texto);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.ferramenta-btn:hover { border-color: var(--verde); background: var(--verde-fundo); }
+.ferramenta-btn.ativo { border-color: var(--verde); background: var(--verde-fundo); }
+.ferramenta-icone { font-size: 1.8rem; line-height: 1; }
+.ferramenta-nome { font-weight: 800; font-size: 1.1rem; }
+.ferramenta-desc { color: var(--muted); font-size: 0.9rem; }
+
+/* ---------- metaverso (sistema solar) ---------- */
+.sistema-solar { position: relative; width: 100%; max-width: 520px; aspect-ratio: 1; margin: 8px auto 4px; }
+.sol-centro { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; text-align: center; width: 150px; }
+.sol-avatar {
+  width: 96px; height: 96px; border-radius: 50%; border: 4px solid var(--verde);
+  background: var(--verde-apoio); color: #fff; display: grid; place-items: center;
+  font-size: 2.2rem; font-weight: 800; margin: 0 auto 8px; overflow: hidden;
+  box-shadow: 0 0 0 8px var(--verde-fundo), var(--sombra-hover);
+}
+.sol-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sol-nome { font-weight: 800; font-size: 1.15rem; }
+.sol-tag { color: var(--muted); font-size: 0.9rem; }
+.orbita {
+  position: absolute; left: 50%; top: 50%; border: 1.5px dashed var(--borda-forte);
+  border-radius: 50%;
+}
+.orbita-1 { width: 62%; height: 62%; animation: orbita-girar 40s linear infinite; }
+.orbita-2 { width: 94%; height: 94%; animation: orbita-girar 70s linear infinite; }
+.planeta {
+  position: absolute; left: calc(50% - 22px); width: 44px; height: 44px; border-radius: 50%;
+  border: 2px solid #fff; color: #fff; font-weight: 800; font-size: 1.1rem;
+  display: grid; place-items: center; box-shadow: var(--sombra-hover); padding: 0;
+}
+.planeta.topo { top: -22px; }
+.planeta.base { top: auto; bottom: -22px; }
+.planeta-conteudo { display: grid; place-items: center; width: 100%; height: 100%; animation: orbita-girar-reverso 40s linear infinite; }
+.orbita-2 .planeta-conteudo { animation-duration: 70s; }
+@keyframes orbita-girar {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+@keyframes orbita-girar-reverso {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+.planeta-apagado { opacity: 0.45; filter: grayscale(1); }
+@media (prefers-reduced-motion: reduce) {
+  .orbita, .planeta-conteudo { animation: none; }
+}
+
 /* ---------- responsivo ---------- */
 @media (max-width: 1100px) {
   .right-rail { display: none; }
@@ -342,4 +402,6 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   .logo-tag { display: none; }
   .modos-grid { grid-template-columns: 1fr; }
   .tela-card { padding: 24px 18px; }
+  .ferramentas-grid { grid-template-columns: 1fr; }
+  .ferramentas { padding: 12px 14px 0; }
 }

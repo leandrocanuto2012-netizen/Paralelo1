@@ -2,7 +2,7 @@
 // A senha nunca é guardada em texto: guardamos SHA-256(sal + ':' + senha).
 // Não há servidor de autenticação — é o login local do app.
 
-import { Conta } from './types';
+import { Conta, ContaAdmin } from './types';
 
 function gerarSal(): string {
   const bytes = new Uint8Array(16);
@@ -86,4 +86,75 @@ export async function verificarLogin(
   if (!conta) return null;
   const hash = await hashSenha(senha, conta.sal);
   return hash === conta.senhaHash ? conta : null;
+}
+
+// Troca a senha: exige a senha ATUAL certa, a nova com no mínimo 4
+// caracteres e a confirmação igual. Devolve a lista de contas atualizada.
+export async function trocarSenha(
+  existentes: Conta[],
+  input: { usuario: string; senhaAtual: string; novaSenha: string; confirmar: string },
+): Promise<Conta[]> {
+  const usuario = input.usuario.trim().toLowerCase();
+  const conta = existentes.find((c) => c.usuario === usuario);
+  if (!conta) throw new Error('Conta não encontrada. Faça login de novo.');
+  const hashAtual = await hashSenha(input.senhaAtual, conta.sal);
+  if (hashAtual !== conta.senhaHash) throw new Error('A senha atual está incorreta.');
+  if (input.novaSenha.length < 4) throw new Error('A senha nova precisa ter pelo menos 4 caracteres.');
+  if (input.novaSenha !== input.confirmar) throw new Error('A senha nova e a confirmação não são iguais.');
+  if (input.novaSenha === input.senhaAtual) throw new Error('A senha nova precisa ser diferente da atual.');
+  const sal = gerarSal();
+  const senhaHash = await hashSenha(input.novaSenha, sal);
+  return existentes.map((c) => (c.usuario === usuario ? { ...c, senhaHash, sal } : c));
+}
+
+// ---------- Conta do admin (só o Leandro) ----------
+// SEM senha padrão e SEM senha no código: no primeiro acesso, ELE cria
+// o usuário e a senha do admin. Guarda só o hash, local.
+export async function criarContaAdmin(
+  existente: ContaAdmin | null,
+  input: { usuario: string; senha: string; confirmar: string },
+): Promise<ContaAdmin> {
+  if (existente) throw new Error('A conta do admin já existe. Faça login.');
+  const usuario = input.usuario.trim().toLowerCase();
+  if (usuario.length < 3) throw new Error('O usuário do admin precisa ter pelo menos 3 letras.');
+  if (!/^[a-z0-9._-]+$/.test(usuario)) {
+    throw new Error('O usuário só pode ter letras, números, ponto, underline e hífen.');
+  }
+  if (input.senha.length < 4) throw new Error('A senha precisa ter pelo menos 4 caracteres.');
+  if (input.senha !== input.confirmar) throw new Error('As senhas não são iguais. Confira de novo.');
+  const sal = gerarSal();
+  const senhaHash = await hashSenha(input.senha, sal);
+  const agora = Date.now();
+  return { usuario, senhaHash, sal, criadoEm: agora, senhaAlteradaEm: agora };
+}
+
+export async function verificarContaAdmin(
+  conta: ContaAdmin | null,
+  usuario: string,
+  senha: string,
+): Promise<ContaAdmin | null> {
+  if (!conta) return null;
+  if (conta.usuario !== usuario.trim().toLowerCase()) return null;
+  const hash = await hashSenha(senha, conta.sal);
+  return hash === conta.senhaHash ? conta : null;
+}
+
+export async function trocarSenhaAdmin(
+  conta: ContaAdmin,
+  input: { senhaAtual: string; novaSenha: string; confirmar: string },
+): Promise<ContaAdmin> {
+  const hashAtual = await hashSenha(input.senhaAtual, conta.sal);
+  if (hashAtual !== conta.senhaHash) throw new Error('A senha atual está incorreta.');
+  if (input.novaSenha.length < 4) throw new Error('A senha nova precisa ter pelo menos 4 caracteres.');
+  if (input.novaSenha !== input.confirmar) throw new Error('A senha nova e a confirmação não são iguais.');
+  if (input.novaSenha === input.senhaAtual) throw new Error('A senha nova precisa ser diferente da atual.');
+  const sal = gerarSal();
+  const senhaHash = await hashSenha(input.novaSenha, sal);
+  return { ...conta, senhaHash, sal, senhaAlteradaEm: Date.now() };
+}
+
+// Lembrete mensal: a senha do admin deve ser trocada todo mês.
+export function precisaTrocarSenhaAdmin(conta: ContaAdmin, agora = Date.now()): boolean {
+  const trintaDias = 30 * 24 * 60 * 60 * 1000;
+  return agora - conta.senhaAlteradaEm > trintaDias;
 }

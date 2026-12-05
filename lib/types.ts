@@ -41,7 +41,9 @@ export interface Post {
   texto: string;
   cor: CorPost;
   comunidade: string | null;
+  autor?: string; // quem postou (nome). Sem autor = o dono do perfil.
   foto?: string; // data URL (fica só no navegador; nunca vai ao Supabase)
+  video?: string; // data URL do vídeo (local, no aparelho; nunca vai ao Supabase)
   fotoDescricao?: string; // descrição obrigatória quando há foto
   criadoEm: number;
   reacoes: Record<Reacao, number>;
@@ -55,6 +57,8 @@ export interface Momento {
   texto?: string;
   foto?: string;
   fotoDescricao?: string;
+  video?: string; // data URL do vídeo ParaVivo (local, no aparelho)
+  duracao?: number; // duração do vídeo em segundos (ParaVivo: até 30)
   criadoEm: number;
 }
 
@@ -107,13 +111,198 @@ export interface ServicoLink {
   criadoEm: number;
 }
 
+// Abas do app (ordem do menu): as 7 originais + Amigos, Família,
+// Médicos, Mentor e Metaverso.
+export type AbaId =
+  | 'inicio' | 'explorar' | 'foruns' | 'redes'
+  | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
+  | 'servicos' | 'salvos' | 'perfil' | 'admin';
+
+export const NOMES_ABAS: Record<AbaId, string> = {
+  inicio: 'Início',
+  explorar: 'Explorar',
+  foruns: 'Fóruns',
+  redes: 'Redes',
+  amigos: 'Amigos',
+  familia: 'Família',
+  medicos: 'Médicos',
+  mentor: 'Mentor',
+  metaverso: 'Metaverso',
+  servicos: 'Banco & Gov',
+  salvos: 'Salvos',
+  perfil: 'Perfil',
+  admin: 'Admin',
+};
+
+// ---------- contatos e listas de pessoas (tudo começa vazio) ----------
+
+export interface Amigo {
+  id: string;
+  nome: string;
+  lugar?: string; // cidade/bairro digitado pela pessoa (para o Google Maps)
+  encontro?: Encontro; // encontro marcado com esse amigo
+  criadoEm: number;
+}
+
+// Encontro (meeting) ligado a um convite ou a um amigo: data, hora e lugar.
+export interface Encontro {
+  data: string; // AAAA-MM-DD
+  hora: string; // HH:MM
+  lugar: string;
+}
+
+// Convite de amizade: enviado por você (pendente até a pessoa aceitar
+// fora do app) ou recebido de alguém (aceitar/recusar aqui dentro).
+// Começa vazio: nenhum convite inventado.
+export interface ConviteAmizade {
+  id: string;
+  nome: string;
+  contato?: string;
+  direcao: 'enviado' | 'recebido';
+  status: 'pendente' | 'aceito' | 'recusado';
+  encontro?: Encontro;
+  criadoEm: number;
+}
+
+// Um registro do histórico de convites: cada coisa que aconteceu com um
+// convite, com data e hora.
+export interface EventoConvite {
+  id: string;
+  conviteId: string;
+  nome: string;
+  tipo: 'enviado' | 'recebido' | 'aceito' | 'recusado' | 'desfeito';
+  encontro?: Encontro;
+  criadoEm: number;
+}
+
+export interface Familiar {
+  id: string;
+  nome: string;
+  parentesco: string;
+  lugar?: string; // cidade/bairro digitado pela pessoa (para o Google Maps)
+  criadoEm: number;
+}
+
+// Médico ou profissional (divulgação — ParaLelo Médicos).
+export interface Medico {
+  id: string;
+  nome: string;
+  especialidade: string; // especialidade médica ou profissão
+  contato?: string; // telefone ou outro contato (texto livre)
+  criadoEm: number;
+}
+
+export interface Mentor {
+  nome: string;
+  area: string;
+  criadoEm: number;
+}
+
+export interface OrientacaoMentor {
+  id: string;
+  texto: string;
+  criadoEm: number;
+}
+
+// Marco de usuários comemorado: cada 100 usuários (100, 200, 300...).
+// Guarda a marca e quando foi comemorada, para não repetir.
+export interface MarcoUsuarios {
+  marco: number;
+  criadoEm: number;
+}
+
+// ---------- Moderação e Admin ----------
+// Motivos de denúncia. A rede não terá hater: a denúncia vai para a
+// fila de moderação e o admin é alertado.
+export type MotivoDenuncia = 'odio' | 'ofensa' | 'spam' | 'outro';
+
+export const ROTULOS_MOTIVO_DENUNCIA: Record<MotivoDenuncia, string> = {
+  odio: 'Ódio / perseguição (hater)',
+  ofensa: 'Ofensa',
+  spam: 'Spam',
+  outro: 'Outro',
+};
+
+export type AlvoDenuncia = 'post' | 'comentario' | 'usuario';
+
+export interface Denuncia {
+  id: string;
+  alvoTipo: AlvoDenuncia;
+  alvoId: string;
+  alvoTexto: string;
+  motivo: MotivoDenuncia;
+  detalhe?: string;
+  status: 'pendente' | 'resolvida-manter' | 'resolvida-apagar' | 'resolvida-bloquear';
+  criadoEm: number;
+  resolvidaEm?: number;
+}
+
+// Alerta para o admin: denúncia, perseguição/hater ou acesso.
+export interface AlertaAdmin {
+  id: string;
+  tipo: 'denuncia' | 'hater' | 'perseguicao' | 'acesso';
+  texto: string;
+  lido: boolean;
+  criadoEm: number;
+}
+
+// Registro de acessos (atividade local): quem acessou, quando.
+export interface RegistroAcesso {
+  id: string;
+  usuario: string;
+  acao: string;
+  criadoEm: number;
+}
+
+export interface UsuarioBloqueado {
+  usuario: string;
+  motivo: string;
+  criadoEm: number;
+}
+
+// Conta do admin (só o Leandro): criada por ELE no primeiro acesso.
+// Sem senha padrão, sem senha no código. Guarda só o hash.
+export interface ContaAdmin {
+  usuario: string;
+  senhaHash: string;
+  sal: string;
+  criadoEm: number;
+  senhaAlteradaEm: number;
+}
+// ---------- Privacidade e Segurança ----------
+// Quem pode ver cada coisa: todo mundo, só amigos, só família ou só eu.
+export type Visibilidade = 'publico' | 'amigos' | 'familia' | 'so-eu';
+
+export interface Privacidade {
+  // Escolha mestra, de um toque: vale por cima dos itens abaixo.
+  // null = sem escolha mestra (valem os itens, um por um).
+  modoMestre: 'tudo-publico' | 'tudo-privado' | null;
+  verPerfil: Visibilidade;
+  verPosts: Visibilidade;
+  verAmigos: Visibilidade;
+  verFamilia: Visibilidade;
+  receberConvites: 'todos' | 'amigos' | 'ninguem';
+  mostrarLocalizacao: boolean;
+}
+
 export interface Perfil {
   nome: string;
   usuario: string;
   bio: string;
   cidade: string;
   foto?: string;
+  // Assuntos de interesse marcados pela pessoa (nomes de comunidades/
+  // assuntos). O feed "Assuntos de interesse" mostra só posts desses.
+  interesses: string[];
+  // Interruptor do feed de amigos: ligado = posts de amigos aparecem;
+  // desligado = nenhum post de amigo aparece em nenhum filtro.
+  feedAmigosAtivo: boolean;
 }
+
+// Filtro do feed (aba Início): todos, só amigos ou assuntos de interesse.
+// "Só amigos" = posts de quem está na lista de amigos. "Assuntos de
+// interesse" = posts dos assuntos que a pessoa marcou como interesse.
+export type FiltroFeed = 'todos' | 'amigos' | 'interesses';
 
 export interface Acessibilidade {
   modo: ModoAcesso | null;

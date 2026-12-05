@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
-import type { Acessibilidade, CorPost, Momento, Perfil, Post, Reacao } from '../lib/types';
+import type { Acessibilidade, AlvoDenuncia, CorPost, Momento, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
 import { COMUNIDADES, CORES_POST } from '../lib/types';
-import { momentosAtivos } from '../lib/store';
+import ParaVivo from './ParaVivo';
+import { filtrarPosts, momentosAtivos } from '../lib/store';
+import { validarVideo } from '../lib/paravivo';
+import type { FiltroFeed, Amigo } from '../lib/types';
 import PostCard from './PostCard';
 import { descrever, falar } from '../lib/voz';
 
@@ -10,12 +13,20 @@ interface Props {
   posts: Post[];
   momentos: Momento[];
   config: Acessibilidade;
-  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string }) => string | null;
+  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }) => string | null;
   onCriarMomento: (input: { texto?: string; foto?: string; fotoDescricao?: string }) => string | null;
   onReagir: (postId: string, reacao: Reacao) => void;
   onComentar: (postId: string, texto: string) => void;
   onSalvar: (postId: string) => void;
   onExcluir: (postId: string) => void;
+  onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
+  // Filtro do feed (Todos / Só amigos / Assuntos de interesse), salvo.
+  filtroFeed: FiltroFeed;
+  onMudarFiltroFeed: (f: FiltroFeed) => void;
+  amigos: Amigo[];
+  onAlternarFeedAmigos: () => void;
+  // Publicar o vídeo gravado no ParaVivo (vai para Momentos).
+  onPublicarParaVivo: (video: string, duracaoSegundos: number) => void;
 }
 
 function lerArquivoComoDataUrl(arquivo: File): Promise<string> {
@@ -38,12 +49,20 @@ export default function Inicio({
   onComentar,
   onSalvar,
   onExcluir,
+  onDenunciar,
+  filtroFeed,
+  onMudarFiltroFeed,
+  amigos,
+  onAlternarFeedAmigos,
+  onPublicarParaVivo,
 }: Props) {
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState<CorPost>('verde');
   const [comunidade, setComunidade] = useState<string>('');
   const [foto, setFoto] = useState<string | undefined>();
   const [fotoDescricao, setFotoDescricao] = useState('');
+  const [videoPost, setVideoPost] = useState<string | undefined>();
+  const [mostrarGravadorPost, setMostrarGravadorPost] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [descrevendo, setDescrevendo] = useState(false);
   const [filtro, setFiltro] = useState<string>('Tudo');
@@ -54,10 +73,14 @@ export default function Inicio({
   const [momentoSelecionado, setMomentoSelecionado] = useState<Momento | null>(null);
   const inputFoto = useRef<HTMLInputElement>(null);
   const inputMomentoFoto = useRef<HTMLInputElement>(null);
+  const inputVideo = useRef<HTMLInputElement>(null);
 
   const ativos = momentosAtivos(momentos);
   const comunidadesDoFeed = ['Tudo', ...Array.from(new Set(posts.map((p) => p.comunidade).filter(Boolean) as string[]))];
-  const filtrados = filtro === 'Tudo' ? posts : posts.filter((p) => p.comunidade === filtro);
+  // Primeiro o filtro do feed (Todos / Só amigos / Assuntos de interesse),
+  // depois o filtro por comunidade, se escolhido.
+  const postsDoFiltro = filtrarPosts(posts, filtroFeed, amigos, perfil.interesses, perfil.feedAmigosAtivo);
+  const filtrados = filtro === 'Tudo' ? postsDoFiltro : postsDoFiltro.filter((p) => p.comunidade === filtro);
 
   const escolherFoto = async (arquivo: File | undefined, onde: 'post' | 'momento') => {
     if (!arquivo) return;
@@ -67,6 +90,21 @@ export default function Inicio({
       else setMomentoFoto(dataUrl);
     } catch {
       setErro('Não consegui ler a foto. Tente outra imagem.');
+    }
+  };
+
+  const escolherVideo = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    try {
+      const dataUrl = await lerArquivoComoDataUrl(arquivo);
+      const erroVideo = validarVideo(dataUrl);
+      if (erroVideo) {
+        setErro(erroVideo);
+        return;
+      }
+      setVideoPost(dataUrl);
+    } catch {
+      setErro('Não consegui ler o vídeo. Tente outro arquivo.');
     }
   };
 
@@ -93,6 +131,7 @@ export default function Inicio({
       comunidade: comunidade || null,
       foto,
       fotoDescricao: foto ? fotoDescricao : undefined,
+      video: videoPost,
     });
     if (msg) {
       setErro(msg);
@@ -102,6 +141,8 @@ export default function Inicio({
     setTexto('');
     setFoto(undefined);
     setFotoDescricao('');
+    setVideoPost(undefined);
+    setMostrarGravadorPost(false);
     setComunidade('');
     void falar('Post publicado!', config);
   };
@@ -131,9 +172,9 @@ export default function Inicio({
           {ativos.map((m) => (
             <button key={m.id} type="button" className="momento" onClick={() => setMomentoSelecionado(m)}>
               <span className="momento-circulo" aria-hidden="true">
-                {m.foto ? <img src={m.foto} alt={m.fotoDescricao || 'Foto do momento'} /> : '◐'}
+                {m.video ? '▶' : m.foto ? <img src={m.foto} alt={m.fotoDescricao || 'Foto do momento'} /> : '◐'}
               </span>
-              <span className="momento-nome">{m.texto ? m.texto.slice(0, 12) : 'Momento'}</span>
+              <span className="momento-nome">{m.texto ? m.texto.slice(0, 12) : m.video ? 'Vídeo' : 'Momento'}</span>
             </button>
           ))}
         </div>
@@ -173,6 +214,12 @@ export default function Inicio({
         <div className="card" role="dialog" aria-label="Momento">
           <h2>Momento</h2>
           {momentoSelecionado.texto && <p style={{ margin: '10px 0' }}>{momentoSelecionado.texto}</p>}
+          {momentoSelecionado.video && (
+            <figure className="post-foto">
+              <video src={momentoSelecionado.video} controls playsInline style={{ maxWidth: '100%', borderRadius: 12 }} aria-label="Vídeo do momento" />
+              {momentoSelecionado.duracao !== undefined && <figcaption>Vídeo ParaVivo — {momentoSelecionado.duracao}s</figcaption>}
+            </figure>
+          )}
           {momentoSelecionado.foto && (
             <figure className="post-foto">
               <img src={momentoSelecionado.foto} alt={momentoSelecionado.fotoDescricao || 'Foto do momento'} />
@@ -185,6 +232,8 @@ export default function Inicio({
           </div>
         </div>
       )}
+
+      <ParaVivo modo="momento" aoGravar={onPublicarParaVivo} onFalar={(t) => void falar(t, config)} />
 
       <section className="composer" aria-label="Criar post">
         <label htmlFor="composer-texto" style={{ fontWeight: 800 }}>O que está acontecendo no seu mundo?</label>
@@ -220,10 +269,38 @@ export default function Inicio({
             </button>
           </div>
         )}
+        {videoPost && (
+          <div style={{ marginTop: 12 }}>
+            <video src={videoPost} controls playsInline style={{ borderRadius: 12, maxHeight: 240, maxWidth: '100%' }} aria-label="Pré-visualização do vídeo do post" />
+            <p className="ajuda">Vídeo guardado no seu aparelho. A descrição do post é obrigatória (mínimo 3 caracteres).</p>
+            <button type="button" className="btn secundario pequeno" onClick={() => setVideoPost(undefined)}>
+              Remover vídeo
+            </button>
+          </div>
+        )}
+        {mostrarGravadorPost && (
+          <div style={{ marginTop: 12 }}>
+            <ParaVivo
+              modo="post"
+              aoGravar={(v) => {
+                setVideoPost(v);
+                setMostrarGravadorPost(false);
+              }}
+              onFalar={(t) => void falar(t, config)}
+            />
+          </div>
+        )}
         <div className="composer-acoes">
           <input ref={inputFoto} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => void escolherFoto(e.target.files?.[0], 'post')} />
           <button type="button" className="btn secundario" onClick={() => inputFoto.current?.click()}>
             📷 Foto
+          </button>
+          <input ref={inputVideo} type="file" accept="video/*" style={{ display: 'none' }} onChange={(e) => void escolherVideo(e.target.files?.[0])} />
+          <button type="button" className="btn secundario" onClick={() => inputVideo.current?.click()}>
+            🎬 Vídeo
+          </button>
+          <button type="button" className="btn secundario" onClick={() => setMostrarGravadorPost((v) => !v)}>
+            ▶ Gravar vídeo
           </button>
           <div className="cores" role="group" aria-label="Cor do post">
             {CORES_POST.map((c) => (
@@ -258,16 +335,72 @@ export default function Inicio({
         ))}
       </div>
 
+      <div className="card" role="group" aria-label="Filtro do feed">
+        <h2 style={{ marginBottom: 6 }}>Feed</h2>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {(
+            [
+              ['todos', 'Todos'],
+              ['amigos', 'Só amigos'],
+              ['interesses', 'Assuntos de interesse'],
+            ] as [FiltroFeed, string][]
+          ).map(([valor, rotulo]) => (
+            <button
+              key={valor}
+              type="button"
+              className={`chip ${filtroFeed === valor ? '' : 'cinza'}`}
+              onClick={() => onMudarFiltroFeed(valor)}
+              aria-pressed={filtroFeed === valor}
+            >
+              {rotulo}
+            </button>
+          ))}
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, cursor: 'pointer' }}>
+          <input type="checkbox" checked={perfil.feedAmigosAtivo} onChange={onAlternarFeedAmigos} />
+          Feed de amigos {perfil.feedAmigosAtivo ? 'ligado' : 'desligado'}
+        </label>
+        <p className="ajuda" style={{ marginTop: 6 }}>
+          {perfil.interesses.length === 0
+            ? 'Você ainda não marcou nenhum assunto de interesse. Marque seus assuntos na aba Explorar.'
+            : `Seus assuntos de interesse: ${perfil.interesses.join(', ')} (marque ou desmarque na aba Explorar).`}
+        </p>
+      </div>
+
       <section aria-label="Feed">
         {filtrados.length === 0 && (
           <div className="card vazio">
             <div className="vazio-icone">🌱</div>
-            <p><strong>Nenhum post por aqui ainda.</strong></p>
-            <p>Escreva o primeiro post no compositor acima.</p>
+            {filtroFeed === 'amigos' && !perfil.feedAmigosAtivo ? (
+              <>
+                <p><strong>O feed de amigos está desligado.</strong></p>
+                <p>Ligue o interruptor acima para ver os posts dos seus amigos.</p>
+              </>
+            ) : filtroFeed === 'amigos' ? (
+              <>
+                <p><strong>Nenhum post dos seus amigos ainda.</strong></p>
+                <p>Seus amigos ainda não postaram no ParaLelo.</p>
+              </>
+            ) : filtroFeed === 'interesses' && perfil.interesses.length === 0 ? (
+              <>
+                <p><strong>Você ainda não marcou nenhum assunto de interesse.</strong></p>
+                <p>Marque seus assuntos na aba Explorar e o feed mostra só sobre eles.</p>
+              </>
+            ) : filtroFeed === 'interesses' ? (
+              <>
+                <p><strong>Nenhum post sobre os seus assuntos de interesse ainda.</strong></p>
+                <p>Quando alguém postar sobre {perfil.interesses.join(', ')}, aparece aqui.</p>
+              </>
+            ) : (
+              <>
+                <p><strong>Nenhum post por aqui ainda.</strong></p>
+                <p>Escreva o primeiro post no compositor acima.</p>
+              </>
+            )}
           </div>
         )}
         {filtrados.map((p) => (
-          <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} />
+          <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
         ))}
       </section>
     </div>

@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Acessibilidade, Perfil, Post, Topico } from '../lib/types';
+import type { Acessibilidade, Perfil, Post, Privacidade, Topico, Visibilidade } from '../lib/types';
 import type { StatusSupabase } from '../lib/supabase';
 import type { ConsentimentoLGPD } from '../lib/lgpd';
 import { TERMO_LGPD_SECOES, formatarConsentimento } from '../lib/lgpd';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
+
+const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
+  { valor: 'publico', rotulo: 'Público (todo mundo)' },
+  { valor: 'amigos', rotulo: 'Só amigos' },
+  { valor: 'familia', rotulo: 'Só família' },
+  { valor: 'so-eu', rotulo: 'Só eu' },
+];
 
 interface Props {
   perfil: Perfil;
@@ -18,6 +25,13 @@ interface Props {
   onTestarSupabase: () => void;
   consentimento: ConsentimentoLGPD | null;
   onApagarDados: () => void;
+  // Privacidade e Segurança.
+  privacidade: Privacidade;
+  onSalvarPrivacidade: (p: Privacidade) => void;
+  onAplicarModoMestre: (modo: 'tudo-publico' | 'tudo-privado') => void;
+  sessaoInicio: number | null;
+  usuarioLogado: string | null;
+  onTrocarSenha: (input: { senhaAtual: string; novaSenha: string; confirmar: string }) => Promise<string | null>;
 }
 
 export default function Perfil({
@@ -33,6 +47,12 @@ export default function Perfil({
   onTestarSupabase,
   consentimento,
   onApagarDados,
+  privacidade,
+  onSalvarPrivacidade,
+  onAplicarModoMestre,
+  sessaoInicio,
+  usuarioLogado,
+  onTrocarSenha,
 }: Props) {
   const [editando, setEditando] = useState(false);
   const [mostrarTermo, setMostrarTermo] = useState(false);
@@ -44,6 +64,12 @@ export default function Perfil({
   const [foto, setFoto] = useState<string | undefined>(perfil.foto);
   const [vozes, setVozes] = useState<SpeechSynthesisVoice[]>([]);
   const inputFoto = useRef<HTMLInputElement>(null);
+  // Troca de senha (Segurança).
+  const [senhaAtual, setSenhaAtual] = useState('');
+  const [senhaNova, setSenhaNova] = useState('');
+  const [senhaConfirmar, setSenhaConfirmar] = useState('');
+  const [msgSenha, setMsgSenha] = useState<string | null>(null);
+  const [okSenha, setOkSenha] = useState(false);
 
   useEffect(() => {
     setVozes(vozesAparelhoPtBr());
@@ -75,8 +101,28 @@ export default function Perfil({
 
   const salvar = () => {
     if (!nome.trim()) return;
-    onSalvarPerfil({ nome: nome.trim(), usuario: usuario.trim() || '@leandro', bio: bio.trim(), cidade: cidade.trim(), foto });
+    onSalvarPerfil({ ...perfil, nome: nome.trim(), usuario: usuario.trim() || '@leandro', bio: bio.trim(), cidade: cidade.trim(), foto });
     setEditando(false);
+  };
+
+  // Trocar um item da privacidade: afina depois da escolha mestra
+  // (a escolha mestra é limpa, valem os itens, um por um).
+  const mudarItemPrivacidade = <K extends keyof Privacidade>(campo: K, valor: Privacidade[K]) => {
+    onSalvarPrivacidade({ ...privacidade, [campo]: valor, modoMestre: null });
+  };
+
+  const trocarSenha = async () => {
+    setMsgSenha(null);
+    setOkSenha(false);
+    const msg = await onTrocarSenha({ senhaAtual, novaSenha: senhaNova, confirmar: senhaConfirmar });
+    if (msg) {
+      setMsgSenha(msg);
+      return;
+    }
+    setOkSenha(true);
+    setSenhaAtual('');
+    setSenhaNova('');
+    setSenhaConfirmar('');
   };
 
   const escolherFoto = (arquivo: File | undefined) => {
@@ -273,6 +319,116 @@ export default function Perfil({
         {statusSupabase.configurado && (
           <button type="button" className="btn secundario" onClick={onTestarSupabase}>Testar conexão Supabase</button>
         )}
+      </div>
+
+      <div className="card">
+        <h2>Privacidade e Segurança</h2>
+        <p className="card-sub">
+          Quem pode ver o quê no seu perfil. Vale na hora, nas abas Amigos, Família e no Metaverso.
+        </p>
+
+        <h3 style={{ fontSize: '1.05rem', marginBottom: 6 }}>Escolha mestra — de um toque</h3>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn ${privacidade.modoMestre === 'tudo-publico' ? '' : 'secundario'}`}
+            onClick={() => onAplicarModoMestre('tudo-publico')}
+            aria-pressed={privacidade.modoMestre === 'tudo-publico'}
+          >
+            🌍 Tudo público
+          </button>
+          <button
+            type="button"
+            className={`btn ${privacidade.modoMestre === 'tudo-privado' ? '' : 'secundario'}`}
+            onClick={() => onAplicarModoMestre('tudo-privado')}
+            aria-pressed={privacidade.modoMestre === 'tudo-privado'}
+          >
+            🔒 Tudo privado
+          </button>
+        </div>
+        <p className="card-sub" style={{ marginTop: 6 }}>
+          {privacidade.modoMestre === 'tudo-publico' && 'Tudo público: perfil, posts, amigos, família, localização e convites abertos para todo mundo.'}
+          {privacidade.modoMestre === 'tudo-privado' && 'Tudo privado: só você vê o seu perfil, posts, amigos, família e localização, e ninguém pode te mandar convite.'}
+          {!privacidade.modoMestre && 'Sem escolha mestra: valem os itens abaixo, um por um. Toque numa opção mestra para aplicar em tudo de uma vez.'}
+        </p>
+
+        <h3 style={{ fontSize: '1.05rem', marginTop: 16, marginBottom: 6 }}>Privacidade — por item</h3>
+        {(
+          [
+            ['verPerfil', 'Quem pode ver o meu perfil'],
+            ['verPosts', 'Quem pode ver os meus posts'],
+            ['verAmigos', 'Quem pode ver a minha lista de amigos'],
+            ['verFamilia', 'Quem pode ver a minha lista de família'],
+          ] as ['verPerfil' | 'verPosts' | 'verAmigos' | 'verFamilia', string][]
+        ).map(([campo, rotulo]) => (
+          <div className="config-linha" key={campo}>
+            <div><b>{rotulo}</b></div>
+            <select
+              value={privacidade[campo]}
+              onChange={(e) => mudarItemPrivacidade(campo, e.target.value as Visibilidade)}
+              aria-label={rotulo}
+              style={{ border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
+            >
+              {ROTULOS_VISIBILIDADE.map((o) => (
+                <option key={o.valor} value={o.valor}>{o.rotulo}</option>
+              ))}
+            </select>
+          </div>
+        ))}
+
+        <div className="config-linha">
+          <div><b>Quem pode me mandar convite de amizade</b></div>
+          <select
+            value={privacidade.receberConvites}
+            onChange={(e) => mudarItemPrivacidade('receberConvites', e.target.value as Privacidade['receberConvites'])}
+            aria-label="Quem pode mandar convite de amizade"
+            style={{ border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
+          >
+            <option value="todos">Todo mundo</option>
+            <option value="amigos">Só amigos</option>
+            <option value="ninguem">Ninguém</option>
+          </select>
+        </div>
+
+        <div className="config-linha">
+          <div><b>Mostrar a minha localização</b><small>Aparece nos cartões de Amigos e Família e no mapa do encontro.</small></div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={privacidade.mostrarLocalizacao}
+              onChange={(e) => mudarItemPrivacidade('mostrarLocalizacao', e.target.checked)}
+              aria-label="Mostrar a minha localização"
+            />
+            <span className="trilho" />
+          </label>
+        </div>
+
+        <h3 style={{ fontSize: '1.05rem', marginTop: 20, marginBottom: 6 }}>Segurança</h3>
+        <div className="campo">
+          <label htmlFor="senha-atual">Senha atual</label>
+          <input id="senha-atual" type="password" value={senhaAtual} onChange={(e) => setSenhaAtual(e.target.value)} autoComplete="current-password" />
+        </div>
+        <div className="campo">
+          <label htmlFor="senha-nova">Senha nova</label>
+          <input id="senha-nova" type="password" value={senhaNova} onChange={(e) => setSenhaNova(e.target.value)} autoComplete="new-password" />
+        </div>
+        <div className="campo">
+          <label htmlFor="senha-confirmar">Confirmar a senha nova</label>
+          <input id="senha-confirmar" type="password" value={senhaConfirmar} onChange={(e) => setSenhaConfirmar(e.target.value)} autoComplete="new-password" />
+        </div>
+        {msgSenha && <div className="erro" role="alert">{msgSenha}</div>}
+        {okSenha && <p role="status">Senha trocada.</p>}
+        <button type="button" className="btn secundario" onClick={trocarSenha}>Trocar a senha</button>
+
+        <div style={{ marginTop: 18, borderTop: '1px solid var(--borda)', paddingTop: 14 }}>
+          <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Sessão deste aparelho</h3>
+          <p className="card-sub">
+            {usuarioLogado ? `Usuário: ${usuarioLogado}. ` : ''}
+            {sessaoInicio
+              ? `Sessão aberta em ${new Date(sessaoInicio).toLocaleDateString('pt-BR')} às ${new Date(sessaoInicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`
+              : 'Nenhuma sessão registrada neste aparelho ainda.'}
+          </p>
+        </div>
       </div>
 
       <div className="card">

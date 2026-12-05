@@ -1,0 +1,51 @@
+// ParaTela — descrição da tela atual em texto, para a voz ROBÓTICA de
+// descrição ler em voz alta (descrever()). Puro e testável: recebe a aba
+// e os números da tela e devolve a frase com título, conteúdos e botões
+// principais. Não inventa nada: os números vêm do estado real do app.
+
+import type { AbaId } from './types';
+
+export interface DadosTela {
+  posts: number;
+  topicos: number;
+  amigos: number;
+  familiares: number;
+  medicos: number;
+  mentor: string | null;
+  salvos: number;
+  comunidades: number;
+  redesConectadas: number;
+}
+
+export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
+  switch (aba) {
+    case 'inicio':
+      return `Você está no Início. Tem ${d.posts} posts no feed. Botões principais: escrever um post, criar um momento, reagir com Amei, Curti ou Boa ideia, comentar e salvar.`;
+    case 'explorar':
+      return `Você está em Explorar. Tem ${d.comunidades} comunidades. Botões: entrar ou sair de uma comunidade.`;
+    case 'foruns':
+      return `Você está em Fóruns. Tem ${d.topicos} tópicos. Botões: criar tópico, responder e ouvir a audiodescrição.`;
+    case 'redes':
+      return `Você está em Redes. Aqui ficam o WhatsApp, com broadcast e conexão, e os links do Facebook, Instagram e X. Tem ${d.redesConectadas} redes conectadas.`;
+    case 'amigos':
+      return `Você está em Amigos. Tem ${d.amigos} amigos na lista. Botões: adicionar amigo pelo nome e remover.`;
+    case 'familia':
+      return `Você está em Família. Tem ${d.familiares} familiares na lista. Botões: adicionar familiar com nome e parentesco e remover.`;
+    case 'medicos':
+      return `Você está em Médicos e Profissionais. Tem ${d.medicos} médicos ou profissionais na lista. Botões: adicionar com nome, especialidade e contato, e remover.`;
+    case 'mentor':
+      return d.mentor
+        ? `Você está em Mentor. Seu mentor é ${d.mentor}. Botões: guardar orientação, ouvir e remover.`
+        : 'Você está em Mentor. Você ainda não tem um mentor cadastrado. Botões: cadastrar mentor com nome e área.';
+    case 'metaverso':
+      return `Você está no Metaverso. No meio fica você, com o nome ParaLelo. Ao redor giram as suas redes como planetas: ${d.redesConectadas} conectadas. Toque num planeta para abrir aquela rede.`;
+    case 'servicos':
+      return 'Você está em Banco e Governo. Aqui ficam os seus links de banco e do governo. Botões: salvar link e remover.';
+    case 'salvos':
+      return `Você está em Salvos. Tem ${d.salvos} posts salvos.`;
+    case 'perfil':
+      return 'Você está no Perfil. Aqui ficam os seus dados, a acessibilidade, o Supabase e o termo de uso. Botões: ouvir perfil, editar perfil, testar a voz e sair.';
+    case 'admin':
+      return 'Você está na área Admin. Painel simples, sem voz: alertas, fila de denúncias, acessos, usuários, posts, comentários, bloqueios, convites e histórico.';
+  }
+}
