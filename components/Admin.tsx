@@ -13,6 +13,7 @@ import type {
   Denuncia,
   EventoConvite,
   Familiar,
+  Laudo,
   MarcoUsuarios,
   Post,
   RegistroAcesso,
@@ -38,6 +39,10 @@ interface Props {
   numeros: NumerosRede;
   totais: TotaisRede;
   marcos: MarcoUsuarios[];
+  // Fila de validação de laudos: o arquivo só aparece aqui (admin) e
+  // para a própria pessoa — nunca é público. Aprovar dá o selo Verificado.
+  laudo: Laudo | null;
+  onResolverLaudo: (decisao: 'aprovar' | 'rejeitar') => void;
   onCriarAdmin: (input: { usuario: string; senha: string; confirmar: string }) => Promise<string | null>;
   onLoginAdmin: (usuario: string, senha: string) => Promise<string | null>;
   onSairAdmin: () => void;
@@ -82,6 +87,7 @@ export default function Admin(props: Props) {
     numeros,
     totais,
     marcos,
+    laudo,
   } = props;
 
   const [usuario, setUsuario] = useState('');
@@ -351,6 +357,42 @@ export default function Admin(props: Props) {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="card">
+        <h2>Laudos para validar ({laudo && laudo.status === 'pendente' ? 1 : 0} pendente)</h2>
+        <p className="card-sub">
+          O laudo médico só aparece aqui (admin) e para a própria pessoa — nunca é público.
+          Aprovado, a pessoa ganha o selo ✓ Verificado ao lado do nome.
+        </p>
+        {!laudo && <p style={{ color: 'var(--muted)' }}>Nenhum laudo anexado ainda.</p>}
+        {laudo && (
+          <div className="lista-item" style={{ flexWrap: 'wrap' }}>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">{laudo.nomeArquivo}</div>
+              <div className="lista-item-sub">
+                {laudo.tipo === 'application/pdf' ? 'PDF' : 'Imagem'} · enviado em {dataHora(laudo.criadoEm)}
+                {laudo.status === 'pendente' && ' · ⏳ Aguardando validação'}
+                {laudo.status === 'aprovado' && ' · ✓ Aprovado'}
+                {laudo.status === 'rejeitado' && ' · ✗ Rejeitado'}
+                {laudo.resolvidoEm ? ` · resolvido em ${dataHora(laudo.resolvidoEm)}` : ''}
+              </div>
+            </div>
+            <a href={laudo.dados} target="_blank" rel="noreferrer" className="btn secundario pequeno">
+              Ver laudo ↗
+            </a>
+            {laudo.status === 'pendente' && (
+              <>
+                <button type="button" className="btn pequeno" onClick={() => props.onResolverLaudo('aprovar')}>
+                  Aprovar — dar Verificado
+                </button>
+                <button type="button" className="btn perigo pequeno" onClick={() => props.onResolverLaudo('rejeitar')}>
+                  Rejeitar
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="card">

@@ -4,14 +4,16 @@
 // convites e os encontros no Google Maps. Tudo começa vazio: nenhum
 // amigo, convite ou encontro inventado.
 import { useState } from 'react';
-import type { Acessibilidade, AlvoDenuncia, Amigo, ConviteAmizade, Encontro, EventoConvite, MotivoDenuncia, Privacidade } from '../lib/types';
-import { mensagemConviteAmizade } from '../lib/store';
+import type { Acessibilidade, AlvoDenuncia, Amigo, Carimbo, ConviteAmizade, ConviteLink, Encontro, EventoConvite, MotivoDenuncia, Privacidade } from '../lib/types';
+import { formatarValidadeConvite, mensagemConviteAmizade, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
+import type { PontuacaoConvidador } from '../lib/store';
 import { mostrarLocalizacaoEfetiva, podeVer, visibilidadeEfetiva } from '../lib/store';
 import { linkGoogleMaps } from '../lib/mapas';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 import MapaLugar from './MapaLugar';
 import Denunciar from './Denunciar';
+import PassaporteConvite from './PassaporteConvite';
 
 interface Props {
   amigos: Amigo[];
@@ -31,6 +33,14 @@ interface Props {
   onAgendarEncontro: (amigoId: string, encontro: Encontro) => string | null;
   onEditarLugar: (amigoId: string, lugar: string) => void;
   onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
+  // Convites por link (Passaporte ParaLelo): só com link dá para criar conta.
+  convitesLink: ConviteLink[];
+  carimbos: Carimbo[];
+  pontuacao: PontuacaoConvidador;
+  // Selo Verificado (laudo aprovado) — aparece na linha "Você".
+  verificado?: boolean;
+  onCriarConviteLink: (apresentacao: string) => string | null;
+  onRevogarConviteLink: (id: string) => void;
 }
 
 export const TEXTO_DESCRICAO_AMIGOS =
@@ -72,6 +82,12 @@ export default function Amigos({
   onAgendarEncontro,
   onEditarLugar,
   onDenunciar,
+  convitesLink,
+  carimbos,
+  pontuacao,
+  verificado = false,
+  onCriarConviteLink,
+  onRevogarConviteLink,
 }: Props) {
   const [nome, setNome] = useState('');
   const [lugar, setLugar] = useState('');
@@ -93,6 +109,8 @@ export default function Amigos({
   const [encAmigoLugar, setEncAmigoLugar] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  // Convite por link (Passaporte ParaLelo).
+  const [apresentacao, setApresentacao] = useState('');
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
 
@@ -188,6 +206,18 @@ export default function Amigos({
     void falar('Encontro marcado!', config);
   };
 
+  const criarConviteLink = () => {
+    const msg = onCriarConviteLink(apresentacao);
+    if (msg) {
+      setErro(msg);
+      return;
+    }
+    setErro(null);
+    setApresentacao('');
+    setAviso('Convite criado! O passaporte está abaixo — compartilhe o link ou o QR. Ele vale por 1 dia.');
+    void falar('Convite criado!', config);
+  };
+
   const rotuloVisibilidade =
     visAmigos === 'so-eu'
       ? 'Só você vê a sua lista de amigos.'
@@ -274,6 +304,58 @@ export default function Amigos({
           </p>
         )}
 
+        <h3 style={{ margin: '24px 0 6px' }}>Convidar para o ParaLelo</h3>
+        <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
+          Só entra no ParaLelo quem tem um link de convite — sem link, ninguém cria conta.
+          Escreva uma apresentação curta e gere o seu Passaporte ParaLelo com QR. Cada link vale por 1 dia.
+          Quando alguém entrar com o seu link, o seu passaporte ganha um carimbo.
+        </p>
+        <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
+          Sua pontuação: {pontuacao.rotulo}
+          {pontuacao.taxa !== null ? ` — ${pontuacao.aceitos} de ${pontuacao.enviados} convites aceitos` : ''}
+        </p>
+        <div className="campo">
+          <label htmlFor="convite-apresentacao">Sua apresentação (vai no passaporte)</label>
+          <textarea
+            id="convite-apresentacao"
+            value={apresentacao}
+            onChange={(e) => setApresentacao(e.target.value)}
+            placeholder="Ex.: Oi! Sou o Leandro, vem conhecer o ParaLelo comigo."
+            maxLength={200}
+          />
+          <div className="contador">{apresentacao.length}/200</div>
+        </div>
+        <button type="button" className="btn" onClick={criarConviteLink}>Gerar convite</button>
+
+        {convitesLink.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <PassaporteConvite convite={convitesLink[0]} carimbos={carimbos} pontuacao={pontuacao} />
+          </div>
+        )}
+
+        <h3 style={{ margin: '24px 0 6px' }}>Meus convites ({convitesLink.length})</h3>
+        {convitesLink.length === 0 && (
+          <p style={{ color: 'var(--muted)' }}>Nenhum convite por link ainda. Gere o primeiro acima.</p>
+        )}
+        {convitesLink.map((c) => {
+          const status = statusConviteLink(c);
+          return (
+            <div key={c.id} className="lista-item" style={{ flexWrap: 'wrap' }}>
+              <div className="lista-item-corpo">
+                <div className="lista-item-titulo">“{c.apresentacao}”</div>
+                <div className="lista-item-sub">
+                  {ROTULO_STATUS_CONVITE_LINK[status]} · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)}
+                </div>
+              </div>
+              {status === 'enviado' && (
+                <button type="button" className="btn secundario pequeno" onClick={() => onRevogarConviteLink(c.id)}>
+                  Revogar link
+                </button>
+              )}
+            </div>
+          );
+        })}
+
         <h3 style={{ margin: '24px 0 6px' }}>Convites enviados ({enviados.length})</h3>
         {enviados.length === 0 && (
           <p style={{ color: 'var(--muted)' }}>Nenhum convite enviado ainda.</p>
@@ -358,6 +440,15 @@ export default function Amigos({
         ))}
 
         <h3 style={{ margin: '24px 0 6px' }}>Meus amigos ({amigos.length})</h3>
+        <div className="lista-item">
+          <div className="avatar" style={{ background: '#128C7E' }}>{remetente.trim()[0]?.toUpperCase() || '?'}</div>
+          <div className="lista-item-corpo">
+            <div className="lista-item-titulo">
+              Você — {remetente} {verificado && <span className="selo-verificado">✓ Verificado</span>}
+            </div>
+            <div className="lista-item-sub">É você, nesta conta.</div>
+          </div>
+        </div>
         {amigos.length === 0 && (
           <div className="vazio">
             <div className="vazio-icone">👥</div>

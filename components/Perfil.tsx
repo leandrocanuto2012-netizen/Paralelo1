@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Acessibilidade, Perfil, Post, Privacidade, Topico, Visibilidade } from '../lib/types';
+import type { Acessibilidade, Carimbo, DescricaoAcessibilidade, Laudo, Perfil, Post, Privacidade, Topico, Visibilidade } from '../lib/types';
 import type { StatusSupabase } from '../lib/supabase';
 import type { ConsentimentoLGPD } from '../lib/lgpd';
 import { TERMO_LGPD_SECOES, formatarConsentimento } from '../lib/lgpd';
+import { nivelRecompensa, temLaudoAprovado, validarLaudo } from '../lib/store';
+import type { PontuacaoConvidador } from '../lib/store';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
+import MinhaAcessibilidade from './MinhaAcessibilidade';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
   { valor: 'publico', rotulo: 'Público (todo mundo)' },
@@ -32,6 +35,19 @@ interface Props {
   sessaoInicio: number | null;
   usuarioLogado: string | null;
   onTrocarSenha: (input: { senhaAtual: string; novaSenha: string; confirmar: string }) => Promise<string | null>;
+  // Minha acessibilidade + laudo + passaporte.
+  descricao: DescricaoAcessibilidade;
+  onSalvarDescricao: (d: DescricaoAcessibilidade) => string | null;
+  laudo: Laudo | null;
+  onAnexarLaudo: (input: { nomeArquivo: string; tipo: string; dados: string }) => string | null;
+  carimbos: Carimbo[];
+  // Pontuação do convidador (taxa de aceitação) — mostra no passaporte.
+  pontuacao: PontuacaoConvidador;
+  // Área do administrador (discreta): entra no Admin para criar a conta
+  // (primeiro acesso) ou fazer login. Só o Leandro usa.
+  adminContaExiste: boolean;
+  adminAutenticado: boolean;
+  onIrAdmin: () => void;
 }
 
 export default function Perfil({
@@ -53,6 +69,15 @@ export default function Perfil({
   sessaoInicio,
   usuarioLogado,
   onTrocarSenha,
+  descricao,
+  onSalvarDescricao,
+  laudo,
+  onAnexarLaudo,
+  carimbos,
+  pontuacao,
+  adminContaExiste,
+  adminAutenticado,
+  onIrAdmin,
 }: Props) {
   const [editando, setEditando] = useState(false);
   const [mostrarTermo, setMostrarTermo] = useState(false);
@@ -70,6 +95,21 @@ export default function Perfil({
   const [senhaConfirmar, setSenhaConfirmar] = useState('');
   const [msgSenha, setMsgSenha] = useState<string | null>(null);
   const [okSenha, setOkSenha] = useState(false);
+  // Minha acessibilidade (formulário) + laudo.
+  const [descDificuldade, setDescDificuldade] = useState(descricao.dificuldade);
+  const [descDesdeQuando, setDescDesdeQuando] = useState(descricao.desdeQuando);
+  const [descNasceuCom, setDescNasceuCom] = useState<DescricaoAcessibilidade['nasceuCom']>(descricao.nasceuCom);
+  const [descQuemAjuda, setDescQuemAjuda] = useState(descricao.quemAjuda);
+  const [descQuemAcompanha, setDescQuemAcompanha] = useState(descricao.quemAcompanha);
+  const [descLocomocao, setDescLocomocao] = useState<DescricaoAcessibilidade['precisaLocomocao']>(descricao.precisaLocomocao);
+  const [descDetalhesLocomocao, setDescDetalhesLocomocao] = useState(descricao.detalhesLocomocao);
+  const [msgDescricao, setMsgDescricao] = useState<string | null>(null);
+  const [okDescricao, setOkDescricao] = useState(false);
+  const [msgLaudo, setMsgLaudo] = useState<string | null>(null);
+  const [okLaudo, setOkLaudo] = useState(false);
+  const inputLaudo = useRef<HTMLInputElement>(null);
+
+  const verificado = temLaudoAprovado(laudo);
 
   useEffect(() => {
     setVozes(vozesAparelhoPtBr());
@@ -103,6 +143,51 @@ export default function Perfil({
     if (!nome.trim()) return;
     onSalvarPerfil({ ...perfil, nome: nome.trim(), usuario: usuario.trim() || '@leandro', bio: bio.trim(), cidade: cidade.trim(), foto });
     setEditando(false);
+  };
+
+  const salvarDescricao = () => {
+    const msg = onSalvarDescricao({
+      dificuldade: descDificuldade,
+      desdeQuando: descDesdeQuando,
+      nasceuCom: descNasceuCom,
+      quemAjuda: descQuemAjuda,
+      quemAcompanha: descQuemAcompanha,
+      precisaLocomocao: descLocomocao,
+      detalhesLocomocao: descDetalhesLocomocao,
+    });
+    if (msg) {
+      setMsgDescricao(msg);
+      setOkDescricao(false);
+      return;
+    }
+    setMsgDescricao(null);
+    setOkDescricao(true);
+  };
+
+  const escolherLaudo = (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    const erroTamanho = validarLaudo({ nome: arquivo.name, tipo: arquivo.type, tamanhoBytes: arquivo.size });
+    if (erroTamanho) {
+      setMsgLaudo(erroTamanho);
+      setOkLaudo(false);
+      return;
+    }
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      const msg = onAnexarLaudo({ nomeArquivo: arquivo.name, tipo: arquivo.type, dados: String(leitor.result) });
+      if (msg) {
+        setMsgLaudo(msg);
+        setOkLaudo(false);
+        return;
+      }
+      setMsgLaudo(null);
+      setOkLaudo(true);
+    };
+    leitor.onerror = () => {
+      setMsgLaudo('Não consegui ler o arquivo do laudo.');
+      setOkLaudo(false);
+    };
+    leitor.readAsDataURL(arquivo);
   };
 
   // Trocar um item da privacidade: afina depois da escolha mestra
@@ -145,11 +230,23 @@ export default function Perfil({
             {foto ? <img src={foto} alt="" /> : perfil.nome.charAt(0).toUpperCase()}
           </div>
           <div style={{ flex: 1 }}>
-            <h2 style={{ fontSize: '1.5rem' }}>{perfil.nome}</h2>
+            <h2 style={{ fontSize: '1.5rem' }}>
+              {perfil.nome} {verificado && <span className="selo-verificado">✓ Verificado</span>}
+            </h2>
             <p style={{ color: 'var(--muted)' }}>{perfil.usuario} · {perfil.cidade}</p>
           </div>
         </div>
         <p>{perfil.bio}</p>
+        {(() => {
+          const nivel = nivelRecompensa(carimbos.length, pontuacao.taxa);
+          return (
+            <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
+              🛂 Passaporte ParaLelo: {nivel.titulo} · {nivel.total} {nivel.total === 1 ? 'carimbo' : 'carimbos'}
+              {nivel.proximoMarco !== null ? ` (faltam ${nivel.faltam} para o próximo nível)` : ''} · Pontuação: {pontuacao.rotulo}
+              {pontuacao.taxa !== null ? ` (${pontuacao.aceitos} de ${pontuacao.enviados} convites aceitos)` : ''}
+            </p>
+          );
+        })()}
         <div className="contadores">
           <div className="contador"><b>{posts.length}</b><span>Posts</span></div>
           <div className="contador"><b>{comentarios}</b><span>Comentários</span></div>
@@ -296,6 +393,88 @@ export default function Perfil({
           Kokoro, na voz escolhida acima. Textos que você escreve (posts, descrições) são lidos
           pela voz do aparelho. O Alex é uma voz original open-source — não imita nenhum personagem.
         </p>
+      </div>
+
+      <div className="card">
+        <h2>Minha acessibilidade</h2>
+        <p className="card-sub">
+          Descreva a sua acessibilidade, em linguagem simples. A descrição aparece na lateral do app
+          (abaixo das abas) e pode ser apresentada em qualquer lugar com um toque — compartilhar, PDF, Excel ou Word.
+          Ela segue a visibilidade do seu perfil (público / amigos / família / só eu).
+        </p>
+        <div className="campo">
+          <label htmlFor="desc-dificuldade">Dificuldade / necessidade</label>
+          <textarea
+            id="desc-dificuldade"
+            value={descDificuldade}
+            onChange={(e) => setDescDificuldade(e.target.value)}
+            placeholder="Ex.: tenho baixa visão e uso bengala"
+            maxLength={1000}
+          />
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-desde">Desde quando</label>
+          <input id="desc-desde" type="text" value={descDesdeQuando} onChange={(e) => setDescDesdeQuando(e.target.value)} placeholder="Ex.: desde 2019" />
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-nasceu">Nasceu com isso?</label>
+          <select id="desc-nasceu" value={descNasceuCom} onChange={(e) => setDescNasceuCom(e.target.value as DescricaoAcessibilidade['nasceuCom'])}>
+            <option value="">Prefiro não dizer</option>
+            <option value="sim">Sim</option>
+            <option value="nao">Não</option>
+          </select>
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-ajuda">Quem te ajuda no dia a dia</label>
+          <input id="desc-ajuda" type="text" value={descQuemAjuda} onChange={(e) => setDescQuemAjuda(e.target.value)} placeholder="Ex.: minha mãe" />
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-acompanha">Quem te leva / acompanha nos lugares</label>
+          <input id="desc-acompanha" type="text" value={descQuemAcompanha} onChange={(e) => setDescQuemAcompanha(e.target.value)} placeholder="Ex.: meu irmão" />
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-locomocao">Precisa de locomoção / transporte?</label>
+          <select id="desc-locomocao" value={descLocomocao} onChange={(e) => setDescLocomocao(e.target.value as DescricaoAcessibilidade['precisaLocomocao'])}>
+            <option value="">Prefiro não dizer</option>
+            <option value="sim">Sim</option>
+            <option value="nao">Não</option>
+          </select>
+        </div>
+        <div className="campo">
+          <label htmlFor="desc-detalhes-locomocao">Detalhes da locomoção</label>
+          <input id="desc-detalhes-locomocao" type="text" value={descDetalhesLocomocao} onChange={(e) => setDescDetalhesLocomocao(e.target.value)} placeholder="Ex.: cadeira de rodas, carro adaptado" />
+        </div>
+        {msgDescricao && <div className="erro" role="alert">{msgDescricao}</div>}
+        {okDescricao && <p role="status">Descrição salva.</p>}
+        <button type="button" className="btn" onClick={salvarDescricao}>Salvar a minha acessibilidade</button>
+
+        <div style={{ marginTop: 20 }}>
+          <MinhaAcessibilidade nome={perfil.nome} descricao={descricao} />
+        </div>
+
+        <div style={{ marginTop: 20, borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
+          <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Laudo médico</h3>
+          <p className="card-sub">
+            Anexe o laudo do médico (PDF ou foto). Ele vai para a fila de validação do admin (Leandro).
+            Quando aprovado, aparece o selo <strong>✓ Verificado</strong> ao lado do seu nome.
+            O arquivo do laudo só é visto por você e pelo admin — nunca é público.
+          </p>
+          {laudo && (
+            <p>
+              Laudo atual: <strong>{laudo.nomeArquivo}</strong> —{' '}
+              {laudo.status === 'pendente' && '⏳ Aguardando validação do admin.'}
+              {laudo.status === 'aprovado' && '✓ Aprovado — você está Verificado.'}
+              {laudo.status === 'rejeitado' && '✗ Não aprovado — envie outro laudo.'}
+            </p>
+          )}
+          {!laudo && <p style={{ color: 'var(--muted)' }}>Nenhum laudo anexado ainda.</p>}
+          {msgLaudo && <div className="erro" role="alert">{msgLaudo}</div>}
+          {okLaudo && <p role="status">Laudo enviado para validação.</p>}
+          <div className="campo">
+            <label htmlFor="laudo-arquivo">Arquivo do laudo (PDF ou imagem, até 4 MB)</label>
+            <input ref={inputLaudo} id="laudo-arquivo" type="file" accept="application/pdf,image/*" onChange={(e) => escolherLaudo(e.target.files?.[0])} />
+          </div>
+        </div>
       </div>
 
       <div className="card">
@@ -484,7 +663,21 @@ export default function Perfil({
       <div className="card">
         <h2>Conta e sessão</h2>
         <p className="card-sub">Você está dentro do ParaLelo. Sair não apaga nada.</p>
-        <button type="button" className="btn perigo" onClick={onSair}>Sair do ParaLelo</button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="btn perigo" onClick={onSair}>Sair do ParaLelo</button>
+          {!adminAutenticado && (
+            <button type="button" className="btn secundario" onClick={onIrAdmin}>
+              Área do administrador
+            </button>
+          )}
+        </div>
+        {!adminAutenticado && (
+          <p className="card-sub" style={{ marginTop: 8 }}>
+            {adminContaExiste
+              ? 'A área do administrador é só do Leandro — entre com o usuário e a senha do admin.'
+              : 'A área do administrador é só do Leandro — no primeiro acesso, é aqui que ele cria o acesso.'}
+          </p>
+        )}
       </div>
     </div>
   );

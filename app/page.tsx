@@ -1,22 +1,26 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type {
   Acessibilidade,
   AlertaAdmin,
   AlvoDenuncia,
   Amigo,
+  Carimbo,
   Conexoes,
   Conta,
   ContaAdmin,
   ConviteAmizade,
+  ConviteLink,
   CorPost,
   Denuncia,
+  DescricaoAcessibilidade,
   Encontro,
   EventoConvite,
   Familiar,
   FiltroFeed,
+  Laudo,
   LinkExterno,
   MarcoUsuarios,
   Medico,
@@ -34,7 +38,7 @@ import type {
   Topico,
   UsuarioBloqueado,
 } from '../lib/types';
-import { COMUNIDADES } from '../lib/types';
+import { ABA_ABERTURA, COMUNIDADES, TEXTO_RODAPE } from '../lib/types';
 import {
   CHAVES,
   acessibilidadePadrao,
@@ -51,6 +55,7 @@ import {
   alternarMembership,
   alternarReacao,
   alternarSalvar,
+  anexarLaudo,
   apagarTodosOsDados,
   aplicarModoMestre,
   bloquearUsuario,
@@ -59,6 +64,7 @@ import {
   cancelarConviteEnviado,
   conexoesPadrao,
   criarAlertaAdmin,
+  criarConviteLink,
   criarDenuncia,
   criarMomento,
   criarPost,
@@ -66,12 +72,14 @@ import {
   definirMentor,
   desbloquearUsuario,
   desfazerUltimaAcao,
+  descricaoAcessibilidadePadrao,
   editarLugarAmigo,
   editarLugarFamiliar,
   editarParentesco,
   empilharDesfazer,
   enviarConviteAmizade,
   estaBloqueado,
+  estadoConviteLink,
   excluirComentario,
   excluirPost,
   excluirTopico,
@@ -83,26 +91,43 @@ import {
   momentosAtivos,
   novosMarcos,
   perfilPadrao,
+  podeCriarConta,
+  pontuacaoConvidador,
   postsPadrao,
   privacidadePadrao,
   recusarConviteAmizade,
   registrarAcesso,
   registrarEventoConvite,
+  registrarUsoConvite,
   removerAmigo,
   removerFamiliar,
   removerMedico,
   removerOrientacaoMentor,
   resolverDenuncia,
+  resolverLaudo,
   responderTopico,
+  revogarConviteLink,
+  temLaudoAprovado,
+  validarConviteLink,
+  validarDescricaoAcessibilidade,
   TEXTO_MARCO_USUARIOS,
 } from '../lib/store';
-import type { EstadoAmizade } from '../lib/store';
-import { criarConta, criarContaAdmin, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
+import type { EstadoAmizade, EstadoConvite, PontuacaoConvidador } from '../lib/store';
+import { abaAdminVisivel, criarConta, criarContaAdmin, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
 import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../lib/voz';
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
 import { descricaoDaAba } from '../lib/telas';
+import { centroFicaColorido, redesDoMetaverso } from '../lib/metaverso';
 import type { ChaveRede } from '../lib/metaverso';
+import { configOAuth } from '../lib/oauth';
+import type { ConfigOAuth } from '../lib/oauth';
+import {
+  CHAVE_ESTADO_OAUTH,
+  CHAVE_REDE_OAUTH,
+  CHAVE_VERIFIER_OAUTH,
+  redirectUriOAuth,
+} from '../lib/oauth';
 import { publicarParaVivo } from '../lib/paravivo';
 import type { AutorizacaoGravacao, ConsentimentoLGPD, ModoTermo } from '../lib/lgpd';
 import {
@@ -133,11 +158,13 @@ import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
 import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
+import Meeting from '../components/Meeting';
+import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
 import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'meeting' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -173,6 +200,13 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Amigos',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5a6.5 6.5 0 0 1 4 5.5" /></svg>
+    ),
+  },
+  {
+    id: 'meeting',
+    nome: 'Encontros',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>
     ),
   },
   {
@@ -247,9 +281,12 @@ function App() {
   const params = useSearchParams();
   const telaParam = params.get('tela') as Tela | null;
   const abaParam = params.get('aba') as Aba | null;
+  // Convite por link (?convite=<token>) — a validação usa a lista local.
+  const conviteToken = params.get('convite');
 
   const [tela, setTela] = useState<Tela>(telaParam || 'bemvindo');
-  const [aba, setAba] = useState<Aba>(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : 'inicio');
+  // Abertura do app: depois de entrar, abre direto no Metaverso.
+  const [aba, setAba] = useState<Aba>(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : ABA_ABERTURA);
   const [hidratado, setHidratado] = useState(false);
 
   const [perfil, setPerfil] = useState<Perfil>(perfilPadrao());
@@ -291,6 +328,28 @@ function App() {
   const [usuarioLogado, setUsuarioLogado] = useState<string | null>(null);
   // Aviso de comemoração a cada 100 usuários (mostra uma vez por marca).
   const [anuncioMarco, setAnuncioMarco] = useState<string | null>(null);
+  // Minha acessibilidade + laudo + foto colorida do sol (Metaverso).
+  const [descricaoAcessibilidade, setDescricaoAcessibilidade] = useState<DescricaoAcessibilidade>(descricaoAcessibilidadePadrao());
+  const [laudo, setLaudo] = useState<Laudo | null>(null);
+  const [fotoColorida, setFotoColorida] = useState(false);
+  // Convites por link (Passaporte ParaLelo) + carimbos + pontuação.
+  const [convitesLink, setConvitesLink] = useState<ConviteLink[]>([]);
+  const [carimbos, setCarimbos] = useState<Carimbo[]>([]);
+  // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
+  const [adminViaPerfil, setAdminViaPerfil] = useState(false);
+  // Retorno do login OAuth (aviso que aparece no topo do app).
+  const [avisoLoginRede, setAvisoLoginRede] = useState<string | null>(null);
+  const oauthProcessado = useRef(false);
+  // Config do OAuth (IDs públicos — NEXT_PUBLIC_*; sem chaves, "a configurar").
+  const oauthConfig: ConfigOAuth = useMemo(
+    () =>
+      configOAuth({
+        NEXT_PUBLIC_META_APP_ID: process.env.NEXT_PUBLIC_META_APP_ID,
+        NEXT_PUBLIC_X_CLIENT_ID: process.env.NEXT_PUBLIC_X_CLIENT_ID,
+        NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+      }),
+    [],
+  );
 
   // Carrega o que está guardado no navegador (seed quando é a primeira vez).
   useEffect(() => {
@@ -323,11 +382,37 @@ function App() {
     setBloqueados(lerJson<UsuarioBloqueado[]>(CHAVES.bloqueados, []));
     setAdminConta(lerJson<ContaAdmin | null>(CHAVES.admin, null));
     setMarcos(lerJson<MarcoUsuarios[]>(CHAVES.marcos, []));
+    setDescricaoAcessibilidade(lerJson<DescricaoAcessibilidade>(CHAVES.descricaoAcessibilidade, descricaoAcessibilidadePadrao()));
+    setLaudo(lerJson<Laudo | null>(CHAVES.laudo, null));
+    setFotoColorida(lerJson<boolean>(CHAVES.fotoColorida, false));
+    setConvitesLink(lerJson<ConviteLink[]>(CHAVES.convitesLink, []));
+    setCarimbos(lerJson<Carimbo[]>(CHAVES.carimbos, []));
     setSessaoInicio(lerJson<number | null>(CHAVES.sessaoInicio, null));
     setUsuarioLogado(lerJson<string | null>(CHAVES.usuarioLogado, null));
     setHidratado(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ---------- valores derivados (v3) ----------
+  // Convite por link: o token da URL conferido na lista local.
+  const conviteAtivo = useMemo(
+    () => (conviteToken ? validarConviteLink(convitesLink, conviteToken) : null),
+    [convitesLink, conviteToken],
+  );
+  const conviteEstado: EstadoConvite = useMemo(
+    () => estadoConviteLink(convitesLink, conviteToken || ''),
+    [convitesLink, conviteToken],
+  );
+  // Admin: a aba só aparece para o admin (ou para criar o acesso no
+  // primeiro acesso, ou pela entrada discreta no Perfil).
+  const adminVisivel = abaAdminVisivel({ contaExiste: Boolean(adminConta), autenticado: adminAutenticado, viaPerfil: adminViaPerfil });
+  const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
+  // Selo Verificado (laudo aprovado) e pontuação do convidador.
+  const verificado = temLaudoAprovado(laudo);
+  const pontuacao: PontuacaoConvidador = useMemo(
+    () => pontuacaoConvidador(convitesLink, carimbos),
+    [convitesLink, carimbos],
+  );
 
   // Decide a tela inicial a partir do estado guardado (só depois de hidratar).
   useEffect(() => {
@@ -479,6 +564,7 @@ function App() {
       if (!conta) return 'Usuário ou senha incorretos. Confira e tente de novo.';
       persistir(CHAVES.sessao, 'dentro');
       iniciarSessao(conta.usuario);
+      setAba(ABA_ABERTURA);
       setTela('app');
       return null;
     },
@@ -489,25 +575,43 @@ function App() {
     async (usuario: string, senha: string, confirmar: string): Promise<string | null> => {
       if (!autorizado) return 'Você precisa autorizar o ParaLelo a gravar os seus dados para criar a conta.';
       if (!consentido) return 'Você precisa concordar com o Termo de Uso e Privacidade para criar a conta.';
+      // Só com convite: criar conta nova exige um link de convite válido.
+      // (A validação é local — a conferência no servidor, pelo espelho
+      // Supabase, ainda não faz parte desta versão.)
+      if (!conviteToken || !podeCriarConta(convitesLink, conviteToken)) {
+        return 'Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.';
+      }
       try {
         const novas = await criarConta(contas, { usuario, senha, confirmar });
         setContas(novas);
         persistir(CHAVES.contas, novas);
+        // O cadastro com o link carimba o passaporte de quem convidou.
+        try {
+          const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
+          setConvitesLink(uso.convites);
+          setCarimbos(uso.carimbos);
+          persistir(CHAVES.convitesLink, uso.convites);
+          persistir(CHAVES.carimbos, uso.carimbos);
+        } catch {
+          // O carimbo não impede a entrada; a conta já foi criada.
+        }
         persistir(CHAVES.sessao, 'dentro');
         iniciarSessao(usuario.trim().toLowerCase());
+        setAba(ABA_ABERTURA);
         setTela('app');
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui criar a conta.';
       }
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao],
+    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos],
   );
 
   const entrarSemSenha = useCallback(() => {
     if (!autorizado || !consentido) return;
     persistir(CHAVES.sessao, 'dentro');
     iniciarSessao(usuarioLogado || perfil.usuario);
+    setAba(ABA_ABERTURA);
     setTela('app');
   }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario]);
 
@@ -520,6 +624,8 @@ function App() {
         setConexoes(c);
         persistir(CHAVES.conexoes, c);
       }
+      setAdminAutenticado(false);
+      setAdminViaPerfil(false);
       persistir(CHAVES.sessao, 'fora');
       persistir(CHAVES.usuarioLogado, null);
       setTela('login');
@@ -679,6 +785,79 @@ function App() {
       if (c.whatsapp) espelhar('whatsapp_connections', payloadWhatsApp(c, null));
     },
     [persistir, espelhar],
+  );
+
+  // ---------- Minha acessibilidade + laudo ----------
+  const salvarDescricaoAcao = useCallback(
+    (d: DescricaoAcessibilidade): string | null => {
+      const erro = validarDescricaoAcessibilidade(d);
+      if (erro) return erro;
+      setDescricaoAcessibilidade(d);
+      persistir(CHAVES.descricaoAcessibilidade, d);
+      return null;
+    },
+    [persistir],
+  );
+
+  const anexarLaudoAcao = useCallback(
+    (input: { nomeArquivo: string; tipo: string; dados: string }): string | null => {
+      try {
+        const novo = anexarLaudo(laudo, input);
+        setLaudo(novo);
+        persistir(CHAVES.laudo, novo);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui anexar o laudo.';
+      }
+    },
+    [laudo, persistir],
+  );
+
+  const resolverLaudoAcao = useCallback(
+    (decisao: 'aprovar' | 'rejeitar') => {
+      if (!laudo) return;
+      try {
+        const novo = resolverLaudo(laudo, decisao);
+        setLaudo(novo);
+        persistir(CHAVES.laudo, novo);
+      } catch {
+        // O laudo já foi resolvido; nada a fazer.
+      }
+    },
+    [laudo, persistir],
+  );
+
+  // ---------- Convites por link (Passaporte ParaLelo) ----------
+  const criarConviteLinkAcao = useCallback(
+    (apresentacao: string): string | null => {
+      try {
+        const novos = criarConviteLink(convitesLink, {
+          apresentacao,
+          convidadorNome: perfil.nome,
+          convidadorUsuario: perfil.usuario,
+          convidadorFoto: perfil.foto,
+        });
+        setConvitesLink(novos);
+        persistir(CHAVES.convitesLink, novos);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui criar o convite.';
+      }
+    },
+    [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir],
+  );
+
+  const revogarConviteLinkAcao = useCallback(
+    (id: string) => {
+      try {
+        const novos = revogarConviteLink(convitesLink, id);
+        setConvitesLink(novos);
+        persistir(CHAVES.convitesLink, novos);
+      } catch {
+        // Convite não encontrado; nada a fazer.
+      }
+    },
+    [convitesLink, persistir],
   );
 
   const adicionarExternoAcao = useCallback(
@@ -990,6 +1169,30 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  // Entrada discreta na área do administrador, pelo Perfil: mostra a
+  // aba Admin para criar o acesso (primeiro acesso) ou fazer login.
+  const irAdminAcao = useCallback(() => {
+    setAdminViaPerfil(true);
+    irParaAba('admin');
+  }, [irParaAba]);
+
+  // Clicar no centro do Metaverso (o sol): se estiver conectado, a foto
+  // fica colorida (e continua colorida depois); se não estiver, fica
+  // preta e branca. Nos dois casos, abre a rede social (Início).
+  const aoClicarCentro = useCallback(() => {
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const colorida = centroFicaColorido(online, fotoColorida);
+    setFotoColorida(colorida);
+    persistir(CHAVES.fotoColorida, colorida);
+    irParaAba('inicio');
+  }, [fotoColorida, persistir, irParaAba]);
+
+  // Guarda da aba Admin: usuário convencional nunca fica nela — se
+  // cair aqui sem permissão (ex.: ?aba=admin na URL), volta ao Metaverso.
+  useEffect(() => {
+    if (tela === 'app' && aba === 'admin' && !adminVisivel) irParaAba(ABA_ABERTURA);
+  }, [tela, aba, adminVisivel, irParaAba]);
+
   // ---------- Privacidade e Segurança + filtro do feed ----------
   const salvarPrivacidadeAcao = useCallback(
     (p: Privacidade) => {
@@ -1211,7 +1414,11 @@ function App() {
     [adminConta, registrarAcessoAcao],
   );
 
-  const sairAdminAcao = useCallback(() => setAdminAutenticado(false), []);
+  const sairAdminAcao = useCallback(() => {
+    setAdminAutenticado(false);
+    setAdminViaPerfil(false);
+    setAba(ABA_ABERTURA);
+  }, []);
 
   const trocarSenhaAdminAcao = useCallback(
     async (input: { senhaAtual: string; novaSenha: string; confirmar: string }): Promise<string | null> => {
@@ -1251,11 +1458,7 @@ function App() {
         mentor: mentor?.nome || null,
         salvos: posts.filter((p) => p.salvo).length,
         comunidades: COMUNIDADES.length,
-        redesConectadas:
-          (conexoes.whatsapp ? 1 : 0) +
-          externos.filter((e) => e.rede === 'Facebook').length +
-          externos.filter((e) => e.rede === 'Instagram').length +
-          externos.filter((e) => e.rede === 'X').length,
+        redesConectadas: redesDoMetaverso(conexoes).filter((p) => p.conectado).length,
       }),
     [aba, posts, topicos, amigos, familiares, medicos, mentor, conexoes, externos],
   );
@@ -1295,6 +1498,64 @@ function App() {
   const testarSupabaseAcao = useCallback(() => {
     void testarSupabase().then(setStatusSupabase).catch(() => undefined);
   }, []);
+
+  // Volta do login oficial (OAuth): o provedor devolve ?rede=...&code=...
+  // &state=... — confere o estado, troca o código pelo perfil no
+  // servidor (/api/oauth-trocar) e marca a rede como conectada de
+  // verdade, com o nome real do provedor. Sem as chaves, a rota avisa
+  // que não está configurado (nunca finge que conectou).
+  useEffect(() => {
+    if (!hidratado || oauthProcessado.current) return;
+    const rede = params.get('rede') as 'facebook' | 'instagram' | 'x' | null;
+    const code = params.get('code');
+    const estado = params.get('state');
+    if (!rede || !code || !estado) return;
+    oauthProcessado.current = true;
+    const estadoSalvo = sessionStorage.getItem(CHAVE_ESTADO_OAUTH);
+    const redeSalva = sessionStorage.getItem(CHAVE_REDE_OAUTH);
+    const limparUrl = () => {
+      const resto = new URLSearchParams(params.toString());
+      resto.delete('rede');
+      resto.delete('code');
+      resto.delete('state');
+      const query = resto.toString();
+      window.history.replaceState(null, '', query ? `${window.location.pathname}?${query}` : window.location.pathname);
+    };
+    if (estadoSalvo !== estado || redeSalva !== rede) {
+      setAvisoLoginRede('O retorno do login não confere. Tente entrar com a rede de novo.');
+      limparUrl();
+      return;
+    }
+    const codeVerifier = sessionStorage.getItem(CHAVE_VERIFIER_OAUTH) || '';
+    sessionStorage.removeItem(CHAVE_ESTADO_OAUTH);
+    sessionStorage.removeItem(CHAVE_REDE_OAUTH);
+    sessionStorage.removeItem(CHAVE_VERIFIER_OAUTH);
+    void fetch('/api/oauth-trocar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rede, code, redirectUri: redirectUriOAuth(oauthConfig, rede), codeVerifier }),
+    })
+      .then((r) => r.json())
+      .then((dados: { ok?: boolean; nome?: string; usuario?: string; mensagem?: string; erro?: string }) => {
+        limparUrl();
+        if (!dados.ok) {
+          setAvisoLoginRede(dados.mensagem || dados.erro || 'O login não foi concluído.');
+          return;
+        }
+        const nomeRede = rede === 'facebook' ? 'Facebook' : rede === 'instagram' ? 'Instagram' : 'X';
+        salvarConexoes({
+          ...conexoes,
+          [rede]: { nome: dados.nome || nomeRede, usuario: dados.usuario || '', origem: 'oauth', confirmado: true },
+        });
+        setAvisoLoginRede(`${nomeRede} conectado com o login oficial! ✓`);
+        setAba('redes');
+      })
+      .catch(() => {
+        limparUrl();
+        setAvisoLoginRede('Não foi possível concluir o login. Tente de novo.');
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidratado, params]);
 
   // Listas sem usuários bloqueados (o Admin vê as listas completas).
   const amigosVisiveis = useMemo(
@@ -1346,6 +1607,9 @@ function App() {
             amigos={amigosVisiveis}
             onAlternarFeedAmigos={alternarFeedAmigosAcao}
             onPublicarParaVivo={publicarParaVivoAcao}
+            verificado={verificado}
+            descricaoAcessibilidade={descricaoAcessibilidade}
+            onIrPerfil={() => irParaAba('perfil')}
           />
         );
       case 'explorar':
@@ -1367,6 +1631,7 @@ function App() {
             conexoes={conexoes}
             externos={externos}
             config={config}
+            oauthConfig={oauthConfig}
             onSalvarConexoes={salvarConexoes}
             onAdicionarExterno={adicionarExternoAcao}
             onRemoverExterno={removerExterno}
@@ -1392,6 +1657,21 @@ function App() {
             onAgendarEncontro={agendarEncontroAcao}
             onEditarLugar={editarLugarAmigoAcao}
             onDenunciar={denunciarAcao}
+            convitesLink={convitesLink}
+            carimbos={carimbos}
+            pontuacao={pontuacao}
+            verificado={verificado}
+            onCriarConviteLink={criarConviteLinkAcao}
+            onRevogarConviteLink={revogarConviteLinkAcao}
+          />
+        );
+      case 'meeting':
+        return (
+          <Meeting
+            amigos={amigosVisiveis}
+            convites={convites}
+            config={config}
+            onIrAmigos={() => irParaAba('amigos')}
           />
         );
       case 'familia':
@@ -1428,13 +1708,15 @@ function App() {
             conexoes={conexoes}
             privacidade={privacidade}
             config={config}
+            fotoColorida={fotoColorida}
             onNavegar={navegarRedeAcao}
+            onCentro={aoClicarCentro}
           />
         );
       case 'servicos':
         return <Servicos links={servicos} config={config} onAdicionar={adicionarServicoAcao} onRemover={removerServico} />;
       case 'salvos':
-        return <Salvos posts={posts} perfil={perfil} config={config} onReagir={reagir} onComentar={comentar} onSalvar={salvar} onExcluir={excluir} onDenunciar={denunciarAcao} />;
+        return <Salvos posts={posts} perfil={perfil} config={config} verificado={verificado} onReagir={reagir} onComentar={comentar} onSalvar={salvar} onExcluir={excluir} onDenunciar={denunciarAcao} />;
       case 'perfil':
         return (
           <PerfilAba
@@ -1456,6 +1738,15 @@ function App() {
             sessaoInicio={sessaoInicio}
             usuarioLogado={usuarioLogado}
             onTrocarSenha={trocarSenhaAcao}
+            descricao={descricaoAcessibilidade}
+            onSalvarDescricao={salvarDescricaoAcao}
+            laudo={laudo}
+            onAnexarLaudo={anexarLaudoAcao}
+            carimbos={carimbos}
+            pontuacao={pontuacao}
+            adminContaExiste={Boolean(adminConta)}
+            adminAutenticado={adminAutenticado}
+            onIrAdmin={irAdminAcao}
           />
         );
       case 'admin':
@@ -1476,6 +1767,8 @@ function App() {
             numeros={numerosRede}
             totais={totaisRede}
             marcos={marcos}
+            laudo={laudo}
+            onResolverLaudo={resolverLaudoAcao}
             onCriarAdmin={criarContaAdminAcao}
             onLoginAdmin={loginAdminAcao}
             onSairAdmin={sairAdminAcao}
@@ -1513,6 +1806,9 @@ function App() {
     apagarPostAdminAcao, apagarComentarioAdminAcao, removerPessoaAdminAcao,
     bloquearUsuarioAcao, desbloquearUsuarioAcao, desfazerBloqueioAcao,
     marcarAlertasLidosAcao, trocarSenhaAdminAcao,
+    descricaoAcessibilidade, laudo, fotoColorida, convitesLink, carimbos, pontuacao, verificado,
+    oauthConfig, salvarDescricaoAcao, anexarLaudoAcao, resolverLaudoAcao,
+    criarConviteLinkAcao, revogarConviteLinkAcao, irAdminAcao, aoClicarCentro,
   ]);
 
   // ---------- telas de primeiro acesso ----------
@@ -1527,6 +1823,7 @@ function App() {
           </div>
         </header>
         <BoasVindas config={config} onEscolher={escolherModo} />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
   }
@@ -1542,6 +1839,7 @@ function App() {
           </div>
         </header>
         <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
   }
@@ -1557,6 +1855,7 @@ function App() {
           </div>
         </header>
         <Autorizacao config={config} onAutorizar={autorizar} />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
   }
@@ -1580,7 +1879,10 @@ function App() {
           onCriarConta={criarContaEEntrar}
           onEntrarWhatsApp={entrarSemSenha}
           onEntrarDireto={entrarSemSenha}
+          convite={conviteAtivo}
+          conviteEstado={conviteEstado}
         />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
   }
@@ -1606,6 +1908,7 @@ function App() {
           onConfirmarSaida={confirmarSaida}
           onContinuar={() => setTela('app')}
         />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
   }
@@ -1629,6 +1932,15 @@ function App() {
 
       <Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />
 
+      {avisoLoginRede && (
+        <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
+          <strong>{avisoLoginRede}</strong>
+          <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoLoginRede(null)}>
+            Fechar
+          </button>
+        </div>
+      )}
+
       {anuncioMarco && (
         <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
           <strong>🎉 {anuncioMarco}</strong>
@@ -1641,7 +1953,7 @@ function App() {
       <div className="app-shell">
         <aside className="sidebar" aria-label="Navegação principal">
           <nav className="sidebar-card">
-            {ABAS.map((a) => (
+            {abasVisiveis.map((a) => (
               <button key={a.id} type="button" className={`nav-item ${aba === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={aba === a.id ? 'page' : undefined}>
                 {a.icone}
                 {a.nome}
@@ -1649,14 +1961,22 @@ function App() {
             ))}
           </nav>
           <div className="sidebar-card" style={{ marginTop: 16 }}>
+            <MinhaAcessibilidade nome={perfil.nome} descricao={descricaoAcessibilidade} compacto onIrPerfil={() => irParaAba('perfil')} />
+          </div>
+          <div className="sidebar-card" style={{ marginTop: 16 }}>
             <h3 style={{ fontSize: '1rem', marginBottom: 4 }}>WhatsApp</h3>
             <p style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>
-              {conexoes.whatsapp ? `Conectado · ${conexoes.whatsapp.numeroMascarado}` : 'Não conectado'}
+              {conexoes.whatsapp
+                ? conexoes.whatsapp.confirmado
+                  ? `✓ Confirmado · ${conexoes.whatsapp.numeroMascarado}`
+                  : `Salvo · ${conexoes.whatsapp.numeroMascarado} — falta confirmar`
+                : 'Não conectado'}
             </p>
             <button type="button" className="btn secundario btn-block" style={{ marginTop: 12 }} onClick={() => irParaAba('redes')}>
               Falar com alguém no WhatsApp
             </button>
           </div>
+          <div className="rodape-lateral">{TEXTO_RODAPE}</div>
         </aside>
 
         <main className="main-col">{conteudoAba}</main>
@@ -1692,9 +2012,10 @@ function App() {
         </aside>
       </div>
 
+      <div className="rodape-mobile">{TEXTO_RODAPE}</div>
       <nav className="bottom-nav" aria-label="Navegação principal">
         <div className="bottom-nav-itens">
-          {ABAS.map((a) => (
+          {abasVisiveis.map((a) => (
             <button key={a.id} type="button" className={`bottom-nav-item ${aba === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={aba === a.id ? 'page' : undefined}>
               {a.icone}
               {a.nome}

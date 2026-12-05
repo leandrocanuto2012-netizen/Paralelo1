@@ -10,9 +10,11 @@ interface Props {
   onSalvar: (postId: string) => void;
   onExcluir: (postId: string) => void;
   onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
+  // Selo Verificado do autor (laudo aprovado).
+  verificado?: boolean;
 }
 
-export default function Salvos({ posts, perfil, config, onReagir, onComentar, onSalvar, onExcluir, onDenunciar }: Props) {
+export default function Salvos({ posts, perfil, config, onReagir, onComentar, onSalvar, onExcluir, onDenunciar, verificado = false }: Props) {
   const salvos = posts.filter((p) => p.salvo);
   return (
     <div>
@@ -28,7 +30,7 @@ export default function Salvos({ posts, perfil, config, onReagir, onComentar, on
         </div>
       )}
       {salvos.map((p) => (
-        <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
+        <PostCard key={p.id} post={p} perfil={perfil} config={config} verificado={verificado} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
       ))}
     </div>
   );

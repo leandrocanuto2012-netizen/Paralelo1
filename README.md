@@ -48,6 +48,54 @@ projeto Supabase (nunca commite o arquivo com os valores reais):
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 
+## Conexões de verdade — login OAuth e WhatsApp Business
+
+As redes só mostram "Conectado/Confirmado" depois de um passo real
+(login oficial, confirmação no wa.me ou código do WhatsApp Business).
+Salvar o nome/@ à mão é só o primeiro passo. **As chaves abaixo ainda
+não foram fornecidas** — sem elas, os botões mostram "a configurar"
+(nunca um sucesso falso) e o app usa a confirmação gratuita pelo wa.me.
+
+### Login oficial (Facebook / Instagram / X)
+
+1. Crie o app no [Meta for Developers](https://developers.facebook.com)
+   (Facebook Login + produto Instagram) e no
+   [X Developer Portal](https://developer.x.com) (OAuth 2.0).
+2. No painel do Render (Environment) e no `.env.local`, adicione:
+   - `NEXT_PUBLIC_META_APP_ID` — ID do app Meta (público, vai no navegador)
+   - `META_APP_SECRET` — segredo do app Meta (**só no servidor**, nunca no navegador nem no repositório)
+   - `NEXT_PUBLIC_X_CLIENT_ID` — Client ID do app X (público)
+   - `X_CLIENT_SECRET` — segredo do app X (**só no servidor**)
+3. Redirect URIs (cadastrar no app Meta e no app X, exatamente assim):
+   - `https://paralelo1.onrender.com/?rede=facebook`
+   - `https://paralelo1.onrender.com/?rede=instagram`
+   - `https://paralelo1.onrender.com/?rede=x`
+4. A troca do código pelo token acontece no servidor
+   (`app/api/oauth-trocar/route.ts`); o segredo nunca sai do servidor.
+
+### Verificação por código (WhatsApp Business)
+
+1. No [Meta Business Suite](https://business.facebook.com), crie o número
+   do WhatsApp Business e um modelo de mensagem com o código
+   (nome padrão do modelo: `codigo_verificacao`).
+2. No painel do Render (Environment) e no `.env.local`, adicione:
+   - `WHATSAPP_BUSINESS_PHONE_NUMBER_ID` — ID do número no Meta Business
+   - `WHATSAPP_BUSINESS_ACCESS_TOKEN` — token de acesso (**só no servidor**)
+   - `WHATSAPP_BUSINESS_TEMPLATE` — nome do modelo (opcional; padrão `codigo_verificacao`)
+3. Sem essas variáveis, a rota `app/api/whatsapp-verificar` responde
+   "não configurado" e a interface usa a confirmação gratuita pelo wa.me.
+
+## Convites por link (Passaporte ParaLelo) — validação local
+
+Criar conta nova exige um link de convite válido (24h). A validação é
+**local-first**: o token, quem convidou, quando foi criado e quando expira
+ficam guardados no navegador de quem criou o link e são conferidos no
+cadastro. **A validação entre aparelhos diferentes (e a conferência no
+servidor) precisa do espelho Supabase e não faz parte desta versão.**
+A pontuação do convidador é a taxa de aceitação (aceitos / enviados);
+nenhuma restrição é aplicada por causa da pontuação nesta versão — as
+penalidades futuras serão definidas pelo Leandro depois.
+
 ## Deploy no Render — Web Service (só hospedagem)
 
 Veja `render.yaml`. Passos no painel do Render (https://dashboard.render.com):

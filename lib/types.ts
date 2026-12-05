@@ -85,10 +85,30 @@ export interface ConexaoRede {
   usuario: string;
   url?: string;
   foto?: string;
+  // Como a rede foi ligada: 'manual' = nome/@ digitados (só salvo, NÃO
+  // é uma conexão de verdade); 'oauth' = login oficial (Facebook/
+  // Instagram via Meta, X via OAuth 2.0) — só aí mostra Conectado.
+  origem?: 'manual' | 'oauth';
+  // Confirmado só depois de um passo real (login OAuth). Salvo à mão
+  // nunca é "conectado".
+  confirmado?: boolean;
 }
 
 export interface Conexoes {
-  whatsapp: { numeroMascarado: string; nome?: string } | null;
+  // WhatsApp: o número fica salvo (primeiro passo) e depois é
+  // CONFIRMADO — pela confirmação no wa.me (grátis) ou pelo código da
+  // API do WhatsApp Business. Salvo ≠ confirmado: o planeta e o cartão
+  // mostram os dois estados. O número completo fica só no aparelho
+  // (para abrir o wa.me); o espelho só recebe o número mascarado.
+  whatsapp: {
+    numeroMascarado: string;
+    numero?: string; // dígitos completos com DDI/DDD (só no aparelho)
+    nome?: string;
+    confirmado: boolean;
+    confirmadoPor?: 'wa-me' | 'business';
+    confirmadoEm?: number;
+    codigo?: string; // código de confirmação atual (some ao confirmar)
+  } | null;
   facebook: ConexaoRede | null;
   instagram: ConexaoRede | null;
   x: ConexaoRede | null;
@@ -111,11 +131,11 @@ export interface ServicoLink {
   criadoEm: number;
 }
 
-// Abas do app (ordem do menu): as 7 originais + Amigos, Família,
-// Médicos, Mentor e Metaverso.
+// Abas do app (ordem do menu): as 7 originais + Amigos, Meeting
+// (Encontros), Família, Médicos, Mentor e Metaverso.
 export type AbaId =
   | 'inicio' | 'explorar' | 'foruns' | 'redes'
-  | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
+  | 'amigos' | 'meeting' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 export const NOMES_ABAS: Record<AbaId, string> = {
@@ -124,6 +144,7 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   foruns: 'Fóruns',
   redes: 'Redes',
   amigos: 'Amigos',
+  meeting: 'Encontros',
   familia: 'Família',
   medicos: 'Médicos',
   mentor: 'Mentor',
@@ -133,6 +154,13 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   perfil: 'Perfil',
   admin: 'Admin',
 };
+
+// Aba de abertura do app: depois de entrar (boas-vindas / LGPD / login),
+// o app abre direto no Metaverso, não no Início.
+export const ABA_ABERTURA: AbaId = 'metaverso';
+
+// Rodapé do app, em todas as telas.
+export const TEXTO_RODAPE = 'Parceria Meta Muse · Produzido por LC Advisor — Leandro';
 
 // ---------- contatos e listas de pessoas (tudo começa vazio) ----------
 
@@ -321,6 +349,64 @@ export interface Conta {
   usuario: string;
   senhaHash: string;
   sal: string;
+  criadoEm: number;
+}
+
+// ---------- Minha acessibilidade (comprovante de acessibilidade) ----------
+// Descrição da acessibilidade da pessoa, em linguagem simples. Guardada
+// só no navegador, junto com o perfil. A descrição segue a visibilidade
+// do perfil (público / amigos / família / só eu).
+export interface DescricaoAcessibilidade {
+  dificuldade: string; // dificuldade / necessidade (texto livre)
+  desdeQuando: string; // desde quando (texto livre, ex.: "desde 2019")
+  nasceuCom: 'sim' | 'nao' | ''; // nasceu com a dificuldade?
+  quemAjuda: string; // quem ajuda no dia a dia
+  quemAcompanha: string; // quem leva / acompanha nos lugares
+  precisaLocomocao: 'sim' | 'nao' | ''; // precisa de locomoção / transporte?
+  detalhesLocomocao: string; // detalhes da locomoção (ex.: cadeira de rodas, carro adaptado)
+}
+
+// Laudo médico (relatório do médico): arquivo guardado só no navegador.
+// Vai para a fila de validação do Admin; só o usuário e o admin veem o
+// arquivo — nunca é público. Aprovado = o usuário ganha o selo Verificado.
+export type StatusLaudo = 'pendente' | 'aprovado' | 'rejeitado';
+
+export interface Laudo {
+  id: string;
+  nomeArquivo: string;
+  tipo: string; // MIME (application/pdf ou image/*)
+  dados: string; // data URL (fica só no navegador; nunca vai ao Supabase)
+  status: StatusLaudo;
+  criadoEm: number;
+  resolvidoEm?: number;
+}
+
+// ---------- Convites por link (só com convite dá para criar conta) ----------
+// Link de convite: dura exatamente 1 dia (24h) a partir da criação.
+// O token, quem convidou, quando foi criado e quando expira ficam
+// guardados localmente e são conferidos no cadastro.
+export interface ConviteLink {
+  id: string;
+  token: string;
+  apresentacao: string; // mensagem curta de apresentação do convidador
+  convidadorNome: string;
+  convidadorUsuario: string;
+  convidadorFoto?: string; // foto real ou nada (nunca foto inventada)
+  criadoEm: number;
+  expiraEm: number; // criadoEm + 24h
+  revogado: boolean;
+  usos: number; // quantas pessoas já se cadastraram com este link
+}
+
+// Carimbo no passaporte do convidador: um por cadastro feito com o
+// link dele, com o nome de quem entrou e a data. Os carimbos contam
+// para o nível de recompensa (só reconhecimento — nenhum valor em
+// dinheiro, desconto ou vantagem material; o concreto é o Leandro
+// quem define depois).
+export interface Carimbo {
+  id: string;
+  conviteId: string;
+  convidadoNome: string;
   criadoEm: number;
 }
 

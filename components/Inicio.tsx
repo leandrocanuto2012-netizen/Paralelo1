@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import type { Acessibilidade, AlvoDenuncia, CorPost, Momento, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
+import type { Acessibilidade, AlvoDenuncia, CorPost, DescricaoAcessibilidade, Momento, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
 import { COMUNIDADES, CORES_POST } from '../lib/types';
 import ParaVivo from './ParaVivo';
+import MinhaAcessibilidade from './MinhaAcessibilidade';
 import { filtrarPosts, momentosAtivos } from '../lib/store';
 import { validarVideo } from '../lib/paravivo';
 import type { FiltroFeed, Amigo } from '../lib/types';
@@ -27,6 +28,11 @@ interface Props {
   onAlternarFeedAmigos: () => void;
   // Publicar o vídeo gravado no ParaVivo (vai para Momentos).
   onPublicarParaVivo: (video: string, duracaoSegundos: number) => void;
+  // Selo Verificado do autor (laudo aprovado) e a descrição de
+  // acessibilidade (cartão compacto no Início, quando preenchida).
+  verificado?: boolean;
+  descricaoAcessibilidade?: DescricaoAcessibilidade | null;
+  onIrPerfil?: () => void;
 }
 
 function lerArquivoComoDataUrl(arquivo: File): Promise<string> {
@@ -55,6 +61,9 @@ export default function Inicio({
   amigos,
   onAlternarFeedAmigos,
   onPublicarParaVivo,
+  verificado = false,
+  descricaoAcessibilidade = null,
+  onIrPerfil,
 }: Props) {
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState<CorPost>('verde');
@@ -367,6 +376,12 @@ export default function Inicio({
         </p>
       </div>
 
+      {descricaoAcessibilidade && (
+        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <MinhaAcessibilidade nome={perfil.nome} descricao={descricaoAcessibilidade} compacto onIrPerfil={onIrPerfil} />
+        </div>
+      )}
+
       <section aria-label="Feed">
         {filtrados.length === 0 && (
           <div className="card vazio">
@@ -400,7 +415,7 @@ export default function Inicio({
           </div>
         )}
         {filtrados.map((p) => (
-          <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
+          <PostCard key={p.id} post={p} perfil={perfil} config={config} verificado={verificado} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} onDenunciar={onDenunciar} />
         ))}
       </section>
     </div>

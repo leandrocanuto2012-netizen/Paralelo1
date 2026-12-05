@@ -1,12 +1,39 @@
-import { useState } from 'react';
+// Aba Redes — conexões DE VERDADE (nada de "conectado" falso).
+// WhatsApp: o número fica salvo (primeiro passo) e depois é
+// CONFIRMADO — pela confirmação no wa.me (grátis) ou pelo código da
+// API do WhatsApp Business. Facebook/Instagram/X: dá para salvar o
+// nome/@ à mão (só "Salvo"), e a conexão de verdade é o login oficial
+// (OAuth do Meta / do X). Sem as chaves do Meta/X, os botões mostram
+// "a configurar" — nunca um sucesso falso. As chaves ainda não foram
+// fornecidas; o fluxo funciona assim que forem ligadas (ver README).
+import { useEffect, useState } from 'react';
 import type { Acessibilidade, Conexoes, LinkExterno } from '../lib/types';
-import { mascararTelefone } from '../lib/types';
+import {
+  confirmarWhatsApp,
+  estadoWhatsApp,
+  iniciarConfirmacaoWhatsApp,
+  linkConfirmacaoWhatsApp,
+  salvarWhatsApp,
+} from '../lib/conexoes';
+import {
+  CHAVE_ESTADO_OAUTH,
+  CHAVE_REDE_OAUTH,
+  CHAVE_VERIFIER_OAUTH,
+  estadoBotaoOAuth,
+  gerarCodeChallenge,
+  gerarCodeVerifier,
+  gerarEstadoOAuth,
+  urlLoginOAuth,
+  type ConfigOAuth,
+  type RedeOAuth,
+} from '../lib/oauth';
 import { descrever, falar } from '../lib/voz';
 
 interface Props {
   conexoes: Conexoes;
   externos: LinkExterno[];
   config: Acessibilidade;
+  oauthConfig: ConfigOAuth;
   onSalvarConexoes: (c: Conexoes) => void;
   onAdicionarExterno: (input: { rede: 'Facebook' | 'Instagram' | 'X'; url: string; nota?: string }) => string | null;
   onRemoverExterno: (id: string) => void;
@@ -18,14 +45,45 @@ const REDES = [
   { chave: 'x', nome: 'X' },
 ] as const;
 
-export default function Redes({ conexoes, externos, config, onSalvarConexoes, onAdicionarExterno, onRemoverExterno }: Props) {
+type ChaveRede = (typeof REDES)[number]['chave'];
+
+const ROTULO_OAUTH: Record<ChaveRede, string> = {
+  facebook: 'Entrar com Facebook',
+  instagram: 'Entrar com Instagram',
+  x: 'Entrar com X',
+};
+
+export default function Redes({ conexoes, externos, config, oauthConfig, onSalvarConexoes, onAdicionarExterno, onRemoverExterno }: Props) {
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [numero, setNumero] = useState('');
   const [redeForm, setRedeForm] = useState<Record<string, { nome: string; usuario: string; url: string }>>({});
   const [extRede, setExtRede] = useState<'Facebook' | 'Instagram' | 'X'>('Facebook');
   const [extUrl, setExtUrl] = useState('');
   const [extNota, setExtNota] = useState('');
+  // Verificação por código (WhatsApp Business): o código enviado fica
+  // só na memória desta tela — nunca é guardado.
+  const [businessConfigurado, setBusinessConfigurado] = useState<boolean | null>(null);
+  const [codigoEnviado, setCodigoEnviado] = useState<string | null>(null);
+  const [codigoDigitado, setCodigoDigitado] = useState('');
+  const [enviandoCodigo, setEnviandoCodigo] = useState(false);
+
+  // Descobre se a verificação por código está ligada no servidor.
+  useEffect(() => {
+    let ativo = true;
+    fetch('/api/whatsapp-verificar')
+      .then((r) => r.json())
+      .then((d: { configurado?: boolean }) => {
+        if (ativo) setBusinessConfigurado(Boolean(d.configurado));
+      })
+      .catch(() => {
+        if (ativo) setBusinessConfigurado(false);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   const enviarBroadcast = () => {
     if (!mensagem.trim()) {
@@ -42,28 +100,119 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
   };
 
   const conectarWhatsApp = () => {
-    const digitos = numero.replace(/\D/g, '');
-    if (digitos.length < 10) {
-      setErro('Digite o número com DDD, só números (ex.: 41984865913).');
-      return;
+    try {
+      const salvo = salvarWhatsApp(numero);
+      onSalvarConexoes({ ...conexoes, whatsapp: salvo });
+      setNumero('');
+      setErro(null);
+      setAviso('Número salvo. Agora confirme no WhatsApp para ele ficar verificado.');
+      void falar('WhatsApp salvo! Agora confirme no WhatsApp.', config);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui salvar o número.');
     }
-    setErro(null);
-    onSalvarConexoes({ ...conexoes, whatsapp: { numeroMascarado: mascararTelefone(digitos) } });
-    setNumero('');
-    void falar('WhatsApp conectado!', config);
   };
 
-  const salvarRede = (chave: 'facebook' | 'instagram' | 'x') => {
+  // wa.me (grátis): abre o WhatsApp com a mensagem e o código.
+  const confirmarNoWhatsApp = () => {
+    const whats = conexoes.whatsapp;
+    if (!whats || !whats.numero) {
+      setErro('Digite o número de novo abaixo para confirmar.');
+      return;
+    }
+    const comCodigo = whats.codigo ? whats : iniciarConfirmacaoWhatsApp(whats);
+    if (!whats.codigo) onSalvarConexoes({ ...conexoes, whatsapp: comCodigo });
+    setErro(null);
+    window.open(linkConfirmacaoWhatsApp(comCodigo.numero!, comCodigo.codigo!), '_blank');
+    setAviso(`WhatsApp aberto com o código ${comCodigo.codigo}. Depois de enviar a mensagem por lá, toque em “Já confirmei no WhatsApp”.`);
+  };
+
+  const jaConfirmeiWhatsApp = () => {
+    const whats = conexoes.whatsapp;
+    if (!whats) return;
+    onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'wa-me') });
+    setAviso('WhatsApp confirmado! ✓');
+    void falar('WhatsApp confirmado!', config);
+  };
+
+  // WhatsApp Business: envia o código e confere o que a pessoa digitou.
+  const enviarCodigoBusiness = async () => {
+    const whats = conexoes.whatsapp;
+    if (!whats?.numero) {
+      setErro('Digite o número de novo abaixo para verificar por código.');
+      return;
+    }
+    setEnviandoCodigo(true);
+    setErro(null);
+    try {
+      const resp = await fetch('/api/whatsapp-verificar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ numero: whats.numero }),
+      });
+      const dados = (await resp.json()) as { ok?: boolean; codigo?: string; erro?: string; mensagem?: string };
+      if (!dados.ok) {
+        if (dados.erro === 'nao-configurado') setBusinessConfigurado(false);
+        setErro(dados.mensagem || 'Não foi possível enviar o código.');
+        return;
+      }
+      setCodigoEnviado(dados.codigo || null);
+      setAviso('Código enviado no seu WhatsApp. Digite o código de 6 números abaixo.');
+    } catch {
+      setErro('Não foi possível falar com o servidor para enviar o código.');
+    } finally {
+      setEnviandoCodigo(false);
+    }
+  };
+
+  const confirmarCodigoBusiness = () => {
+    const whats = conexoes.whatsapp;
+    if (!whats || !codigoEnviado) return;
+    if (codigoDigitado.trim() !== codigoEnviado) {
+      setErro('O código não confere. Confira o número que chegou no seu WhatsApp.');
+      return;
+    }
+    onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'business') });
+    setCodigoEnviado(null);
+    setCodigoDigitado('');
+    setAviso('WhatsApp confirmado por código! ✓');
+    void falar('WhatsApp confirmado!', config);
+  };
+
+  // Login oficial (OAuth): sai para o provedor e volta com o código.
+  const iniciarOAuth = async (rede: RedeOAuth) => {
+    try {
+      const estado = gerarEstadoOAuth();
+      sessionStorage.setItem(CHAVE_ESTADO_OAUTH, estado);
+      sessionStorage.setItem(CHAVE_REDE_OAUTH, rede);
+      if (rede === 'x') {
+        const verifier = gerarCodeVerifier();
+        sessionStorage.setItem(CHAVE_VERIFIER_OAUTH, verifier);
+        const challenge = await gerarCodeChallenge(verifier);
+        window.location.href = urlLoginOAuth(oauthConfig, rede, estado, challenge);
+      } else {
+        window.location.href = urlLoginOAuth(oauthConfig, rede, estado);
+      }
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui abrir o login.');
+    }
+  };
+
+  const salvarRede = (chave: ChaveRede) => {
     const f = redeForm[chave] || { nome: '', usuario: '', url: '' };
     if (!f.nome.trim() && !f.usuario.trim()) {
       setErro('Preencha pelo menos o nome ou o @ da rede.');
       return;
     }
     setErro(null);
-    onSalvarConexoes({ ...conexoes, [chave]: { nome: f.nome.trim() || f.usuario.trim(), usuario: f.usuario.trim(), url: f.url.trim() || undefined } });
+    // Salvo à mão = só o primeiro passo (não é "conectado" de verdade).
+    onSalvarConexoes({
+      ...conexoes,
+      [chave]: { nome: f.nome.trim() || f.usuario.trim(), usuario: f.usuario.trim(), url: f.url.trim() || undefined, origem: 'manual', confirmado: false },
+    });
+    setAviso('Rede salva. Para ela contar como conectada, entre com o login oficial abaixo.');
   };
 
-  const desconectarRede = (chave: 'facebook' | 'instagram' | 'x') => {
+  const desconectarRede = (chave: ChaveRede) => {
     onSalvarConexoes({ ...conexoes, [chave]: null });
   };
 
@@ -78,22 +227,30 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
     setExtNota('');
   };
 
+  const whats = conexoes.whatsapp;
+  const estadoWhats = estadoWhatsApp(whats);
+
   return (
     <div>
       <div className="card">
         <h2>Redes</h2>
-        <p className="card-sub">Conecte suas redes e compartilhe. Nada é postado sem a sua confirmação no app oficial.</p>
+        <p className="card-sub">Conecte suas redes de verdade. Nada é postado sem a sua confirmação no app oficial.</p>
         {erro && <div className="erro" role="alert">{erro}</div>}
+        {aviso && <div className="sucesso" role="status">{aviso}</div>}
 
         <div className="lista-item">
           <div className="avatar" style={{ background: '#25D366' }}>W</div>
           <div className="lista-item-corpo">
             <div className="lista-item-titulo">WhatsApp</div>
             <div className="lista-item-sub">
-              {conexoes.whatsapp ? `Conectado · ${conexoes.whatsapp.numeroMascarado}` : 'Não conectado'}
+              {estadoWhats === 'confirmado'
+                ? `✓ Confirmado · ${whats!.numeroMascarado}${whats!.confirmadoPor === 'business' ? ' (por código)' : ' (pelo WhatsApp)'}`
+                : estadoWhats === 'salvo'
+                  ? `Salvo · ${whats!.numeroMascarado} — falta confirmar`
+                  : 'Não conectado'}
             </div>
           </div>
-          {conexoes.whatsapp ? (
+          {whats ? (
             <button type="button" className="btn secundario pequeno" onClick={() => onSalvarConexoes({ ...conexoes, whatsapp: null })}>
               Desconectar
             </button>
@@ -102,7 +259,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
           )}
         </div>
 
-        {!conexoes.whatsapp && (
+        {!whats && (
           <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
             <input
               type="tel"
@@ -116,15 +273,104 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
           </div>
         )}
 
+        {whats && estadoWhats === 'salvo' && (
+          <div className="confirmar-box">
+            <h3>Confirmar o WhatsApp</h3>
+            <p>
+              O número está salvo, mas ainda não está verificado. Confirme de um dos dois jeitos —
+              os dois são de graça para você confirmar, e o planeta do WhatsApp passa a mostrar ✓.
+            </p>
+            {!whats.numero && (
+              <>
+                <p>
+                  <strong>Este número foi salvo antes da confirmação existir.</strong> Digite ele de novo para confirmar:
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="tel"
+                    value={numero}
+                    onChange={(e) => setNumero(e.target.value)}
+                    placeholder="Número com DDD (só números)"
+                    aria-label="Número do WhatsApp com DDD para confirmar"
+                    style={{ flex: 1, minWidth: 200, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 14px' }}
+                  />
+                  <button type="button" className="btn secundario" onClick={conectarWhatsApp}>Salvar o número de novo</button>
+                </div>
+              </>
+            )}
+            {whats.numero && (
+              <>
+                {whats.codigo && (
+                  <p>
+                    Seu código de confirmação: <strong className="codigo-confirmacao">{whats.codigo}</strong>
+                  </p>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" onClick={confirmarNoWhatsApp}>
+                    Confirmar no WhatsApp
+                  </button>
+                  <button type="button" className="btn secundario" onClick={jaConfirmeiWhatsApp}>
+                    Já confirmei no WhatsApp
+                  </button>
+                </div>
+                <p className="nota-honesta">
+                  Isso confirma que você abriu o WhatsApp com a mensagem — não é uma prova de que o número é seu.
+                </p>
+              </>
+            )}
+
+            <h3 style={{ marginTop: 18 }}>Verificar por código (WhatsApp Business)</h3>
+            {businessConfigurado === null && <p style={{ color: 'var(--muted)' }}>Verificando se a verificação por código está ligada…</p>}
+            {businessConfigurado === false && (
+              <p className="nota-honesta">
+                A configurar — o administrador ainda não ligou a verificação por código.
+                Use a confirmação gratuita pelo WhatsApp acima.
+              </p>
+            )}
+            {businessConfigurado === true && whats.numero && (
+              <>
+                {!codigoEnviado ? (
+                  <button type="button" className="btn secundario" onClick={() => void enviarCodigoBusiness()} disabled={enviandoCodigo}>
+                    {enviandoCodigo ? 'Enviando…' : 'Enviar código no WhatsApp'}
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={codigoDigitado}
+                      onChange={(e) => setCodigoDigitado(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Código de 6 números"
+                      aria-label="Código de verificação de 6 números"
+                      style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 14px' }}
+                    />
+                    <button type="button" className="btn" onClick={confirmarCodigoBusiness}>
+                      Confirmar código
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {REDES.map((r) => {
           const c = conexoes[r.chave];
           const f = redeForm[r.chave] || { nome: c?.nome || '', usuario: c?.usuario || '', url: c?.url || '' };
+          const oauthConectado = Boolean(c?.origem === 'oauth' && c.confirmado);
+          const estadoBotao = estadoBotaoOAuth(oauthConfig, r.chave);
           return (
             <div key={r.chave} style={{ borderTop: '1px solid var(--borda)', paddingTop: 14, marginTop: 14 }}>
               <div className="lista-item" style={{ padding: 0, border: 'none' }}>
                 <div className="lista-item-corpo">
                   <div className="lista-item-titulo">{r.nome}</div>
-                  <div className="lista-item-sub">{c ? `Conectado · ${c.nome} ${c.usuario}` : 'Não conectado'}</div>
+                  <div className="lista-item-sub">
+                    {oauthConectado
+                      ? `✓ Conectado via login · ${c!.nome}${c!.usuario ? ` ${c!.usuario}` : ''}`
+                      : c
+                        ? `Salvo · ${c.nome} ${c.usuario} — confirme com o login`
+                        : 'Não conectado'}
+                  </div>
                 </div>
                 {c ? (
                   <button type="button" className="btn secundario pequeno" onClick={() => desconectarRede(r.chave)}>Desconectar</button>
@@ -132,14 +378,46 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
                   <button type="button" className="btn pequeno" onClick={() => salvarRede(r.chave)}>Conectar</button>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                <input type="text" placeholder="Nome" value={f.nome} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, nome: e.target.value } }))} aria-label={`Nome no ${r.nome}`} style={{ flex: 1, minWidth: 120, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
-                <input type="text" placeholder="@usuário" value={f.usuario} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, usuario: e.target.value } }))} aria-label={`Usuário no ${r.nome}`} style={{ flex: 1, minWidth: 120, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
-                <input type="url" placeholder="Link do perfil (opcional)" value={f.url} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, url: e.target.value } }))} aria-label={`Link do perfil no ${r.nome}`} style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+
+              {/* Login oficial (OAuth) — a conexão de verdade. */}
+              <div style={{ marginTop: 12 }}>
+                {estadoBotao === 'pronto' ? (
+                  <button type="button" className="btn escuro" onClick={() => void iniciarOAuth(r.chave)}>
+                    {ROTULO_OAUTH[r.chave]}
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="btn escuro" disabled aria-disabled="true">
+                      {ROTULO_OAUTH[r.chave]}
+                    </button>
+                    <p className="nota-honesta">
+                      A configurar — o administrador ainda não ligou o login do {r.nome}.
+                      (Falta a chave do app {r.chave === 'x' ? 'do X' : 'Meta'}.)
+                    </p>
+                  </>
+                )}
+                {oauthConectado && (
+                  <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginTop: 8 }}>
+                    ✓ Conta confirmada pelo login oficial do {r.nome}.
+                  </p>
+                )}
               </div>
+
+              {!oauthConectado && (
+                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  <input type="text" placeholder="Nome" value={f.nome} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, nome: e.target.value } }))} aria-label={`Nome no ${r.nome}`} style={{ flex: 1, minWidth: 120, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+                  <input type="text" placeholder="@usuário" value={f.usuario} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, usuario: e.target.value } }))} aria-label={`Usuário no ${r.nome}`} style={{ flex: 1, minWidth: 120, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+                  <input type="url" placeholder="Link do perfil (opcional)" value={f.url} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, url: e.target.value } }))} aria-label={`Link do perfil no ${r.nome}`} style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+                </div>
+              )}
               {c?.url && (
                 <p style={{ marginTop: 8 }}>
                   <a href={c.url} target="_blank" rel="noreferrer">Abrir perfil no {r.nome} ↗</a>
+                </p>
+              )}
+              {!oauthConectado && (
+                <p className="nota-honesta">
+                  Salvar o nome/@ à mão é só o primeiro passo — a rede só conta como conectada depois do login oficial.
                 </p>
               )}
             </div>
@@ -183,7 +461,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
             </div>
             <a href={l.url} target="_blank" rel="noreferrer" className="btn secundario pequeno">Abrir post ↗</a>
             <button type="button" className="btn secundario pequeno" onClick={() => void descrever(l.nota || `Post do ${l.rede}.`, config)}>Ouvir</button>
-            <button type="button" className="btn perigo pequeno" onClick={() => onRemoverExterno(l.id)}>Remover</button>
+            <button type="button" className="btn perigo pequeno" onClick={() => void onRemoverExterno(l.id)}>Remover</button>
           </div>
         ))}
       </div>

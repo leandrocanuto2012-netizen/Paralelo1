@@ -8,6 +8,8 @@ interface Props {
   post: Post;
   perfil: Perfil;
   config: Acessibilidade;
+  // Selo Verificado: só aparece quando o laudo da pessoa foi aprovado.
+  verificado?: boolean;
   onReagir: (postId: string, reacao: Reacao) => void;
   onComentar: (postId: string, texto: string) => void;
   onSalvar: (postId: string) => void;
@@ -21,7 +23,7 @@ const EMOJI_REACAO: Record<Reacao, string> = {
   'Boa ideia': '💡',
 };
 
-export default function PostCard({ post, perfil, config, onReagir, onComentar, onSalvar, onExcluir, onDenunciar }: Props) {
+export default function PostCard({ post, perfil, config, verificado = false, onReagir, onComentar, onSalvar, onExcluir, onDenunciar }: Props) {
   const [mostrarComentarios, setMostrarComentarios] = useState(false);
   const [comentario, setComentario] = useState('');
   const [confirmarExcluir, setConfirmarExcluir] = useState(false);
@@ -67,6 +69,7 @@ export default function PostCard({ post, perfil, config, onReagir, onComentar, o
         <div style={{ flex: 1, minWidth: 0 }}>
           <div>
             <span className="post-autor">{perfil.nome}</span>
+            {verificado && <span className="selo-verificado">✓ Verificado</span>}
             <span className="post-meta"> {perfil.usuario}</span>
             {post.comunidade && <span className="post-comunidade">{post.comunidade}</span>}
           </div>

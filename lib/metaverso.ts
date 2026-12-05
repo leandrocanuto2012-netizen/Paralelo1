@@ -4,6 +4,53 @@
 // detalhe de cada um. Rede não conectada aparece apagada, fora da
 // órbita, com a opção de conectar.
 
+// ---------- Órbitas (vários sentidos) ----------
+// As órbitas giram em sentidos diferentes, com velocidades e inclinações
+// diferentes: umas no sentido horário, outras no anti-horário. Redes
+// desconectadas ficam numa órbita externa apagada (cinza), devagar.
+export interface OrbitaConfig {
+  id: number;
+  duracaoSeg: number; // tempo de uma volta
+  reverso: boolean; // true = anti-horário, false = horário
+  inclinacaoGraus: number; // inclinação do anel
+}
+
+export const ORBITAS: OrbitaConfig[] = [
+  { id: 1, duracaoSeg: 30, reverso: false, inclinacaoGraus: 0 },
+  { id: 2, duracaoSeg: 45, reverso: true, inclinacaoGraus: -16 },
+  { id: 3, duracaoSeg: 60, reverso: false, inclinacaoGraus: 12 },
+];
+
+export const ORBITA_DESCONECTADAS: OrbitaConfig = {
+  id: 4,
+  duracaoSeg: 80,
+  reverso: true,
+  inclinacaoGraus: -8,
+};
+
+// Distribui os planetas pelas 3 órbitas, um por vez (vai e volta), para
+// as órbitas não ficarem vazias nem cheias demais.
+export function distribuirOrbitas<T>(itens: T[]): { orbita: OrbitaConfig; itens: T[] }[] {
+  const grupos: { orbita: OrbitaConfig; itens: T[] }[] = ORBITAS.map((orbita) => ({ orbita, itens: [] }));
+  itens.forEach((item, i) => {
+    grupos[i % ORBITAS.length].itens.push(item);
+  });
+  return grupos.filter((g) => g.itens.length > 0);
+}
+
+// Posição do planeta no anel: topo, direita, base ou esquerda (vai e volta).
+export function posicaoPlaneta(i: number): 'topo' | 'direita' | 'base' | 'esquerda' {
+  return (['topo', 'direita', 'base', 'esquerda'] as const)[i % 4];
+}
+
+// Foto do centro (sol): preta e branca por padrão. Só fica colorida
+// quando a pessoa clica no centro ESTANDO conectada. Se não estiver
+// conectada, continua preta e branca. Depois de colorida uma vez,
+// continua colorida.
+export function centroFicaColorido(online: boolean, jaColorida: boolean): boolean {
+  return jaColorida || online;
+}
+
 import type { Conexoes } from './types';
 
 export type ChaveRede = 'whatsapp' | 'facebook' | 'instagram' | 'x';
@@ -12,6 +59,10 @@ export interface PlanetaRede {
   chave: ChaveRede;
   nome: string;
   conectado: boolean;
+  // Confirmado por um passo real (wa.me / código Business / login OAuth).
+  // Só o WhatsApp salvo à mão orbita sem confirmação (primeiro passo);
+  // Facebook/Instagram/X salvos à mão NÃO orbitam — só após o login.
+  confirmado: boolean;
   cor: string;
   letra: string;
   detalhe: string;
@@ -25,38 +76,40 @@ export const CORES_REDES: Record<ChaveRede, string> = {
 };
 
 export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
+  const whats = conexoes.whatsapp;
+  const rede = (chave: 'facebook' | 'instagram' | 'x', nome: string): PlanetaRede => {
+    const c = conexoes[chave];
+    const confirmado = Boolean(c?.origem === 'oauth' && c.confirmado);
+    return {
+      chave,
+      nome,
+      conectado: confirmado,
+      confirmado,
+      cor: CORES_REDES[chave],
+      letra: chave === 'facebook' ? 'f' : chave === 'instagram' ? 'I' : 'X',
+      detalhe: !c
+        ? 'Não conectado'
+        : confirmado
+          ? `Conectado ✓ · ${c.nome}`
+          : `Salvo · ${c.nome} — confirme com o login`,
+    };
+  };
   return [
     {
       chave: 'whatsapp',
       nome: 'WhatsApp',
-      conectado: Boolean(conexoes.whatsapp),
+      conectado: Boolean(whats),
+      confirmado: Boolean(whats?.confirmado),
       cor: CORES_REDES.whatsapp,
       letra: 'W',
-      detalhe: conexoes.whatsapp ? `Conectado · ${conexoes.whatsapp.numeroMascarado}` : 'Não conectado',
+      detalhe: !whats
+        ? 'Não conectado'
+        : whats.confirmado
+          ? `Confirmado ✓ · ${whats.numeroMascarado}`
+          : `Salvo · ${whats.numeroMascarado} — falta confirmar`,
     },
-    {
-      chave: 'facebook',
-      nome: 'Facebook',
-      conectado: Boolean(conexoes.facebook),
-      cor: CORES_REDES.facebook,
-      letra: 'f',
-      detalhe: conexoes.facebook ? `Conectado · ${conexoes.facebook.nome}` : 'Não conectado',
-    },
-    {
-      chave: 'instagram',
-      nome: 'Instagram',
-      conectado: Boolean(conexoes.instagram),
-      cor: CORES_REDES.instagram,
-      letra: 'I',
-      detalhe: conexoes.instagram ? `Conectado · ${conexoes.instagram.nome}` : 'Não conectado',
-    },
-    {
-      chave: 'x',
-      nome: 'X',
-      conectado: Boolean(conexoes.x),
-      cor: CORES_REDES.x,
-      letra: 'X',
-      detalhe: conexoes.x ? `Conectado · ${conexoes.x.nome}` : 'Não conectado',
-    },
+    rede('facebook', 'Facebook'),
+    rede('instagram', 'Instagram'),
+    rede('x', 'X'),
   ];
 }

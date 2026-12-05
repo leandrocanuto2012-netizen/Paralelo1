@@ -88,7 +88,7 @@ body.modo-clique .nav-item { min-height: 56px; }
 /* ---------- layout do app ---------- */
 .app-shell { max-width: 1240px; margin: 0 auto; padding: 24px 20px 96px; display: flex; gap: 24px; align-items: flex-start; }
 .sidebar { width: 236px; flex-shrink: 0; position: sticky; top: 92px; }
-/* 11 abas: a lista rola na vertical, sem esconder nenhuma. */
+/* 14 abas: a lista rola na vertical, sem esconder nenhuma. */
 .sidebar nav.sidebar-card { max-height: calc(100vh - 220px); overflow-y: auto; }
 .sidebar-card { background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio); box-shadow: var(--sombra); padding: 12px; }
 .nav-item {
@@ -349,33 +349,75 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
 .ferramenta-nome { font-weight: 800; font-size: 1.1rem; }
 .ferramenta-desc { color: var(--muted); font-size: 0.9rem; }
 
-/* ---------- metaverso (sistema solar) ---------- */
-.sistema-solar { position: relative; width: 100%; max-width: 520px; aspect-ratio: 1; margin: 8px auto 4px; }
-.sol-centro { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; text-align: center; width: 150px; }
-.sol-avatar {
-  width: 96px; height: 96px; border-radius: 50%; border: 4px solid var(--verde);
-  background: var(--verde-apoio); color: #fff; display: grid; place-items: center;
-  font-size: 2.2rem; font-weight: 800; margin: 0 auto 8px; overflow: hidden;
-  box-shadow: 0 0 0 8px var(--verde-fundo), var(--sombra-hover);
+/* ---------- metaverso (sistema solar — o usuário é o sol) ---------- */
+/* Alto contraste e brilho: verdes vívidos, textos escuros e fortes,
+   brilho luminoso no sol, cantos arredondados e sombras cuidadosas. */
+.sistema-solar { position: relative; width: 100%; max-width: 540px; aspect-ratio: 1; margin: 8px auto 4px; perspective: 900px; }
+/* Raios do sol: giram devagar, com as pontas apagadas. */
+.sol-raios {
+  position: absolute; left: 50%; top: 50%; width: 330px; height: 330px;
+  transform: translate(-50%, -50%); border-radius: 50%; z-index: 1; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 193, 7, 0.55) 0deg 5deg, rgba(255, 214, 64, 0.12) 5deg 12deg, transparent 12deg 18deg);
+  -webkit-mask-image: radial-gradient(circle, #000 52%, transparent 72%);
+  mask-image: radial-gradient(circle, #000 52%, transparent 72%);
+  animation: girar-raios 90s linear infinite;
 }
-.sol-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.sol-nome { font-weight: 800; font-size: 1.15rem; }
-.sol-tag { color: var(--muted); font-size: 0.9rem; }
+@keyframes girar-raios { from { transform: translate(-50%, -50%) rotate(0deg); } to { transform: translate(-50%, -50%) rotate(360deg); } }
+/* O sol: botão no centro — sempre colorido, radiante, com brilho. */
+.sol-centro {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+  text-align: center; width: 180px; background: none; border: none; padding: 6px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--texto);
+}
+.sol-centro:hover .sol-avatar { transform: scale(1.05); }
+.sol-centro:active .sol-avatar { transform: scale(0.98); }
+.sol-avatar {
+  width: 104px; height: 104px; border-radius: 50%; border: 4px solid #fff;
+  background: radial-gradient(circle at 32% 28%, #ffec9e 0%, #ffd54a 32%, #ffb300 58%, #ff8f00 82%, #ff6d00 100%);
+  color: #fff; display: grid; place-items: center;
+  font-size: 2.2rem; font-weight: 800; margin: 0 auto 6px; overflow: hidden;
+  text-shadow: 0 2px 6px rgba(120, 60, 0, 0.45);
+  box-shadow: 0 0 0 5px rgba(255, 193, 7, 0.5), 0 0 34px rgba(255, 170, 0, 0.65), 0 0 90px rgba(255, 200, 60, 0.45), var(--sombra-hover);
+  animation: sol-pulsar 3.2s ease-in-out infinite;
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+@keyframes sol-pulsar {
+  0%, 100% { box-shadow: 0 0 0 5px rgba(255, 193, 7, 0.5), 0 0 30px rgba(255, 170, 0, 0.6), 0 0 80px rgba(255, 200, 60, 0.4), var(--sombra-hover); }
+  50% { box-shadow: 0 0 0 7px rgba(255, 193, 7, 0.65), 0 0 44px rgba(255, 170, 0, 0.8), 0 0 110px rgba(255, 200, 60, 0.55), var(--sombra-hover); }
+}
+/* A foto dentro do sol: preta e branca por padrão; colorida no clique (quando conectado). */
+.sol-avatar img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(1) contrast(1.06) brightness(0.98); transition: filter 0.45s ease; }
+.sol-avatar.colorida img { filter: none; }
+.sol-nome { font-weight: 800; font-size: 1.2rem; color: #0b3d2e; }
+.sol-tag { color: #42524c; font-size: 0.9rem; font-weight: 600; }
+.sol-dica {
+  font-size: 0.82rem; font-weight: 700; color: var(--verde-escuro);
+  background: rgba(255, 255, 255, 0.92); border: 1px solid #bfe8c9; border-radius: 999px; padding: 3px 12px;
+  box-shadow: 0 2px 8px rgba(7, 94, 84, 0.12);
+}
+/* Órbitas em vários sentidos: a inclinação fica no invólucro, o giro no anel. */
+.orbita-tilt { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; pointer-events: none; }
 .orbita {
   position: absolute; left: 50%; top: 50%; border: 1.5px dashed var(--borda-forte);
   border-radius: 50%;
 }
-.orbita-1 { width: 62%; height: 62%; animation: orbita-girar 40s linear infinite; }
-.orbita-2 { width: 94%; height: 94%; animation: orbita-girar 70s linear infinite; }
+.orbita-1 { width: 56%; height: 56%; animation: orbita-girar 30s linear infinite; }
+.orbita-2 { width: 74%; height: 74%; animation: orbita-girar 45s linear infinite; }
+.orbita-3 { width: 90%; height: 90%; animation: orbita-girar 60s linear infinite; }
+.orbita-4 { width: 96%; height: 96%; animation: orbita-girar 80s linear infinite; }
+.orbita-apagada { border-color: #d5ddd8; }
 .planeta {
   position: absolute; left: calc(50% - 22px); width: 44px; height: 44px; border-radius: 50%;
   border: 2px solid #fff; color: #fff; font-weight: 800; font-size: 1.1rem;
   display: grid; place-items: center; box-shadow: var(--sombra-hover); padding: 0;
+  pointer-events: auto; transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
+.planeta:hover { transform: scale(1.14); box-shadow: 0 10px 26px rgba(7, 94, 84, 0.3); }
 .planeta.topo { top: -22px; }
 .planeta.base { top: auto; bottom: -22px; }
-.planeta-conteudo { display: grid; place-items: center; width: 100%; height: 100%; animation: orbita-girar-reverso 40s linear infinite; }
-.orbita-2 .planeta-conteudo { animation-duration: 70s; }
+.planeta.direita { left: auto; right: -22px; top: calc(50% - 22px); }
+.planeta.esquerda { left: -22px; top: calc(50% - 22px); }
+.planeta-conteudo { display: grid; place-items: center; width: 100%; height: 100%; animation: orbita-girar-reverso 30s linear infinite; }
 @keyframes orbita-girar {
   from { transform: translate(-50%, -50%) rotate(0deg); }
   to { transform: translate(-50%, -50%) rotate(360deg); }
@@ -384,10 +426,153 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   from { transform: rotate(0deg); }
   to { transform: rotate(-360deg); }
 }
-.planeta-apagado { opacity: 0.45; filter: grayscale(1); }
-@media (prefers-reduced-motion: reduce) {
-  .orbita, .planeta-conteudo { animation: none; }
+/* Planeta confirmado: selo ✓ luminoso no canto. */
+.planeta-confirmado::after {
+  content: '✓'; position: absolute; right: -6px; top: -6px; width: 19px; height: 19px;
+  border-radius: 50%; background: var(--verde-escuro); color: #fff; border: 2px solid #fff;
+  font-size: 11px; font-weight: 800; display: grid; place-items: center;
+  box-shadow: 0 2px 6px rgba(7, 94, 84, 0.4);
 }
+.planeta-apagado { opacity: 0.5; filter: grayscale(1); }
+.avatar-confirmado { box-shadow: 0 0 0 2px var(--verde); }
+@media (prefers-reduced-motion: reduce) {
+  .orbita, .planeta-conteudo, .sol-raios, .sol-avatar { animation: none; }
+}
+
+/* ---------- rodapé (todas as telas) ---------- */
+.rodape-lateral {
+  margin-top: 16px; padding: 14px 12px 4px; text-align: center;
+  font-size: 0.85rem; font-weight: 700; color: var(--verde-escuro);
+  border-top: 1px solid var(--borda);
+}
+.rodape-mobile { display: none; }
+.rodape-tela {
+  text-align: center; padding: 24px 16px 32px;
+  font-size: 0.9rem; font-weight: 700; color: var(--verde-escuro);
+}
+
+/* ---------- selo Verificado ---------- */
+.selo-verificado {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: linear-gradient(180deg, #e9f9ef, #dcf8c6); color: var(--verde-escuro);
+  border: 1.5px solid var(--verde); font-weight: 800; font-size: 0.8rem;
+  border-radius: 999px; padding: 2px 10px; margin-left: 6px; vertical-align: middle;
+  box-shadow: 0 1px 4px rgba(7, 94, 84, 0.15); white-space: nowrap;
+}
+
+/* ---------- Meeting (Encontros) ---------- */
+.meeting-card {
+  background: #fff; border: 1.5px solid var(--borda-forte); border-radius: 16px;
+  margin-bottom: 12px; overflow: hidden; box-shadow: var(--sombra);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.meeting-card:hover { border-color: var(--verde-apoio); box-shadow: var(--sombra-hover); }
+.meeting-cabecalho {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  background: none; border: none; padding: 14px 16px; text-align: left; color: var(--texto);
+}
+.meeting-data {
+  width: 54px; flex-shrink: 0; border-radius: 12px; padding: 8px 0;
+  background: linear-gradient(180deg, #25d366, #128c7e); color: #fff;
+  display: flex; flex-direction: column; align-items: center; line-height: 1.1;
+  box-shadow: 0 4px 10px rgba(18, 140, 126, 0.35);
+}
+.meeting-dia { font-size: 1.35rem; font-weight: 800; }
+.meeting-mes { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.meeting-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.meeting-quem { font-weight: 800; color: #0b3d2e; font-size: 1.05rem; }
+.meeting-quando { color: #42524c; font-size: 0.95rem; }
+.meeting-status { font-size: 0.85rem; font-weight: 700; }
+.meeting-status.confirmado { color: var(--verde-escuro); }
+.meeting-status.aguardando { color: #8a6d00; }
+.meeting-seta { color: var(--verde-escuro); font-size: 1.1rem; }
+.meeting-detalhes { border-top: 1px solid var(--borda); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.meeting-detalhes p { color: #1d2b26; }
+
+/* ---------- Minha acessibilidade ---------- */
+.acessibilidade-card { padding: 16px; }
+.acessibilidade-card h3 { font-size: 1.05rem; color: var(--verde-escuro); margin-bottom: 6px; }
+.acessibilidade-card p { color: #42524c; font-size: 0.92rem; }
+.acessibilidade-lista { margin: 12px 0; display: flex; flex-direction: column; gap: 9px; }
+.acessibilidade-item dt { font-weight: 800; color: #0b3d2e; font-size: 0.88rem; }
+.acessibilidade-item dd { margin: 1px 0 0; color: #1d2b26; }
+.acessibilidade-exportar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+/* ---------- Passaporte ParaLelo ---------- */
+.passaporte {
+  border: 2px solid var(--verde-escuro); border-radius: 18px; overflow: hidden;
+  background: linear-gradient(180deg, #ffffff, #f2faf4); box-shadow: 0 10px 28px rgba(7, 94, 84, 0.14);
+  margin-bottom: 16px;
+}
+.passaporte-topo {
+  background: linear-gradient(135deg, #075e54, #128c7e); color: #fff; padding: 14px 18px;
+  display: flex; flex-direction: column; gap: 2px; position: relative; overflow: hidden;
+}
+.passaporte-topo::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%);
+}
+.passaporte-titulo { font-weight: 800; font-size: 1.15rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.passaporte-sub { font-size: 0.85rem; opacity: 0.92; }
+.passaporte-corpo { display: flex; gap: 16px; padding: 18px; flex-wrap: wrap; align-items: flex-start; }
+.passaporte-foto {
+  width: 84px; height: 104px; border-radius: 8px; border: 2px solid var(--verde-apoio);
+  background: var(--verde-fundo); display: grid; place-items: center;
+  font-size: 2rem; font-weight: 800; color: var(--verde-escuro); overflow: hidden; flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(7, 94, 84, 0.15);
+}
+.passaporte-foto img { width: 100%; height: 100%; object-fit: cover; }
+.passaporte-dados { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 9px; }
+.passaporte-campo { display: flex; flex-direction: column; gap: 1px; }
+.passaporte-rotulo { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--verde-apoio); }
+.passaporte-valor { font-weight: 700; color: #0b3d2e; }
+.passaporte-qr { width: 150px; text-align: center; flex-shrink: 0; margin: 0 auto; }
+.passaporte-qr img { width: 140px; height: 140px; border: 2px solid var(--borda-forte); border-radius: 10px; background: #fff; padding: 6px; }
+.passaporte-qr-falta { color: var(--muted); font-size: 0.9rem; }
+.passaporte-qr-legenda { font-size: 0.8rem; color: #42524c; display: block; margin-top: 4px; }
+.passaporte-mrz {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.78rem; letter-spacing: 0.08em;
+  background: #0b3d2e; color: #dcf8c6; padding: 9px 14px; overflow: hidden; white-space: nowrap;
+}
+.passaporte-acoes { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 18px 0; }
+.passaporte-carimbos { border-top: 1px dashed var(--borda-forte); padding: 14px 18px 18px; margin-top: 14px; }
+.passaporte-carimbos h4 { font-size: 1rem; color: #0b3d2e; margin-bottom: 6px; }
+.passaporte-carimbos p { color: #42524c; font-size: 0.92rem; }
+.passaporte-nivel { color: var(--verde-escuro); }
+.passaporte-carimbo { display: flex; gap: 9px; align-items: center; padding: 6px 0; color: #1d2b26; }
+.passaporte-carimbo-selo {
+  width: 26px; height: 26px; border-radius: 50%; background: var(--verde); color: var(--verde-escuro);
+  display: grid; place-items: center; font-weight: 800; flex-shrink: 0; box-shadow: 0 0 0 2px #dcf8c6;
+}
+.passaporte-recompensa { margin-top: 10px; color: #0b3d2e; }
+.passaporte-pontuacao { margin-top: 6px; color: #0b3d2e; }
+
+/* ---------- confirmação de conexão (Redes) ---------- */
+.confirmar-box {
+  margin-top: 14px; background: linear-gradient(180deg, #e9f9ef, #ffffff);
+  border: 1.5px solid #bfe8c9; border-radius: 16px; padding: 16px;
+  box-shadow: 0 4px 14px rgba(7, 94, 84, 0.08);
+}
+.confirmar-box h3 { color: var(--verde-escuro); font-size: 1.05rem; margin-bottom: 6px; }
+.confirmar-box p { color: #1d2b26; font-size: 0.95rem; margin-bottom: 10px; }
+.codigo-confirmacao {
+  font-size: 1.3rem; letter-spacing: 0.22em; background: #fff; color: #0b3d2e;
+  border: 2px dashed var(--verde-apoio); border-radius: 10px; padding: 6px 12px; font-weight: 800;
+}
+.nota-honesta { font-size: 0.88rem !important; color: #42524c !important; margin-top: 10px !important; }
+
+/* ---------- convite na tela de login ---------- */
+.convite-login {
+  display: flex; gap: 12px; align-items: center;
+  background: linear-gradient(180deg, #e9f9ef, #ffffff);
+  border: 1.5px solid #bfe8c9; border-radius: 16px; padding: 14px; margin-bottom: 16px;
+}
+.convite-login-foto {
+  width: 56px; height: 56px; border-radius: 50%; background: var(--verde-apoio); color: #fff;
+  display: grid; place-items: center; font-weight: 800; font-size: 1.4rem; overflow: hidden; flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(7, 94, 84, 0.25);
+}
+.convite-login-foto img { width: 100%; height: 100%; object-fit: cover; }
 
 /* ---------- responsivo ---------- */
 @media (max-width: 1100px) {
@@ -404,4 +589,11 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   .tela-card { padding: 24px 18px; }
   .ferramentas-grid { grid-template-columns: 1fr; }
   .ferramentas { padding: 12px 14px 0; }
+  .rodape-mobile {
+    display: block; text-align: center; padding: 12px 14px 6px;
+    font-size: 0.82rem; font-weight: 700; color: var(--verde-escuro);
+  }
+  .passaporte-corpo { padding: 14px; }
+  .passaporte-qr { margin: 0 auto; }
+  .sol-raios { width: 280px; height: 280px; }
 }

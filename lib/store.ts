@@ -7,16 +7,20 @@ import {
   AlertaAdmin,
   AlvoDenuncia,
   Amigo,
+  Carimbo,
   Comentario,
   Conexoes,
   ContaAdmin,
   ConviteAmizade,
+  ConviteLink,
   CorPost,
   Denuncia,
+  DescricaoAcessibilidade,
   Encontro,
   EventoConvite,
   Familiar,
   FiltroFeed,
+  Laudo,
   LinkExterno,
   Medico,
   Mentor,
@@ -70,6 +74,11 @@ export const CHAVES = {
   medicos: 'paralelo-medicos-v1',
   mentor: 'paralelo-mentor-v1',
   orientacoesMentor: 'paralelo-orientacoes-mentor-v1',
+  descricaoAcessibilidade: 'paralelo-descricao-acessibilidade-v1',
+  laudo: 'paralelo-laudo-v1',
+  fotoColorida: 'paralelo-foto-colorida-v1',
+  convitesLink: 'paralelo-convites-link-v1',
+  carimbos: 'paralelo-carimbos-v1',
 } as const;
 
 // ---------- armazenamento (com fallback em memória p/ SSR e testes) ----------
@@ -169,7 +178,7 @@ export function membershipsPadrao(): string[] {
 
 export function conexoesPadrao(): Conexoes {
   return {
-    whatsapp: { numeroMascarado: '(41) 98486-**13' },
+    whatsapp: { numeroMascarado: '(41) 98486-**13', confirmado: false },
     facebook: null,
     instagram: null,
     x: null,
@@ -1037,5 +1046,455 @@ export function calcularTotaisRede(input: {
     familiares: input.familiares.length,
     comunidades: input.comunidades,
     denuncias: input.denuncias.length,
+  };
+}
+
+// ---------- Meeting (Encontros) ----------
+// Um encontro marcado: com quem, quando, onde, de onde veio e se já
+// está confirmado. A lista é derivada da MESMA base que a aba Amigos
+// usa (amigos + convites) — nada é duplicado, nada é inventado.
+export interface EncontroMarcado {
+  id: string; // 'amigo-<id>' ou 'convite-<id>'
+  comQuem: string;
+  encontro: Encontro;
+  origem: 'amigo' | 'convite-enviado' | 'convite-recebido';
+  confirmado: boolean;
+}
+
+export function listarEncontros(amigos: Amigo[], convites: ConviteAmizade[]): EncontroMarcado[] {
+  const lista: EncontroMarcado[] = [];
+  for (const a of amigos) {
+    if (a.encontro) {
+      lista.push({ id: `amigo-${a.id}`, comQuem: a.nome, encontro: a.encontro, origem: 'amigo', confirmado: true });
+    }
+  }
+  for (const c of convites) {
+    if (!c.encontro) continue;
+    // Convite aceito: o encontro já está no cartão do amigo — não listar
+    // de novo para não duplicar. Recusado: não é um encontro marcado.
+    if (c.status !== 'pendente') continue;
+    lista.push({
+      id: `convite-${c.id}`,
+      comQuem: c.nome,
+      encontro: c.encontro,
+      origem: c.direcao === 'enviado' ? 'convite-enviado' : 'convite-recebido',
+      confirmado: false,
+    });
+  }
+  // Do mais próximo para o mais distante (data + hora).
+  lista.sort((x, y) =>
+    `${x.encontro.data} ${x.encontro.hora}`.localeCompare(`${y.encontro.data} ${y.encontro.hora}`),
+  );
+  return lista;
+}
+
+// ---------- Minha acessibilidade (comprovante) ----------
+export function descricaoAcessibilidadePadrao(): DescricaoAcessibilidade {
+  return {
+    dificuldade: '',
+    desdeQuando: '',
+    nasceuCom: '',
+    quemAjuda: '',
+    quemAcompanha: '',
+    precisaLocomocao: '',
+    detalhesLocomocao: '',
+  };
+}
+
+// A dificuldade é o campo principal: sem ela, não há descrição para salvar.
+export function validarDescricaoAcessibilidade(d: DescricaoAcessibilidade): string | null {
+  if (!d.dificuldade.trim()) return 'Escreva a sua dificuldade ou necessidade.';
+  if (d.dificuldade.trim().length > 1000) return 'A descrição pode ter no máximo 1000 caracteres.';
+  return null;
+}
+
+// Tem alguma coisa preenchida?
+export function descricaoPreenchida(d: DescricaoAcessibilidade): boolean {
+  return (
+    Boolean(d.dificuldade.trim()) ||
+    Boolean(d.desdeQuando.trim()) ||
+    Boolean(d.nasceuCom) ||
+    Boolean(d.quemAjuda.trim()) ||
+    Boolean(d.quemAcompanha.trim()) ||
+    Boolean(d.precisaLocomocao) ||
+    Boolean(d.detalhesLocomocao.trim())
+  );
+}
+
+function simNao(valor: 'sim' | 'nao' | ''): string {
+  if (valor === 'sim') return 'Sim';
+  if (valor === 'nao') return 'Não';
+  return '';
+}
+
+// Texto simples da descrição, em linguagem simples, só com os campos
+// preenchidos — é o que sai no compartilhamento e nas exportações.
+export function textoDescricaoAcessibilidade(d: DescricaoAcessibilidade, nome: string): string {
+  const linhas: string[] = [`Minha acessibilidade — ${nome.trim() || 'ParaLelo'}`];
+  if (d.dificuldade.trim()) linhas.push(`Dificuldade / necessidade: ${d.dificuldade.trim()}`);
+  if (d.desdeQuando.trim()) linhas.push(`Desde quando: ${d.desdeQuando.trim()}`);
+  if (simNao(d.nasceuCom)) linhas.push(`Nasceu com isso: ${simNao(d.nasceuCom)}`);
+  if (d.quemAjuda.trim()) linhas.push(`Quem me ajuda: ${d.quemAjuda.trim()}`);
+  if (d.quemAcompanha.trim()) linhas.push(`Quem me leva / acompanha: ${d.quemAcompanha.trim()}`);
+  if (simNao(d.precisaLocomocao)) {
+    linhas.push(`Precisa de locomoção / transporte: ${simNao(d.precisaLocomocao)}`);
+  }
+  if (d.detalhesLocomocao.trim()) linhas.push(`Detalhes da locomoção: ${d.detalhesLocomocao.trim()}`);
+  linhas.push('— Descrição feita no Universo ParaLelo.');
+  return linhas.join('\n');
+}
+
+// CSV (abre no Excel) — uma linha por campo, com BOM para acentos.
+export function csvDescricaoAcessibilidade(d: DescricaoAcessibilidade, nome: string): string {
+  const linhas: [string, string][] = [['Campo', 'Descrição']];
+  linhas.push(['Nome', nome.trim() || 'ParaLelo']);
+  if (d.dificuldade.trim()) linhas.push(['Dificuldade / necessidade', d.dificuldade.trim()]);
+  if (d.desdeQuando.trim()) linhas.push(['Desde quando', d.desdeQuando.trim()]);
+  if (simNao(d.nasceuCom)) linhas.push(['Nasceu com isso', simNao(d.nasceuCom)]);
+  if (d.quemAjuda.trim()) linhas.push(['Quem me ajuda', d.quemAjuda.trim()]);
+  if (d.quemAcompanha.trim()) linhas.push(['Quem me leva / acompanha', d.quemAcompanha.trim()]);
+  if (simNao(d.precisaLocomocao)) linhas.push(['Precisa de locomoção / transporte', simNao(d.precisaLocomocao)]);
+  if (d.detalhesLocomocao.trim()) linhas.push(['Detalhes da locomoção', d.detalhesLocomocao.trim()]);
+  const escapar = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  return '﻿' + linhas.map(([a, b]) => `${escapar(a)};${escapar(b)}`).join('\r\n');
+}
+
+// Documento do Word (.doc): HTML que o Word abre como documento.
+export function docDescricaoAcessibilidade(d: DescricaoAcessibilidade, nome: string): string {
+  const escaparHtml = (v: string) =>
+    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+  const linhas: [string, string][] = [];
+  if (d.dificuldade.trim()) linhas.push(['Dificuldade / necessidade', d.dificuldade.trim()]);
+  if (d.desdeQuando.trim()) linhas.push(['Desde quando', d.desdeQuando.trim()]);
+  if (simNao(d.nasceuCom)) linhas.push(['Nasceu com isso', simNao(d.nasceuCom)]);
+  if (d.quemAjuda.trim()) linhas.push(['Quem me ajuda', d.quemAjuda.trim()]);
+  if (d.quemAcompanha.trim()) linhas.push(['Quem me leva / acompanha', d.quemAcompanha.trim()]);
+  if (simNao(d.precisaLocomocao)) linhas.push(['Precisa de locomoção / transporte', simNao(d.precisaLocomocao)]);
+  if (d.detalhesLocomocao.trim()) linhas.push(['Detalhes da locomoção', d.detalhesLocomocao.trim()]);
+  const corpo = linhas
+    .map(([campo, valor]) => `<p><b>${escaparHtml(campo)}:</b> ${escaparHtml(valor)}</p>`)
+    .join('\n');
+  return (
+    `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Minha acessibilidade</title></head><body>` +
+    `<h1>Minha acessibilidade — ${escaparHtml(nome.trim() || 'ParaLelo')}</h1>\n${corpo}\n<p>Descrição feita no Universo ParaLelo.</p></body></html>`
+  );
+}
+
+// A descrição segue a visibilidade do perfil (público / amigos /
+// família / só eu) — quem pode ver o perfil pode ver a descrição.
+export function descricaoVisivelPara(
+  privacidade: Privacidade,
+  quem: 'eu' | 'amigo' | 'familia' | 'publico',
+): boolean {
+  return podeVer(privacidade, 'verPerfil', quem);
+}
+
+// ---------- Laudo médico ----------
+// Tamanho máximo do arquivo do laudo guardado local (data URL).
+export const TAMANHO_MAX_LAUDO_BYTES = 4_000_000;
+
+// Só PDF ou imagem. O arquivo fica só no navegador (nunca vai ao Supabase).
+export function validarLaudo(input: { nome: string; tipo: string; tamanhoBytes: number }): string | null {
+  if (!input.nome.trim()) return 'Escolha o arquivo do laudo.';
+  const ehPdf = input.tipo === 'application/pdf';
+  const ehImagem = input.tipo.startsWith('image/');
+  if (!ehPdf && !ehImagem) return 'O laudo precisa ser um PDF ou uma imagem (foto do laudo).';
+  if (input.tamanhoBytes > TAMANHO_MAX_LAUDO_BYTES) {
+    return 'Arquivo do laudo muito grande para guardar no aparelho. Use um arquivo menor e tente de novo.';
+  }
+  return null;
+}
+
+// Anexa (ou troca) o laudo: sempre volta para a fila, como pendente.
+export function anexarLaudo(
+  laudoAtual: Laudo | null,
+  input: { nomeArquivo: string; tipo: string; dados: string },
+): Laudo {
+  const erro = validarLaudo({ nome: input.nomeArquivo, tipo: input.tipo, tamanhoBytes: input.dados.length });
+  if (erro) throw new Error(erro);
+  void laudoAtual;
+  return {
+    id: novoId(),
+    nomeArquivo: input.nomeArquivo.trim(),
+    tipo: input.tipo,
+    dados: input.dados,
+    status: 'pendente',
+    criadoEm: Date.now(),
+  };
+}
+
+// O admin aprova ou rejeita o laudo da fila de validação.
+export function resolverLaudo(laudo: Laudo, decisao: 'aprovar' | 'rejeitar'): Laudo {
+  if (laudo.status !== 'pendente') throw new Error('Esse laudo já foi resolvido.');
+  return { ...laudo, status: decisao === 'aprovar' ? 'aprovado' : 'rejeitado', resolvidoEm: Date.now() };
+}
+
+// Selo Verificado: só aparece quando o laudo atual está aprovado.
+export function temLaudoAprovado(laudo: Laudo | null): boolean {
+  return laudo?.status === 'aprovado';
+}
+
+// O arquivo do laudo só pode ser visto pela própria pessoa e pelo admin.
+// Nunca é público, nunca vai para amigos, família ou para o feed.
+export function podeVerLaudo(quem: 'eu' | 'admin' | 'amigo' | 'familia' | 'publico'): boolean {
+  return quem === 'eu' || quem === 'admin';
+}
+
+// ---------- Convites por link (só com convite dá para criar conta) ----------
+// Cada link dura exatamente 1 dia (24h) a partir da criação.
+export const DURACAO_CONVITE_MS = 24 * 60 * 60 * 1000;
+
+export function gerarTokenConvite(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return 'cv_' + [...bytes].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
+}
+
+// URL base do app (o link do convite). Em produção é o endereço do Render.
+export const URL_APP_PARALELO = 'https://paralelo1.onrender.com';
+
+export function urlConvite(token: string, origem: string = URL_APP_PARALELO): string {
+  return `${origem.replace(/\/$/, '')}/?convite=${encodeURIComponent(token)}`;
+}
+
+export function criarConviteLink(
+  convites: ConviteLink[],
+  input: { apresentacao: string; convidadorNome: string; convidadorUsuario: string; convidadorFoto?: string },
+  agora: number = Date.now(),
+): ConviteLink[] {
+  const apresentacao = input.apresentacao.trim();
+  if (apresentacao.length < 3) throw new Error('Escreva uma apresentação curta para o convite (mínimo 3 caracteres).');
+  if (apresentacao.length > 200) throw new Error('A apresentação pode ter no máximo 200 caracteres.');
+  if (!input.convidadorNome.trim()) throw new Error('Não consegui identificar quem está convidando.');
+  const convite: ConviteLink = {
+    id: novoId(),
+    token: gerarTokenConvite(),
+    apresentacao,
+    convidadorNome: input.convidadorNome.trim(),
+    convidadorUsuario: input.convidadorUsuario.trim(),
+    convidadorFoto: input.convidadorFoto || undefined,
+    criadoEm: agora,
+    expiraEm: agora + DURACAO_CONVITE_MS,
+    revogado: false,
+    usos: 0,
+  };
+  return [convite, ...convites];
+}
+
+export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'inexistente';
+
+// Estado de um link: válido, expirado (passou 1 dia), revogado ou inexistente.
+export function estadoConviteLink(
+  convites: ConviteLink[],
+  token: string | null | undefined,
+  agora: number = Date.now(),
+): EstadoConvite {
+  if (!token) return 'inexistente';
+  const convite = convites.find((c) => c.token === token);
+  if (!convite) return 'inexistente';
+  if (convite.revogado) return 'revogado';
+  if (agora >= convite.expiraEm) return 'expirado';
+  return 'valido';
+}
+
+// O convite válido, ou null quando não serve para cadastro.
+export function validarConviteLink(
+  convites: ConviteLink[],
+  token: string | null | undefined,
+  agora: number = Date.now(),
+): ConviteLink | null {
+  if (estadoConviteLink(convites, token, agora) !== 'valido') return null;
+  return convites.find((c) => c.token === token) || null;
+}
+
+// Criar conta nova só com um link válido. Sem link, expirado ou
+// revogado, o cadastro é recusado (o Admin não passa por aqui).
+export function podeCriarConta(
+  convites: ConviteLink[],
+  token: string | null | undefined,
+  agora: number = Date.now(),
+): boolean {
+  return validarConviteLink(convites, token, agora) !== null;
+}
+
+// Revoga um link: ele para de valer na hora (mesmo dentro das 24h).
+export function revogarConviteLink(convites: ConviteLink[], id: string): ConviteLink[] {
+  const convite = convites.find((c) => c.id === id);
+  if (!convite) throw new Error('Convite não encontrado.');
+  return convites.map((c) => (c.id === id ? { ...c, revogado: true } : c));
+}
+
+// Dados do cartão de convite (passaporte): o que aparece no cartão e o
+// valor do QR (o link). O QR codifica o link do convite.
+export function dadosCartaoConvite(convite: ConviteLink, origem: string = URL_APP_PARALELO): {
+  nome: string;
+  usuario: string;
+  apresentacao: string;
+  qr: string;
+  expiraEm: number;
+} {
+  return {
+    nome: convite.convidadorNome,
+    usuario: convite.convidadorUsuario,
+    apresentacao: convite.apresentacao,
+    qr: urlConvite(convite.token, origem),
+    expiraEm: convite.expiraEm,
+  };
+}
+
+// Data/hora da validade, no formato do passaporte (pt-BR).
+export function formatarValidadeConvite(expiraEm: number): string {
+  const d = new Date(expiraEm);
+  return `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+// ---------- Pontuação do convidador (taxa de aceitação) ----------
+// O passaporte existe para gente de verdade entrar na rede — não para
+// somar volume nem para entrar gente falsa. Por isso a pontuação é a
+// TAXA DE ACEITAÇÃO (convites aceitos / convites enviados), não o
+// volume: mandar muitos convites e poucos aceitarem é pontuação ruim.
+//   enviados = links de convite criados
+//   aceitos  = links por onde pelo menos uma pessoa se cadastrou
+//   taxa     = aceitos / enviados (0..1) — null enquanto não enviou nada
+//              ("Sem pontuação ainda").
+// Estado de cada link, para a lista "Meus convites":
+//   aceito   = alguém se cadastrou com ele (usos > 0)
+//   recusado = o convidador revogou o link
+//   expirado = passou 1 dia sem uso
+//   enviado  = válido, aguardando (ainda sem uso)
+// PENALIDADES FUTURAS (não implementar agora): contas que nunca
+// convidam / ficam inativas, ou contas temporárias/falsas, não crescem
+// a pontuação — e depois poderão ter restrições (ex.: não mandar mais
+// mensagens, funções bloqueadas). O Leandro define as penalidades
+// depois. Por isso a pontuação e o estado ficam disponíveis aqui no
+// store (é só informação) — NENHUMA restrição é aplicada nesta versão,
+// nada é bloqueado por causa da pontuação.
+export type StatusConviteLink = 'enviado' | 'aceito' | 'recusado' | 'expirado';
+
+export function statusConviteLink(convite: ConviteLink, agora: number = Date.now()): StatusConviteLink {
+  if (convite.usos > 0) return 'aceito';
+  if (convite.revogado) return 'recusado';
+  if (agora >= convite.expiraEm) return 'expirado';
+  return 'enviado';
+}
+
+export const ROTULO_STATUS_CONVITE_LINK: Record<StatusConviteLink, string> = {
+  enviado: 'Enviado — aguardando',
+  aceito: 'Aceito',
+  recusado: 'Revogado',
+  expirado: 'Expirado',
+};
+
+export interface PontuacaoConvidador {
+  enviados: number;
+  aceitos: number;
+  recusados: number;
+  expirados: number;
+  carimbos: number; // pessoas que entraram (volume, um carimbo por pessoa)
+  taxa: number | null; // aceitos / enviados (0..1); null = sem pontuação ainda
+  rotulo: string; // "Sem pontuação ainda" ou "75%"
+  // Situação descritiva, para as penalidades futuras lerem depois:
+  // 'sem-convites' (nunca enviou), 'boa' (taxa >= 50%), 'baixa' (taxa < 50%).
+  // Só informação — nada é bloqueado por causa disto nesta versão.
+  situacao: 'sem-convites' | 'boa' | 'baixa';
+}
+
+export function pontuacaoConvidador(
+  convites: ConviteLink[],
+  carimbos: Carimbo[],
+  agora: number = Date.now(),
+): PontuacaoConvidador {
+  const enviados = convites.length;
+  const aceitos = convites.filter((c) => c.usos > 0).length;
+  const recusados = convites.filter((c) => statusConviteLink(c, agora) === 'recusado').length;
+  const expirados = convites.filter((c) => statusConviteLink(c, agora) === 'expirado').length;
+  const taxa = enviados === 0 ? null : aceitos / enviados;
+  return {
+    enviados,
+    aceitos,
+    recusados,
+    expirados,
+    carimbos: carimbos.length,
+    taxa,
+    rotulo: taxa === null ? 'Sem pontuação ainda' : `${Math.round(taxa * 100)}%`,
+    situacao: taxa === null ? 'sem-convites' : taxa >= 0.5 ? 'boa' : 'baixa',
+  };
+}
+
+// ---------- Carimbos e recompensas do passaporte ----------
+// Um carimbo por cadastro feito com o link: nome de quem entrou + data.
+// Link expirado ou revogado não dá carimbo (o cadastro nem acontece).
+export function registrarUsoConvite(
+  convites: ConviteLink[],
+  carimbos: Carimbo[],
+  token: string,
+  convidadoNome: string,
+  agora: number = Date.now(),
+): { convites: ConviteLink[]; carimbos: Carimbo[] } {
+  const convite = validarConviteLink(convites, token, agora);
+  if (!convite) throw new Error('Convite inválido, expirado ou revogado. O cadastro não dá carimbo.');
+  const nome = convidadoNome.trim();
+  if (!nome) throw new Error('Não consegui identificar quem se cadastrou.');
+  const jaCarimbado = carimbos.some(
+    (c) => c.conviteId === convite.id && c.convidadoNome.toLowerCase() === nome.toLowerCase(),
+  );
+  const novosConvites = convites.map((c) => (c.id === convite.id ? { ...c, usos: c.usos + 1 } : c));
+  if (jaCarimbado) return { convites: novosConvites, carimbos };
+  const carimbo: Carimbo = { id: novoId(), conviteId: convite.id, convidadoNome: nome, criadoEm: agora };
+  return { convites: novosConvites, carimbos: [...carimbos, carimbo] };
+}
+
+// Escada de recompensas (só reconhecimento/status — nenhum valor em
+// dinheiro, desconto ou vantagem material; o concreto é o Leandro quem
+// define depois). O nível é o total de carimbos no passaporte — MAS o
+// volume sozinho não ganha os níveis altos: cada nível (a partir do
+// segundo) exige também uma taxa mínima de aceitação. Quem manda
+// muitos convites e poucos aceitam fica nos níveis baixos, por mais
+// carimbos que tenha.
+export interface NivelRecompensa {
+  nivel: number;
+  titulo: string;
+  total: number;
+  taxaAceitacao: number | null; // taxa do convidador (null = sem pontuação ainda)
+  proximoMarco: number | null;
+  faltam: number;
+  taxaMinimaProximo: number | null; // taxa mínima exigida pelo próximo nível
+}
+
+export const MARCOS_RECOMPENSA: { marco: number; titulo: string; taxaMinima: number }[] = [
+  { marco: 1, titulo: 'Primeiro carimbo', taxaMinima: 0 },
+  { marco: 3, titulo: 'Anfitrião ParaLelo', taxaMinima: 0.5 },
+  { marco: 5, titulo: 'Embaixador', taxaMinima: 0.6 },
+  { marco: 10, titulo: 'Embaixador Ouro', taxaMinima: 0.7 },
+  { marco: 25, titulo: 'Lenda do ParaLelo', taxaMinima: 0.8 },
+];
+
+export function nivelRecompensa(totalCarimbos: number, taxaAceitacao: number | null = null): NivelRecompensa {
+  const total = Math.max(0, totalCarimbos);
+  const taxa = taxaAceitacao === null ? null : Math.max(0, Math.min(1, taxaAceitacao));
+  let nivel = 0;
+  let titulo = 'Sem carimbos ainda';
+  for (let i = 0; i < MARCOS_RECOMPENSA.length; i++) {
+    const marco = MARCOS_RECOMPENSA[i];
+    // Sem pontuação ainda, só o primeiro nível (taxa mínima 0) é alcançável.
+    const taxaOk = taxa === null ? marco.taxaMinima === 0 : taxa >= marco.taxaMinima;
+    if (total >= marco.marco && taxaOk) {
+      nivel = i + 1;
+      titulo = marco.titulo;
+    }
+  }
+  const proximo = MARCOS_RECOMPENSA.find((m) => m.marco > total) || null;
+  return {
+    nivel,
+    titulo,
+    total,
+    taxaAceitacao: taxa,
+    proximoMarco: proximo ? proximo.marco : null,
+    faltam: proximo ? proximo.marco - total : 0,
+    taxaMinimaProximo: proximo ? proximo.taxaMinima : null,
   };
 }

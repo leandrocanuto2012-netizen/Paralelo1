@@ -3,6 +3,10 @@
 // família/parentesco, médicos/mentor, comandos (ParaFala), telas (ParaTela),
 // metaverso, mapas, privacidade (mestra + itens), senha, moderação/admin,
 // números da rede, marcos de 100, filtro do feed, ParaVivo e vídeo como post.
+// v3: Meeting, Admin só para o admin, abertura no Metaverso, sol/orbitas,
+// Minha acessibilidade + laudo, convites por link + passaporte + carimbos,
+// pontuação do convidador (taxa de aceitação) e recompensas com taxa,
+// conexões de verdade (WhatsApp wa.me / OAuth Meta e X / WhatsApp Business).
 // Roda com: node /tmp/test-logica.cjs (depois de compilar os módulos para /tmp/paralelo-test).
 
 // localStorage não existe no Node: stub mínimo antes de carregar o store.
@@ -22,6 +26,10 @@ const telas = require('/tmp/paralelo-test/telas.js');
 const metaverso = require('/tmp/paralelo-test/metaverso.js');
 const mapas = require('/tmp/paralelo-test/mapas.js');
 const paravivo = require('/tmp/paralelo-test/paravivo.js');
+const conexoes = require('/tmp/paralelo-test/conexoes.js');
+const oauth = require('/tmp/paralelo-test/oauth.js');
+const whatsappBusiness = require('/tmp/paralelo-test/whatsapp-business.js');
+const tipos = require('/tmp/paralelo-test/types.js');
 const supabase = require('/tmp/paralelo-test/supabase.js');
 
 let passados = 0;
@@ -595,6 +603,313 @@ test('conta: criar, login certo e errado', async () => {
   eq(loginErrado, null);
   const duplicada = await auth.criarConta(contas, { usuario: 'leandro', senha: 'x123', confirmar: 'x123' }).then(() => 'não errou', (e) => e.message);
   ok(duplicada.length > 0, 'conta duplicada é rejeitada');
+});
+
+// ---------- v3: Meeting (Encontros) ----------
+test('meeting: sem amigos nem convites, a lista começa vazia', () => {
+  eq(store.listarEncontros([], []), []);
+});
+test('meeting: lista encontros de amigos (confirmados) e de convites pendentes (não confirmados)', () => {
+  const amigos = [{ id: 'a1', nome: 'Maria', encontro: { data: '2026-12-20', hora: '15:00', lugar: 'Praça' }, criadoEm: 1 }];
+  const convites = [
+    { id: 'c1', nome: 'João', direcao: 'enviado', status: 'pendente', encontro: { data: '2026-12-18', hora: '10:00', lugar: 'Café' }, criadoEm: 1 },
+    { id: 'c2', nome: 'Ana', direcao: 'recebido', status: 'aceito', encontro: { data: '2026-12-19', hora: '11:00', lugar: 'Parque' }, criadoEm: 1 },
+    { id: 'c3', nome: 'Beto', direcao: 'enviado', status: 'recusado', encontro: { data: '2026-12-21', hora: '12:00', lugar: 'Shopping' }, criadoEm: 1 },
+  ];
+  const lista = store.listarEncontros(amigos, convites);
+  eq(lista.length, 2);
+  eq(lista[0].comQuem, 'João');
+  eq(lista[0].confirmado, false);
+  eq(lista[0].origem, 'convite-enviado');
+  eq(lista[1].comQuem, 'Maria');
+  eq(lista[1].confirmado, true);
+  eq(lista[1].origem, 'amigo');
+});
+
+// ---------- v3: Admin só para o admin + abertura + rodapé ----------
+test('admin: aba escondida do usuário convencional, visível para o admin e no primeiro acesso', () => {
+  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: false }), false);
+  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: true, viaPerfil: false }), true);
+  eq(auth.abaAdminVisivel({ contaExiste: false, autenticado: false, viaPerfil: false }), true);
+  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: true }), true);
+});
+test('abertura: app abre direto no Metaverso; rodapé presente', () => {
+  eq(tipos.ABA_ABERTURA, 'metaverso');
+  ok(tipos.TEXTO_RODAPE.includes('Parceria Meta Muse'), 'rodapé cita a parceria');
+  ok(tipos.TEXTO_RODAPE.includes('LC Advisor'), 'rodapé cita LC Advisor');
+});
+test('metaverso: centro fica colorido só quando conectado; órbitas em vários sentidos', () => {
+  eq(metaverso.centroFicaColorido(true, false), true);
+  eq(metaverso.centroFicaColorido(false, false), false);
+  eq(metaverso.centroFicaColorido(false, true), true);
+  const sentidos = new Set(metaverso.ORBITAS.map((o) => o.reverso));
+  ok(sentidos.size > 1, 'órbitas usam mais de um sentido');
+  const duracoes = new Set(metaverso.ORBITAS.map((o) => o.duracaoSeg));
+  eq(duracoes.size, metaverso.ORBITAS.length);
+  ok(metaverso.ORBITA_DESCONECTADAS.reverso, 'órbita das desconectadas é anti-horária');
+  eq(metaverso.posicaoPlaneta(0), 'topo');
+  eq(metaverso.posicaoPlaneta(1), 'direita');
+  eq(metaverso.posicaoPlaneta(2), 'base');
+  eq(metaverso.posicaoPlaneta(3), 'esquerda');
+  eq(metaverso.posicaoPlaneta(4), 'topo');
+});
+
+// ---------- v3: Minha acessibilidade + laudo ----------
+test('acessibilidade: formulário salva e mostra a descrição', () => {
+  const d = { dificuldade: 'baixa visão', desdeQuando: 'desde 2019', nasceuCom: 'nao', quemAjuda: 'minha mãe', quemAcompanha: 'meu irmão', precisaLocomocao: 'sim', detalhesLocomocao: 'bengala' };
+  eq(store.validarDescricaoAcessibilidade(d), null);
+  eq(store.validarDescricaoAcessibilidade({ ...d, dificuldade: '  ' }), 'Escreva a sua dificuldade ou necessidade.');
+  ok(store.descricaoPreenchida(d), 'descrição preenchida');
+  ok(!store.descricaoPreenchida(store.descricaoAcessibilidadePadrao()), 'descrição vazia');
+  const texto = store.textoDescricaoAcessibilidade(d, 'Leandro');
+  ok(texto.includes('baixa visão'), 'texto traz a dificuldade');
+  ok(texto.includes('Leandro'), 'texto traz o nome');
+  ok(texto.includes('bengala'), 'texto traz a locomoção');
+});
+test('acessibilidade: exportações produzem o texto (csv com BOM, doc html)', () => {
+  const d = { dificuldade: 'baixa visão', desdeQuando: '', nasceuCom: '', quemAjuda: '', quemAcompanha: '', precisaLocomocao: '', detalhesLocomocao: '' };
+  const csv = store.csvDescricaoAcessibilidade(d, 'Leandro');
+  eq(csv.charCodeAt(0), 0xfeff);
+  ok(csv.includes('baixa visão'), 'csv traz a dificuldade');
+  const doc = store.docDescricaoAcessibilidade(d, 'Leandro');
+  ok(doc.includes('<html'), 'doc é html');
+  ok(doc.includes('baixa visão'), 'doc traz a dificuldade');
+});
+test('acessibilidade: descrição segue a visibilidade do perfil', () => {
+  ok(store.descricaoVisivelPara(store.privacidadePadrao(), 'publico'), 'perfil público: todo mundo vê');
+  const privado = { ...store.privacidadePadrao(), verPerfil: 'so-eu' };
+  ok(!store.descricaoVisivelPara(privado, 'publico'), 'perfil só-eu: público não vê');
+  ok(store.descricaoVisivelPara(privado, 'eu'), 'perfil só-eu: o dono vê');
+});
+test('laudo: pendente não dá selo; aprovado dá Verificado; só eu e o admin veem o arquivo', () => {
+  eq(store.validarLaudo({ nome: 'laudo.txt', tipo: 'text/plain', tamanhoBytes: 100 }), 'O laudo precisa ser um PDF ou uma imagem (foto do laudo).');
+  eq(store.validarLaudo({ nome: 'laudo.pdf', tipo: 'application/pdf', tamanhoBytes: 5_000_000 }), 'Arquivo do laudo muito grande para guardar no aparelho. Use um arquivo menor e tente de novo.');
+  eq(store.validarLaudo({ nome: 'laudo.pdf', tipo: 'application/pdf', tamanhoBytes: 1000 }), null);
+  const laudo = store.anexarLaudo(null, { nomeArquivo: 'laudo.pdf', tipo: 'application/pdf', dados: 'data:application/pdf;base64,AAA' });
+  eq(laudo.status, 'pendente');
+  ok(!store.temLaudoAprovado(laudo), 'pendente não dá selo');
+  ok(!store.temLaudoAprovado(null), 'sem laudo não dá selo');
+  const aprovado = store.resolverLaudo(laudo, 'aprovar');
+  eq(aprovado.status, 'aprovado');
+  ok(store.temLaudoAprovado(aprovado), 'aprovado dá Verificado');
+  ok(store.podeVerLaudo('eu'), 'o dono vê o laudo');
+  ok(store.podeVerLaudo('admin'), 'o admin vê o laudo');
+  ok(!store.podeVerLaudo('amigo'), 'amigo não vê o laudo');
+  ok(!store.podeVerLaudo('publico'), 'público não vê o laudo');
+});
+
+// ---------- v3: convites por link + passaporte + carimbos ----------
+const AGORA_CONVITE = Date.parse('2026-12-05T12:00:00-03:00');
+function linkTeste(agora) {
+  return store.criarConviteLink([], { apresentacao: 'Oi, vem!', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, agora);
+}
+test('convite: link válido dentro de 24h e expirado depois', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  eq(c.expiraEm - c.criadoEm, store.DURACAO_CONVITE_MS);
+  eq(store.estadoConviteLink([c], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'valido');
+  eq(store.estadoConviteLink([c], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+  eq(store.estadoConviteLink([c], 'token-inexistente', AGORA_CONVITE), 'inexistente');
+  eq(store.podeCriarConta([c], c.token, AGORA_CONVITE + 60 * 60 * 1000), true);
+  eq(store.podeCriarConta([c], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), false);
+  eq(store.podeCriarConta([], 'qualquer', AGORA_CONVITE), false);
+});
+test('convite: cadastro bloqueado sem link e liberado com link válido', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  ok(!store.podeCriarConta([], null, AGORA_CONVITE), 'sem link não cria conta');
+  ok(store.podeCriarConta([c], c.token, AGORA_CONVITE), 'com link válido cria conta');
+});
+test('convite: cartão traz nome/apresentação e o valor do QR; revogar invalida', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  const cartao = store.dadosCartaoConvite(c);
+  eq(cartao.nome, 'Leandro');
+  eq(cartao.apresentacao, 'Oi, vem!');
+  ok(cartao.qr.includes(c.token), 'QR codifica o link do convite');
+  ok(cartao.qr.startsWith('https://paralelo1.onrender.com/?convite='), 'link no formato do app');
+  const revogados = store.revogarConviteLink([c], c.id);
+  eq(store.estadoConviteLink(revogados, c.token, AGORA_CONVITE), 'revogado');
+  eq(store.podeCriarConta(revogados, c.token, AGORA_CONVITE), false);
+  joga(() => store.criarConviteLink([], { apresentacao: 'oi', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, AGORA_CONVITE));
+});
+test('convite: cadastro com o link carimba o passaporte; expirado/revogado não carimba', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  const uso = store.registrarUsoConvite([c], [], c.token, 'Maria', AGORA_CONVITE + 1000);
+  eq(uso.carimbos.length, 1);
+  eq(uso.carimbos[0].convidadoNome, 'Maria');
+  eq(uso.convites[0].usos, 1);
+  const repetido = store.registrarUsoConvite(uso.convites, uso.carimbos, c.token, 'Maria', AGORA_CONVITE + 2000);
+  eq(repetido.carimbos.length, 1);
+  eq(repetido.convites[0].usos, 2);
+  joga(() => store.registrarUsoConvite([c], [], c.token, 'João', AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não carimba');
+  const revogados = store.revogarConviteLink([c], c.id);
+  joga(() => store.registrarUsoConvite(revogados, [], c.token, 'João', AGORA_CONVITE), 'revogado não carimba');
+});
+test('convite: estado de cada link (enviado/aceito/recusado/expirado)', () => {
+  const [a] = linkTeste(AGORA_CONVITE);
+  const [b] = linkTeste(AGORA_CONVITE);
+  const [d] = linkTeste(AGORA_CONVITE);
+  const [e] = linkTeste(AGORA_CONVITE);
+  const comUso = store.registrarUsoConvite([b], [], b.token, 'Maria', AGORA_CONVITE + 1000);
+  const revogado = store.revogarConviteLink([d], d.id)[0];
+  eq(store.statusConviteLink(a, AGORA_CONVITE), 'enviado');
+  eq(store.statusConviteLink(comUso.convites[0], AGORA_CONVITE), 'aceito');
+  eq(store.statusConviteLink(revogado, AGORA_CONVITE), 'recusado');
+  eq(store.statusConviteLink(e, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+});
+
+// ---------- v3: pontuação do convidador (taxa de aceitação) ----------
+function cenarioPontuacao(totalLinks, linksUsados) {
+  let convites = [];
+  for (let i = 0; i < totalLinks; i++) {
+    convites = store.criarConviteLink(convites, { apresentacao: `Convite ${i + 1}`, convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, AGORA_CONVITE);
+  }
+  let carimbos = [];
+  for (let i = 0; i < linksUsados; i++) {
+    const r = store.registrarUsoConvite(convites, carimbos, convites[i].token, `Pessoa ${i + 1}`, AGORA_CONVITE + 1000);
+    convites = r.convites;
+    carimbos = r.carimbos;
+  }
+  return { convites, carimbos };
+}
+test('pontuação: taxa alta é pontuação alta; muitos enviados e poucos aceitos é pontuação baixa', () => {
+  const alta = cenarioPontuacao(4, 3);
+  const pAlta = store.pontuacaoConvidador(alta.convites, alta.carimbos, AGORA_CONVITE);
+  eq(pAlta.enviados, 4);
+  eq(pAlta.aceitos, 3);
+  eq(pAlta.taxa, 0.75);
+  eq(pAlta.rotulo, '75%');
+  eq(pAlta.situacao, 'boa');
+  const baixa = cenarioPontuacao(10, 1);
+  const pBaixa = store.pontuacaoConvidador(baixa.convites, baixa.carimbos, AGORA_CONVITE);
+  eq(pBaixa.taxa, 0.1);
+  eq(pBaixa.rotulo, '10%');
+  eq(pBaixa.situacao, 'baixa');
+});
+test('pontuação: sem convites não há pontuação', () => {
+  const p = store.pontuacaoConvidador([], [], AGORA_CONVITE);
+  eq(p.taxa, null);
+  eq(p.rotulo, 'Sem pontuação ainda');
+  eq(p.situacao, 'sem-convites');
+  eq(p.enviados, 0);
+  eq(p.aceitos, 0);
+});
+test('recompensa: volume sozinho não ganha os níveis altos — a taxa de aceitação conta', () => {
+  eq(store.nivelRecompensa(0).titulo, 'Sem carimbos ainda');
+  eq(store.nivelRecompensa(1, 1).titulo, 'Primeiro carimbo');
+  eq(store.nivelRecompensa(3, 0.8).titulo, 'Anfitrião ParaLelo');
+  eq(store.nivelRecompensa(5, 0.6).titulo, 'Embaixador');
+  eq(store.nivelRecompensa(5, 0.5).titulo, 'Anfitrião ParaLelo');
+  eq(store.nivelRecompensa(25, 0.1).titulo, 'Primeiro carimbo');
+  eq(store.nivelRecompensa(25, 0.9).titulo, 'Lenda do ParaLelo');
+  eq(store.nivelRecompensa(3, null).titulo, 'Primeiro carimbo');
+  const nivel = store.nivelRecompensa(5, 0.5);
+  eq(nivel.proximoMarco, 10);
+  eq(nivel.faltam, 5);
+  eq(nivel.taxaMinimaProximo, 0.7);
+});
+
+// ---------- v3: conexões de verdade (WhatsApp / OAuth / Business) ----------
+test('whatsapp: salvo é diferente de confirmado; link wa.me leva o código', () => {
+  eq(conexoes.estadoWhatsApp(null), 'sem-numero');
+  const salvo = conexoes.salvarWhatsApp('41984865913');
+  eq(salvo.numeroMascarado, '(41) 98486-**13');
+  eq(salvo.numero, '41984865913');
+  eq(salvo.confirmado, false);
+  eq(conexoes.estadoWhatsApp(salvo), 'salvo');
+  joga(() => conexoes.salvarWhatsApp('1234'), 'número curto não salva');
+  const codigo = conexoes.gerarCodigoConfirmacao();
+  ok(/^\d{6}$/.test(codigo), 'código tem 6 números');
+  const link = conexoes.linkConfirmacaoWhatsApp('41984865913', codigo);
+  ok(link.startsWith('https://wa.me/41984865913?text='), 'link wa.me para o próprio número');
+  ok(decodeURIComponent(link).includes(codigo), 'mensagem leva o código');
+  const comCodigo = conexoes.iniciarConfirmacaoWhatsApp(salvo);
+  ok(/^\d{6}$/.test(comCodigo.codigo), 'código guardado no registro');
+  const confirmado = conexoes.confirmarWhatsApp(comCodigo, 'wa-me', AGORA_CONVITE);
+  eq(confirmado.confirmado, true);
+  eq(confirmado.confirmadoPor, 'wa-me');
+  eq(confirmado.confirmadoEm, AGORA_CONVITE);
+  eq(confirmado.codigo, undefined);
+  eq(conexoes.estadoWhatsApp(confirmado), 'confirmado');
+});
+test('metaverso: whatsapp salvo orbita sem confirmação; facebook salvo à mão não orbita; login orbita', () => {
+  const redes = metaverso.redesDoMetaverso({
+    whatsapp: { numeroMascarado: '**** 5913', confirmado: false },
+    facebook: { nome: 'Leandro', usuario: '@leandro', origem: 'manual', confirmado: false },
+    instagram: null,
+    x: null,
+  });
+  const whats = redes.find((r) => r.chave === 'whatsapp');
+  ok(whats.conectado, 'whatsapp salvo orbita');
+  eq(whats.confirmado, false);
+  ok(whats.detalhe.includes('falta confirmar'), 'detalhe avisa que falta confirmar');
+  const face = redes.find((r) => r.chave === 'facebook');
+  ok(!face.conectado, 'facebook salvo à mão não orbita');
+  ok(face.detalhe.includes('Salvo'), 'detalhe diz Salvo, não Conectado');
+  const redes2 = metaverso.redesDoMetaverso({
+    whatsapp: { numeroMascarado: '**** 5913', confirmado: true, confirmadoPor: 'wa-me' },
+    facebook: { nome: 'Leandro', usuario: '@leandro', origem: 'oauth', confirmado: true },
+    instagram: null,
+    x: null,
+  });
+  const whats2 = redes2.find((r) => r.chave === 'whatsapp');
+  ok(whats2.confirmado, 'whatsapp confirmado');
+  ok(whats2.detalhe.includes('Confirmado'), 'detalhe mostra Confirmado');
+  const face2 = redes2.find((r) => r.chave === 'facebook');
+  ok(face2.conectado, 'facebook com login orbita');
+  ok(face2.detalhe.includes('Conectado ✓'), 'detalhe mostra Conectado com selo');
+});
+test('oauth: sem chaves os botões ficam "a configurar"; com chaves as URLs saem certas', () => {
+  const vazio = oauth.configOAuth({});
+  eq(oauth.oauthConfigurado(vazio, 'facebook'), false);
+  eq(oauth.oauthConfigurado(vazio, 'x'), false);
+  eq(oauth.estadoBotaoOAuth(vazio, 'facebook'), 'a-configurar');
+  eq(oauth.estadoBotaoOAuth(vazio, 'x'), 'a-configurar');
+  const cfg = oauth.configOAuth({ NEXT_PUBLIC_META_APP_ID: '123', NEXT_PUBLIC_X_CLIENT_ID: 'abc' });
+  eq(oauth.oauthConfigurado(cfg, 'facebook'), true);
+  eq(oauth.oauthConfigurado(cfg, 'instagram'), true);
+  eq(oauth.oauthConfigurado(cfg, 'x'), true);
+  eq(oauth.estadoBotaoOAuth(cfg, 'facebook'), 'pronto');
+  const urlFb = oauth.urlLoginFacebook(cfg, 'estado-teste');
+  ok(urlFb.includes('facebook.com'), 'login do Facebook vai para o Meta');
+  ok(urlFb.includes('client_id=123'), 'URL leva o ID do app');
+  ok(urlFb.includes('redirect_uri='), 'URL leva o redirect');
+  ok(urlFb.includes('scope=public_profile'), 'URL pede o perfil');
+  const urlIg = oauth.urlLoginInstagram(cfg, 'estado-teste');
+  ok(urlIg.includes('instagram_basic'), 'login do Instagram pede o escopo do Instagram');
+  const urlX = oauth.urlLoginX(cfg, 'estado-teste', 'desafio-teste');
+  ok(urlX.includes('twitter.com'), 'login do X vai para o X');
+  ok(urlX.includes('code_challenge=desafio-teste'), 'URL leva o desafio PKCE');
+  ok(urlX.includes('code_challenge_method=S256'), 'PKCE é S256');
+  eq(oauth.redirectUriOAuth(cfg, 'facebook'), 'https://paralelo1.onrender.com/?rede=facebook');
+});
+test('oauth: desafio PKCE é o SHA-256 do verificador (base64url, 43 caracteres)', async () => {
+  const desafio = await oauth.gerarCodeChallenge('verificador-teste');
+  eq(desafio.length, 43);
+  ok(/^[A-Za-z0-9_-]+$/.test(desafio), 'desafio é base64url');
+  const deNovo = await oauth.gerarCodeChallenge('verificador-teste');
+  eq(desafio, deNovo);
+});
+test('whatsapp business: sem configuração devolve "não configurado" sem chamar a API', async () => {
+  const vazio = whatsappBusiness.configWhatsAppBusiness({});
+  eq(whatsappBusiness.whatsappBusinessConfigurado(vazio), false);
+  eq(whatsappBusiness.faltandoWhatsAppBusiness(vazio).length, 2);
+  let chamou = false;
+  const r = await whatsappBusiness.enviarCodigoWhatsApp('41984865913', vazio, async () => { chamou = true; return { ok: true, status: 200, json: async () => ({}) }; });
+  eq(r.ok, false);
+  eq(r.erro, 'nao-configurado');
+  eq(chamou, false);
+});
+test('whatsapp business: com configuração envia o código e devolve ele', async () => {
+  const cfg = whatsappBusiness.configWhatsAppBusiness({ WHATSAPP_BUSINESS_PHONE_NUMBER_ID: '555', WHATSAPP_BUSINESS_ACCESS_TOKEN: 'tok' });
+  ok(whatsappBusiness.whatsappBusinessConfigurado(cfg), 'com ID e token está configurado');
+  let urlChamada = '';
+  const r = await whatsappBusiness.enviarCodigoWhatsApp('41984865913', cfg, async (url) => { urlChamada = url; return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid.1' }] }) }; });
+  eq(r.ok, true);
+  ok(/^\d{6}$/.test(r.codigo), 'código de 6 números devolvido');
+  ok(urlChamada.includes('graph.facebook.com'), 'chama a API do Meta');
+  ok(urlChamada.includes('555'), 'chama o número configurado');
+  const r2 = await whatsappBusiness.enviarCodigoWhatsApp('41984865913', cfg, async () => ({ ok: false, status: 400, json: async () => ({}) }));
+  eq(r2.ok, false);
+  eq(r2.erro, 'envio-falhou');
 });
 
 // ---------- Resultado ----------

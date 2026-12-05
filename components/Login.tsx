@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import type { Acessibilidade, Conta } from '../lib/types';
+import type { Acessibilidade, Conta, ConviteLink } from '../lib/types';
+import type { EstadoConvite } from '../lib/store';
+import { formatarValidadeConvite } from '../lib/store';
 import type { ModoTermo } from '../lib/lgpd';
 import { falar, textoLogin } from '../lib/voz';
 import { useAnuncioAutomatico } from './useAnuncio';
@@ -14,10 +16,14 @@ interface Props {
   onCriarConta: (usuario: string, senha: string, confirmar: string) => Promise<string | null>;
   onEntrarWhatsApp: () => void;
   onEntrarDireto: () => void;
+  // Convite por link: criar conta nova só com um link válido. Sem ele,
+  // o cadastro é recusado (quem já tem conta entra normalmente).
+  convite: ConviteLink | null;
+  conviteEstado: EstadoConvite;
 }
 
-export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto }: Props) {
-  const [modo, setModo] = useState<'entrar' | 'criar'>(contas.length === 0 ? 'criar' : 'entrar');
+export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado }: Props) {
+  const [modo, setModo] = useState<'entrar' | 'criar'>(convite ? 'criar' : contas.length === 0 ? 'criar' : 'entrar');
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState('');
   const [confirmar, setConfirmar] = useState('');
@@ -53,6 +59,10 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   };
 
   const criar = async () => {
+    if (!convite) {
+      setErro('Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.');
+      return;
+    }
     setCarregando(true);
     const msg = await onCriarConta(usuario, senha, confirmar);
     setCarregando(false);
@@ -77,6 +87,30 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         <button type="button" className="ouvir-destaque" onClick={ouvirTela} aria-label="Ouvir a descrição desta tela">
           🔊 {ouvindo ? 'Ouvindo…' : 'Ouvir esta tela'}
         </button>
+
+        {convite && (
+          <div className="convite-login" role="status">
+            <div className="convite-login-foto" aria-hidden="true">
+              {convite.convidadorFoto ? <img src={convite.convidadorFoto} alt="" /> : (convite.convidadorNome.trim()[0] || 'P').toUpperCase()}
+            </div>
+            <div>
+              <strong>{convite.convidadorNome}</strong> te convidou para o ParaLelo
+              <p style={{ margin: '4px 0' }}>“{convite.apresentacao}”</p>
+              <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
+                Convite válido até {formatarValidadeConvite(convite.expiraEm)} (dura 1 dia).
+              </p>
+            </div>
+          </div>
+        )}
+        {modo === 'criar' && !convite && (
+          <div className="aviso" role="alert">
+            <strong>Para criar uma conta, você precisa de um link de convite do ParaLelo.</strong>
+            {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
+            {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
+            {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
+            {' '}Quem já tem conta entra normalmente na aba Entrar.
+          </div>
+        )}
 
         <div className="abas-login" role="tablist" aria-label="Entrar ou criar conta">
           <button type="button" role="tab" className={modo === 'entrar' ? 'ativa' : ''} aria-selected={modo === 'entrar'} onClick={() => { setModo('entrar'); setErro(null); }}>
@@ -137,7 +171,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {carregando ? 'Entrando…' : 'Entrar'}
           </button>
         ) : (
-          <button type="button" className="btn grande" onClick={criar} disabled={carregando}>
+          <button type="button" className="btn grande" onClick={criar} disabled={carregando || !convite}>
             {carregando ? 'Criando…' : 'Criar usuário e senha'}
           </button>
         )}

@@ -110,6 +110,18 @@ export async function trocarSenha(
 // ---------- Conta do admin (só o Leandro) ----------
 // SEM senha padrão e SEM senha no código: no primeiro acesso, ELE cria
 // o usuário e a senha do admin. Guarda só o hash, local.
+
+// A aba Admin só aparece para o admin (Leandro): usuário convencional
+// nunca vê a aba. Exceções: (1) ainda não existe conta de admin — a aba
+// fica visível para ele criar o acesso no primeiro acesso; (2) ele
+// chegou pela entrada discreta "Área do administrador" no Perfil.
+export function abaAdminVisivel(input: {
+  contaExiste: boolean;
+  autenticado: boolean;
+  viaPerfil: boolean;
+}): boolean {
+  return input.autenticado || !input.contaExiste || input.viaPerfil;
+}
 export async function criarContaAdmin(
   existente: ContaAdmin | null,
   input: { usuario: string; senha: string; confirmar: string },
