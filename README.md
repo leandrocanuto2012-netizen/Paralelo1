@@ -8,8 +8,8 @@ Rede social acessível do Universo ParaLelo — São José dos Pinhais, PR.
   (acessibilidade visual) e botão "Ouvir" em cada post.
 - **Reações** — só 3 opções: **Amei**, **Curti** e **Boa ideia**.
 - **Momentos** — stories de 24 horas.
-- **Comunidades** — 6 comunidades (Acessibilidade, ParaFala, ParaMarket,
-  ParaBank, ParaSafe e Metaverso).
+- **Comunidades** — 6 comunidades (São José dos Pinhais, Acessibilidade para Todos,
+  Tecnologia & IA, Empreender no Bairro, Música & Cultura, Esporte & Saúde).
 - **Fóruns** — publicar tópicos e responder, com audiodescrição.
 - **ParaFala** — voz em pt-BR em cada clique e leitura de tela.
 - **Banco & Gov** — links oficiais de banco e gov.br / INSS / FGTS
@@ -60,15 +60,27 @@ Veja `render.yaml`. Passos no painel do Render (https://dashboard.render.com):
    com os valores do seu projeto Supabase.
 4. Clique em **Create Web Service** e aguarde o deploy.
 
-## Estado deste repositório — leia antes de subir
+## Estado deste repositório
 
-Este repositório é um **pacote inicial pronto para o Render**, não o
-código final do app:
+Este repositório contém o **app completo da Rede Social ParaLelo** em Next.js:
 
-- ✅ README, `render.yaml`, `paralelo-banco.sql`, `.env.example` e uma
-  página placeholder em `public/index.html`.
-- ❌ **O código do app da Rede Social ParaLelo (espaço Muse) NÃO está
-  aqui** — o espaço Muse não pode ser exportado como arquivos. O código
-  completo do app (feed, fóruns, Supabase, WhatsApp etc.) ainda precisa
-  ser adicionado a este repositório antes de o Render servir o app de
-  verdade. Hoje o Render só serve a página placeholder.
+- ✅ 7 abas (Início, Explorar, Fóruns, Redes, Banco & Gov, Salvos, Perfil) + telas de boas-vindas, login, criação de perfil e saída.
+- ✅ Termo de Uso e Privacidade (LGPD) antes do login/cadastro: escutar o termo, interpretar em Libras ou ler o texto; só depois aparece o botão "Concordo com o termo". O consentimento fica registrado com data, hora e modo. Em Perfil dá para ler o termo de novo e apagar todos os dados.
+- ✅ Autorização para gravar os dados na entrada: depois da saudação e da escolha da acessibilidade, o app pergunta "Você autoriza o Universo ParaLelo a gravar e guardar os seus dados?", explica o que é gravado (perfil, preferências de acessibilidade, comandos de voz e gestos) e que nada é vendido. Sem o "Concordo", não entra e não grava nada. Depois do "Concordo", a transição é "Bora comigo, conhecer esse metaverso!".
+- ✅ Duas vozes, de propósito: conversa/IA = Alex (Kokoro pm_alex, simpático e alegre); descrição de tela/foto/post/termo = voz robótica do aparelho (speechSynthesis pt-BR), para o usuário diferenciar na hora quando é a IA e quando é descrição. Ágil: os áudios do Alex são pré-gerados e pré-carregados na abertura, e a leitura robótica começa na hora ao abrir cada tela.
+- ✅ Acessibilidade ParaFala (voz Alex/Kokoro com fallback para a voz do aparelho), VLibras, alto contraste e fonte escalável.
+- ✅ Dados locais (local-first) com espelho opcional no Supabase (`paralelo-banco.sql`).
+- ✅ `render.yaml`, `.env.example` e `public/favicon.svg`.
+
+> Voz Alex (Kokoro): o kokoro-js 1.2.1 não lista as vozes pt-BR e o fonemizador dele só
+> conhece inglês — por isso as frases fixas do app são ÁUDIOS PRÉ-GERADOS com o modelo
+> Kokoro de verdade (voz `pm_alex`, o Alex; `pf_dora`, a Dora, é a segunda opção),
+> gerados por `scripts/gerar-voz.mjs` (espeak pt-BR + `generate_from_ids` + ffmpeg) e
+> entregues em `public/audio/<alex|dora>/`. A voz de descrição de tela é outra, robótica
+> (a voz padrão do aparelho via speechSynthesis). Sem o áudio pré-gerado ou sem suporte,
+> o app usa a voz pt-BR do aparelho e nunca fica mudo. O modelo Kokoro baixa na primeira
+> vez e fica em cache.
+
+> A entrada por WhatsApp e a descrição automática de foto (Meta AI) dependem de
+> configuração: sem `META_AI_API_KEY`, o botão de descrição avisa que não está
+> configurado — a descrição precisa ser escrita à mão.

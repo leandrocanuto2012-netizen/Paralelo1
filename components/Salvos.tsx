@@ -1,0 +1,34 @@
+import type { Acessibilidade, Perfil, Post, Reacao } from '../lib/types';
+import PostCard from './PostCard';
+
+interface Props {
+  posts: Post[];
+  perfil: Perfil;
+  config: Acessibilidade;
+  onReagir: (postId: string, reacao: Reacao) => void;
+  onComentar: (postId: string, texto: string) => void;
+  onSalvar: (postId: string) => void;
+  onExcluir: (postId: string) => void;
+}
+
+export default function Salvos({ posts, perfil, config, onReagir, onComentar, onSalvar, onExcluir }: Props) {
+  const salvos = posts.filter((p) => p.salvo);
+  return (
+    <div>
+      <div className="card">
+        <h2>Salvos</h2>
+        <p className="card-sub">Os posts que você guardou para ver depois.</p>
+      </div>
+      {salvos.length === 0 && (
+        <div className="card vazio">
+          <div className="vazio-icone">☆</div>
+          <p><strong>Nenhum post salvo ainda.</strong></p>
+          <p>Para salvar um post, toque em “Salvar” embaixo dele no Início. Ele aparece aqui.</p>
+        </div>
+      )}
+      {salvos.map((p) => (
+        <PostCard key={p.id} post={p} perfil={perfil} config={config} onReagir={onReagir} onComentar={onComentar} onSalvar={onSalvar} onExcluir={onExcluir} />
+      ))}
+    </div>
+  );
+}
