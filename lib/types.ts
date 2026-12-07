@@ -402,12 +402,18 @@ export interface ConviteLink {
 // link dele, com o nome de quem entrou e a data. Os carimbos contam
 // para o nível de recompensa (só reconhecimento — nenhum valor em
 // dinheiro, desconto ou vantagem material; o concreto é o Leandro
-// quem define depois).
+// quem define depois). Carimbo "remoto" é o aceite de um convite em
+// OUTRO aparelho: fica guardado aqui como registro, com quem convidou,
+// mas NÃO conta para a pontuação de quem recebeu (o carimbo é do
+// convidador, não de quem entrou) e só chega ao passaporte de quem
+// convidou quando houver o espelho no servidor.
 export interface Carimbo {
   id: string;
   conviteId: string;
   convidadoNome: string;
   criadoEm: number;
+  remoto?: boolean; // aceite em outro aparelho (não conta na pontuação)
+  convidadorNome?: string; // quem convidou (só no carimbo remoto)
 }
 
 export const SUGESTOES_SERVICO: { tipo: 'banco' | 'gov'; nome: string; url: string }[] = [

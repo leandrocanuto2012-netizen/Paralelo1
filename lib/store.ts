@@ -1244,14 +1244,88 @@ export function podeVerLaudo(quem: 'eu' | 'admin' | 'amigo' | 'familia' | 'publi
 // Cada link dura exatamente 1 dia (24h) a partir da criação.
 export const DURACAO_CONVITE_MS = 24 * 60 * 60 * 1000;
 
-export function gerarTokenConvite(): string {
-  const bytes = new Uint8Array(12);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+// Token AUTOCONTIDO (2026-12-07): o link carrega quem convidou e até
+// quando vale, codificado na própria URL — por isso o convidado consegue
+// se cadastrar em OUTRO aparelho, sem a lista local de quem convidou.
+// Formato: cv1.<base64url do JSON {v, n, u, e, a}> — v: versão; n: nome
+// de quem convida; u: @usuário; e: expiraEm (ms); a: apresentação.
+// HONESTIDADE: o token NÃO tem assinatura — não há segredo de servidor
+// no código do cliente. Qualquer um pode montar um token com outro nome
+// e outra data. Ele é um convite, não uma prova de identidade: serve
+// para o convidado entrar, e o "Entrar direto" já contorna o portão de
+// qualquer jeito. Para endurecer (revogar de verdade, impedir forja),
+// a validação precisa ir para o Supabase — trabalho futuro, não desta
+// versão. Links antigos (cv_ + aleatório) continuam valendo SÓ na lista
+// local de quem criou; links novos já nascem autocontidos.
+function paraB64url(texto: string): string {
+  const bytes = new TextEncoder().encode(texto);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  const b64 = typeof Buffer !== 'undefined' ? Buffer.from(bin, 'binary').toString('base64') : btoa(bin);
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function deB64url(token: string): string | null {
+  try {
+    const b64 = token.replace(/-/g, '+').replace(/_/g, '/');
+    const resto = b64.length % 4;
+    const comPad = resto === 0 ? b64 : b64 + '='.repeat(4 - resto);
+    const bin = typeof Buffer !== 'undefined' ? Buffer.from(comPad, 'base64').toString('binary') : atob(comPad);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
   }
-  return 'cv_' + [...bytes].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
+}
+
+export interface DadosTokenConvite {
+  convidadorNome: string;
+  convidadorUsuario: string;
+  expiraEm: number;
+  apresentacao: string;
+}
+
+export function gerarTokenConvite(input: {
+  convidadorNome: string;
+  convidadorUsuario: string;
+  expiraEm: number;
+  apresentacao: string;
+}): string {
+  const carga = JSON.stringify({
+    v: 1,
+    n: input.convidadorNome.trim(),
+    u: input.convidadorUsuario.trim(),
+    e: input.expiraEm,
+    a: input.apresentacao.trim(),
+  });
+  return `cv1.${paraB64url(carga)}`;
+}
+
+// Decodifica o token autocontido — null quando não é um token válido
+// (formato errado, JSON quebrado ou campos fora do esperado).
+export function decodificarTokenConvite(token: string | null | undefined): DadosTokenConvite | null {
+  if (!token || !token.startsWith('cv1.')) return null;
+  const texto = deB64url(token.slice(4));
+  if (!texto) return null;
+  let dados: unknown;
+  try {
+    dados = JSON.parse(texto);
+  } catch {
+    return null;
+  }
+  if (!dados || typeof dados !== 'object') return null;
+  const d = dados as Record<string, unknown>;
+  if (d.v !== 1) return null;
+  if (typeof d.n !== 'string' || !d.n.trim()) return null;
+  if (typeof d.u !== 'string') return null;
+  if (typeof d.e !== 'number' || !Number.isFinite(d.e) || d.e <= 0) return null;
+  if (d.a !== undefined && typeof d.a !== 'string') return null;
+  return {
+    convidadorNome: d.n.trim(),
+    convidadorUsuario: d.u.trim(),
+    expiraEm: d.e,
+    apresentacao: typeof d.a === 'string' ? d.a : '',
+  };
 }
 
 // URL base do app (o link do convite). Em produção é o endereço do Render.
@@ -1272,7 +1346,12 @@ export function criarConviteLink(
   if (!input.convidadorNome.trim()) throw new Error('Não consegui identificar quem está convidando.');
   const convite: ConviteLink = {
     id: novoId(),
-    token: gerarTokenConvite(),
+    token: gerarTokenConvite({
+      convidadorNome: input.convidadorNome,
+      convidadorUsuario: input.convidadorUsuario,
+      expiraEm: agora + DURACAO_CONVITE_MS,
+      apresentacao,
+    }),
     apresentacao,
     convidadorNome: input.convidadorNome.trim(),
     convidadorUsuario: input.convidadorUsuario.trim(),
@@ -1287,7 +1366,35 @@ export function criarConviteLink(
 
 export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'inexistente';
 
+// Convite reconstruído a partir do token autocontido (aparelho do
+// convidado, sem a lista local). O id é derivado do token e é estável
+// para o mesmo link. Revogado não existe aqui: sem servidor, um link
+// compartilhado não pode ser revogado à distância — revogar só vale
+// na lista local de quem criou (links antigos).
+export function conviteAutocontido(
+  token: string | null | undefined,
+  agora: number = Date.now(),
+): ConviteLink | null {
+  const dados = decodificarTokenConvite(token);
+  if (!dados) return null;
+  if (agora >= dados.expiraEm) return null;
+  return {
+    id: `remoto-${(token as string).slice(4, 28)}`,
+    token: token as string,
+    apresentacao: dados.apresentacao,
+    convidadorNome: dados.convidadorNome,
+    convidadorUsuario: dados.convidadorUsuario,
+    convidadorFoto: undefined,
+    criadoEm: dados.expiraEm - DURACAO_CONVITE_MS,
+    expiraEm: dados.expiraEm,
+    revogado: false,
+    usos: 0,
+  };
+}
+
 // Estado de um link: válido, expirado (passou 1 dia), revogado ou inexistente.
+// Primeiro a lista local (links antigos); depois o token autocontido,
+// que vale em qualquer aparelho só com o que a URL traz.
 export function estadoConviteLink(
   convites: ConviteLink[],
   token: string | null | undefined,
@@ -1295,9 +1402,14 @@ export function estadoConviteLink(
 ): EstadoConvite {
   if (!token) return 'inexistente';
   const convite = convites.find((c) => c.token === token);
-  if (!convite) return 'inexistente';
-  if (convite.revogado) return 'revogado';
-  if (agora >= convite.expiraEm) return 'expirado';
+  if (convite) {
+    if (convite.revogado) return 'revogado';
+    if (agora >= convite.expiraEm) return 'expirado';
+    return 'valido';
+  }
+  const dados = decodificarTokenConvite(token);
+  if (!dados) return 'inexistente';
+  if (agora >= dados.expiraEm) return 'expirado';
   return 'valido';
 }
 
@@ -1308,7 +1420,7 @@ export function validarConviteLink(
   agora: number = Date.now(),
 ): ConviteLink | null {
   if (estadoConviteLink(convites, token, agora) !== 'valido') return null;
-  return convites.find((c) => c.token === token) || null;
+  return convites.find((c) => c.token === token) || conviteAutocontido(token, agora);
 }
 
 // Criar conta nova só com um link válido. Sem link, expirado ou
@@ -1418,7 +1530,7 @@ export function pontuacaoConvidador(
     aceitos,
     recusados,
     expirados,
-    carimbos: carimbos.length,
+    carimbos: carimbos.filter((c) => !c.remoto).length, // aceites em outro aparelho não contam para quem recebeu
     taxa,
     rotulo: taxa === null ? 'Sem pontuação ainda' : `${Math.round(taxa * 100)}%`,
     situacao: taxa === null ? 'sem-convites' : taxa >= 0.5 ? 'boa' : 'baixa',
@@ -1442,6 +1554,25 @@ export function registrarUsoConvite(
   const jaCarimbado = carimbos.some(
     (c) => c.conviteId === convite.id && c.convidadoNome.toLowerCase() === nome.toLowerCase(),
   );
+  // Link autocontido (convidado em outro aparelho): não há registro local
+  // do convite para contar o uso — o carimbo é guardado NESTE aparelho
+  // como "remoto", com quem convidou, e NÃO conta para a pontuação de
+  // quem recebeu (o carimbo é do convidador, não de quem entrou). O
+  // carimbo só chega ao passaporte de quem convidou quando houver o
+  // espelho no servidor — hoje ele fica registrado aqui e a entrada
+  // do convidado não é bloqueada por causa disso.
+  if (convite.id.startsWith('remoto-')) {
+    if (jaCarimbado) return { convites, carimbos };
+    const carimbo: Carimbo = {
+      id: novoId(),
+      conviteId: convite.id,
+      convidadoNome: nome,
+      criadoEm: agora,
+      remoto: true,
+      convidadorNome: convite.convidadorNome,
+    };
+    return { convites, carimbos: [...carimbos, carimbo] };
+  }
   const novosConvites = convites.map((c) => (c.id === convite.id ? { ...c, usos: c.usos + 1 } : c));
   if (jaCarimbado) return { convites: novosConvites, carimbos };
   const carimbo: Carimbo = { id: novoId(), conviteId: convite.id, convidadoNome: nome, criadoEm: agora };

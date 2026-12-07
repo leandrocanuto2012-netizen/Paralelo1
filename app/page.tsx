@@ -395,7 +395,8 @@ function App() {
   }, []);
 
   // ---------- valores derivados (v3) ----------
-  // Convite por link: o token da URL conferido na lista local.
+  // Convite por link: o token autocontido da URL vale em qualquer aparelho
+  // (a lista local só serve para os links antigos, cv_ + aleatório).
   const conviteAtivo = useMemo(
     () => (conviteToken ? validarConviteLink(convitesLink, conviteToken) : null),
     [convitesLink, conviteToken],
@@ -577,8 +578,9 @@ function App() {
       if (!autorizado) return 'Você precisa autorizar o ParaLelo a gravar os seus dados para criar a conta.';
       if (!consentido) return 'Você precisa concordar com o Termo de Uso e Privacidade para criar a conta.';
       // Só com convite: criar conta nova exige um link de convite válido.
-      // (A validação é local — a conferência no servidor, pelo espelho
-      // Supabase, ainda não faz parte desta versão.)
+      // O token é autocontido (quem convidou + validade de 24h na URL),
+      // então vale no aparelho do convidado sem a lista local. A validação
+      // no servidor, pelo espelho Supabase, ainda não faz parte desta versão.
       // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite.
       // Sem ela, a primeira conta nunca poderia ser criada (não há conta
       // inicial no app) e o login com usuário+senha ficava impossível.
@@ -591,7 +593,10 @@ function App() {
         setContas(novas);
         persistir(CHAVES.contas, novas);
         // O cadastro com o link carimba o passaporte de quem convidou.
-        // (Só quando há link: a primeira conta não tem convite.)
+        // (Só quando há link: a primeira conta não tem convite. Num link
+        // autocontido — convidado em outro aparelho — o carimbo fica
+        // guardado neste aparelho como "remoto" e só chega ao passaporte
+        // de quem convidou quando houver o espelho no servidor.)
         if (conviteToken) {
           try {
             const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());

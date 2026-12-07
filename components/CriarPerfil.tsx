@@ -48,7 +48,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
       <div className="tela-card">
         <div className="tela-logo">
           <div className="logo-mark" aria-hidden="true">P</div>
-          <h1 className="tela-titulo">Bem-vindo à sua rede, {nome.trim() || 'Leandro'}</h1>
+          <h1 className="tela-titulo">Bem-vindo à sua rede</h1>
           <p className="tela-sub">Vamos criar o seu perfil no ParaLelo.</p>
         </div>
 

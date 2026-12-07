@@ -29,7 +29,7 @@ export default function Saida({
   const [desconectar, setDesconectar] = useState(false);
   const [ouvindo, setOuvindo] = useState(false);
 
-  useAnuncioAutomatico(textoSaida(perfil.nome), config, true);
+  useAnuncioAutomatico(textoSaida(), config, true);
 
   const salvos = posts.filter((p) => p.salvo).length;
 
@@ -38,7 +38,7 @@ export default function Saida({
       <div className="tela-card">
         <div className="tela-logo">
           <div className="logo-mark" aria-hidden="true">P</div>
-          <h1 className="tela-titulo">Até logo, {perfil.nome}!</h1>
+          <h1 className="tela-titulo">Até logo!</h1>
           <p className="tela-sub">Sair não apaga nada: tudo continua guardado.</p>
         </div>
 
@@ -47,7 +47,7 @@ export default function Saida({
           className="ouvir-destaque"
           onClick={async () => {
             setOuvindo(true);
-            await falar(textoSaida(perfil.nome), config);
+            await falar(textoSaida(), config);
             setOuvindo(false);
           }}
         >

@@ -79,9 +79,10 @@ export function textoCriarPerfil(data = new Date()): string {
   );
 }
 
-export function textoSaida(nome: string, data = new Date()): string {
+// Despedida SEM o nome (Leandro, 2026-12-07): a saída não fala o nome do usuário.
+export function textoSaida(data = new Date()): string {
   return (
-    `Até logo, ${nome}! ${saudacaoPorHora(data)[0].toUpperCase() + saudacaoPorHora(data).slice(1)}! ` +
+    `Até logo! ${saudacaoPorHora(data)[0].toUpperCase() + saudacaoPorHora(data).slice(1)}! ` +
     'Você saiu do ParaLelo. Sair não apaga nada: seus posts, momentos e comunidades continuam guardados. ' +
     'Para voltar, toque em continuar no ParaLelo.'
   );
@@ -111,7 +112,10 @@ function construirMapaAudio(): Map<string, { alex: string; dora: string }> {
     registrar(textoBoasVindas(data), `boas-vindas-${slug}`);
     registrar(textoLogin(data), `login-${slug}`);
     registrar(textoCriarPerfil(data), `criar-perfil-${slug}`);
-    registrar(textoSaida('Leandro', data), `saida-${slug}`);
+    // Atenção: os áudios pré-gerados saida-* foram gravados com o texto
+    // antigo ("Até logo, Leandro!...") e NÃO batem mais com o texto novo
+    // sem nome — até regravarem, a saída cai para a voz do aparelho.
+    registrar(textoSaida(data), `saida-${slug}`);
     registrar(textoTestarVoz(data), `testar-voz-${slug}`);
   }
   registrar(TEXTO_TERMO_INTRO, 'termo-intro');

@@ -31,6 +31,9 @@ const oauth = require('/tmp/paralelo-test/oauth.js');
 const whatsappBusiness = require('/tmp/paralelo-test/whatsapp-business.js');
 const tipos = require('/tmp/paralelo-test/types.js');
 const supabase = require('/tmp/paralelo-test/supabase.js');
+const voz = require('/tmp/paralelo-test/voz.js');
+const fs = require('fs');
+const path = require('path');
 
 let passados = 0;
 let falhados = 0;
@@ -767,6 +770,63 @@ test('convite: estado de cada link (enviado/aceito/recusado/expirado)', () => {
   eq(store.statusConviteLink(comUso.convites[0], AGORA_CONVITE), 'aceito');
   eq(store.statusConviteLink(revogado, AGORA_CONVITE), 'recusado');
   eq(store.statusConviteLink(e, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+});
+
+// ---------- convite autocontido entre aparelhos + saudação sem nome (2026-12-07) ----------
+test('convite: link autocontido vale no aparelho do convidado (lista vazia)', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  ok(c.token.startsWith('cv1.'), 'token novo é autocontido');
+  const dados = store.decodificarTokenConvite(c.token);
+  eq(dados.convidadorNome, 'Leandro');
+  eq(dados.convidadorUsuario, '@leandro');
+  eq(dados.expiraEm, c.expiraEm);
+  eq(dados.apresentacao, 'Oi, vem!');
+  // Aparelho vazio: sem a lista local de quem convidou.
+  eq(store.estadoConviteLink([], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'valido');
+  ok(store.podeCriarConta([], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'convidado em aparelho vazio cria a conta');
+  const visto = store.validarConviteLink([], c.token, AGORA_CONVITE + 60 * 60 * 1000);
+  eq(visto.convidadorNome, 'Leandro');
+  eq(visto.apresentacao, 'Oi, vem!');
+  eq(visto.expiraEm, c.expiraEm);
+  // Token adulterado ou lixo não vale.
+  eq(store.decodificarTokenConvite('cv1.!!!nao-e-base64!!!'), null);
+  eq(store.decodificarTokenConvite('cv_aleatorio-antigo'), null);
+  eq(store.estadoConviteLink([], 'cv1.!!!nao-e-base64!!!', AGORA_CONVITE), 'inexistente');
+  ok(!store.podeCriarConta([], 'cv1.!!!nao-e-base64!!!', AGORA_CONVITE), 'token adulterado não cria conta');
+});
+test('convite: token autocontido expirado é recusado no aparelho do convidado', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  eq(store.estadoConviteLink([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+  ok(!store.podeCriarConta([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não cria conta');
+  eq(store.validarConviteLink([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), null);
+  joga(() => store.registrarUsoConvite([], [], c.token, 'Maria', AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não carimba');
+});
+test('convite: cadastro pelo link em outro aparelho registra o carimbo remoto sem contar na pontuação de quem recebeu', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  const uso = store.registrarUsoConvite([], [], c.token, 'Maria', AGORA_CONVITE + 1000);
+  eq(uso.carimbos.length, 1);
+  eq(uso.carimbos[0].remoto, true);
+  eq(uso.carimbos[0].convidadorNome, 'Leandro');
+  eq(uso.convites.length, 0);
+  const p = store.pontuacaoConvidador([], uso.carimbos, AGORA_CONVITE);
+  eq(p.carimbos, 0);
+  eq(p.taxa, null);
+  const repetido = store.registrarUsoConvite([], uso.carimbos, c.token, 'Maria', AGORA_CONVITE + 2000);
+  eq(repetido.carimbos.length, 1);
+});
+test('saudação: nenhuma tela saúda com o nome; a saudação do Alex continua', () => {
+  const ler = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const criar = ler('components/CriarPerfil.tsx');
+  ok(!criar.includes('Bem-vindo à sua rede, {'), 'CriarPerfil não saúda com o nome');
+  ok(!criar.includes("'Leandro'"), 'CriarPerfil não tem Leandro fixo');
+  const saida = ler('components/Saida.tsx');
+  ok(!saida.includes('Até logo, {perfil.nome}'), 'Saída não se despede com o nome');
+  ok(!saida.includes('textoSaida(perfil.nome)'), 'Saída não fala o nome');
+  const boas = ler('components/BoasVindas.tsx');
+  ok(boas.includes('textoBoasVindas()'), 'a saudação do Alex continua na tela de boas-vindas');
+  const texto = voz.textoSaida(new Date(2026, 11, 5, 9, 0, 0));
+  ok(texto.startsWith('Até logo!'), 'despedida falada sem nome');
+  ok(!texto.includes('Leandro'), 'despedida falada não cita nome');
 });
 
 // ---------- v3: pontuação do convidador (taxa de aceitação) ----------
