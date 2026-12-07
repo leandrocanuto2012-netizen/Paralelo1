@@ -500,6 +500,15 @@ export function agendarEncontroAmigo(
   );
 }
 
+// Cancela o encontro com um amigo (a amizade continua). Antes não havia
+// como desfazer um encontro confirmado sem desfazer a amizade.
+export function cancelarEncontroAmigo(amigos: Amigo[], id: string): Amigo[] {
+  const amigo = amigos.find((a) => a.id === id);
+  if (!amigo) throw new Error('Amigo não encontrado.');
+  if (!amigo.encontro) throw new Error('Esse amigo não tem encontro marcado.');
+  return amigos.map((a) => (a.id === id ? { ...a, encontro: undefined } : a));
+}
+
 // ---------- Convites de amizade ----------
 // Mensagem de convite do ParaLelo: sai pelo WhatsApp/compartilhar.
 // O convite fica listado como "enviado / pendente".
@@ -1059,13 +1068,15 @@ export interface EncontroMarcado {
   encontro: Encontro;
   origem: 'amigo' | 'convite-enviado' | 'convite-recebido';
   confirmado: boolean;
+  amigoId?: string; // quando a origem é 'amigo' — para cancelar o encontro
+  conviteId?: string; // quando a origem é um convite — para aceitar e confirmar
 }
 
 export function listarEncontros(amigos: Amigo[], convites: ConviteAmizade[]): EncontroMarcado[] {
   const lista: EncontroMarcado[] = [];
   for (const a of amigos) {
     if (a.encontro) {
-      lista.push({ id: `amigo-${a.id}`, comQuem: a.nome, encontro: a.encontro, origem: 'amigo', confirmado: true });
+      lista.push({ id: `amigo-${a.id}`, comQuem: a.nome, encontro: a.encontro, origem: 'amigo', confirmado: true, amigoId: a.id });
     }
   }
   for (const c of convites) {
@@ -1079,6 +1090,7 @@ export function listarEncontros(amigos: Amigo[], convites: ConviteAmizade[]): En
       encontro: c.encontro,
       origem: c.direcao === 'enviado' ? 'convite-enviado' : 'convite-recebido',
       confirmado: false,
+      conviteId: c.id,
     });
   }
   // Do mais próximo para o mais distante (data + hora).
@@ -1249,14 +1261,14 @@ export const DURACAO_CONVITE_MS = 24 * 60 * 60 * 1000;
 // se cadastrar em OUTRO aparelho, sem a lista local de quem convidou.
 // Formato: cv1.<base64url do JSON {v, n, u, e, a}> — v: versão; n: nome
 // de quem convida; u: @usuário; e: expiraEm (ms); a: apresentação.
-// HONESTIDADE: o token NÃO tem assinatura — não há segredo de servidor
-// no código do cliente. Qualquer um pode montar um token com outro nome
-// e outra data. Ele é um convite, não uma prova de identidade: serve
-// para o convidado entrar, e o "Entrar direto" já contorna o portão de
-// qualquer jeito. Para endurecer (revogar de verdade, impedir forja),
-// a validação precisa ir para o Supabase — trabalho futuro, não desta
-// versão. Links antigos (cv_ + aleatório) continuam valendo SÓ na lista
-// local de quem criou; links novos já nascem autocontidos.
+// HONESTIDADE: o token cv1 NÃO tem assinatura — não há segredo de
+// servidor no código do cliente. Qualquer um pode montar um token com
+// outro nome e outra data. Ele é um convite, não uma prova de identidade.
+// O token ASSINADO é o cv2 (lib/convite-servidor.ts + rotas
+// /api/convite-*): carga + HMAC-SHA256 com CONVITE_SECRET, emitido só
+// pelo servidor. Links antigos (cv_ + aleatório) continuam valendo SÓ
+// na lista local de quem criou; links novos já nascem assinados quando
+// o servidor está configurado, e caem para cv1 quando não está.
 function paraB64url(texto: string): string {
   const bytes = new TextEncoder().encode(texto);
   let bin = '';
@@ -1438,6 +1450,91 @@ export function revogarConviteLink(convites: ConviteLink[], id: string): Convite
   const convite = convites.find((c) => c.id === id);
   if (!convite) throw new Error('Convite não encontrado.');
   return convites.map((c) => (c.id === id ? { ...c, revogado: true } : c));
+}
+
+// Registra um link ASSINADO emitido pelo servidor (cv2): o token e a
+// validade vêm da rota /api/convite-criar. A apresentação segue as
+// mesmas regras do link local (3 a 200 caracteres).
+export function registrarConviteLinkAssinado(
+  convites: ConviteLink[],
+  input: {
+    token: string;
+    expiraEm: number;
+    apresentacao: string;
+    convidadorNome: string;
+    convidadorUsuario: string;
+    convidadorFoto?: string;
+  },
+  agora: number = Date.now(),
+): ConviteLink[] {
+  const apresentacao = input.apresentacao.trim();
+  if (apresentacao.length < 3) throw new Error('Escreva uma apresentação curta para o convite (mínimo 3 caracteres).');
+  if (apresentacao.length > 200) throw new Error('A apresentação pode ter no máximo 200 caracteres.');
+  if (!input.convidadorNome.trim()) throw new Error('Não consegui identificar quem está convidando.');
+  if (!input.token.startsWith('cv2.')) throw new Error('O link assinado veio num formato inválido.');
+  if (input.expiraEm <= agora) throw new Error('O link assinado já veio expirado.');
+  const convite: ConviteLink = {
+    id: novoId(),
+    token: input.token,
+    apresentacao,
+    convidadorNome: input.convidadorNome.trim(),
+    convidadorUsuario: input.convidadorUsuario.trim(),
+    convidadorFoto: input.convidadorFoto || undefined,
+    criadoEm: agora,
+    expiraEm: input.expiraEm,
+    revogado: false,
+    usos: 0,
+    assinado: true,
+  };
+  return [convite, ...convites];
+}
+
+// Aceites vindos do servidor (tabela aceites_convite): sobe os usos de
+// cada link e acrescenta os carimbos que faltam — é isto que faz o
+// carimbo chegar ao passaporte de quem convidou. Um aceite por
+// (link, convidado): repetir a sincronização não duplica carimbo nem
+// uso. Aceites de links que não estão nesta lista são ignorados.
+export function aplicarAceitesServidor(
+  convites: ConviteLink[],
+  carimbos: Carimbo[],
+  aceites: { tokenHash: string; convidadoNome: string; convidadoUsuario: string; criadoEm: number }[],
+  agora: number = Date.now(),
+): { convites: ConviteLink[]; carimbos: Carimbo[]; novosCarimbos: number } {
+  let novosConvites = convites;
+  let novosCarimbos = [...carimbos];
+  let novos = 0;
+  const porHash = new Map<string, { tokenHash: string; convidadoNome: string; convidadoUsuario: string; criadoEm: number }[]>();
+  for (const a of aceites) {
+    const lista = porHash.get(a.tokenHash) || [];
+    lista.push(a);
+    porHash.set(a.tokenHash, lista);
+  }
+  for (const convite of convites) {
+    if (!convite.tokenHash) continue;
+    const doLink = porHash.get(convite.tokenHash);
+    if (!doLink || doLink.length === 0) continue;
+    const vistos = new Set<string>();
+    for (const a of doLink) vistos.add(a.convidadoNome.trim().toLowerCase());
+    if (doLink.length > convite.usos) {
+      novosConvites = novosConvites.map((c) => (c.id === convite.id ? { ...c, usos: doLink.length } : c));
+    }
+    for (const a of doLink) {
+      const nome = a.convidadoNome.trim();
+      if (!nome) continue;
+      const jaCarimbado = novosCarimbos.some(
+        (c) => c.conviteId === convite.id && c.convidadoNome.toLowerCase() === nome.toLowerCase(),
+      );
+      if (jaCarimbado) continue;
+      novosCarimbos.push({
+        id: novoId(),
+        conviteId: convite.id,
+        convidadoNome: nome,
+        criadoEm: a.criadoEm || agora,
+      });
+      novos += 1;
+    }
+  }
+  return { convites: novosConvites, carimbos: novosCarimbos, novosCarimbos: novos };
 }
 
 // Dados do cartão de convite (passaporte): o que aparece no cartão e o

@@ -32,6 +32,8 @@ const whatsappBusiness = require('/tmp/paralelo-test/whatsapp-business.js');
 const tipos = require('/tmp/paralelo-test/types.js');
 const supabase = require('/tmp/paralelo-test/supabase.js');
 const voz = require('/tmp/paralelo-test/voz.js');
+const conviteServidor = require('/tmp/paralelo-test/convite-servidor.js');
+const convitesCliente = require('/tmp/paralelo-test/convites-cliente.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -983,6 +985,290 @@ test('whatsapp business: com configuração envia o código e devolve ele', asyn
   const r2 = await whatsappBusiness.enviarCodigoWhatsApp('41984865913', cfg, async () => ({ ok: false, status: 400, json: async () => ({}) }));
   eq(r2.ok, false);
   eq(r2.erro, 'envio-falhou');
+});
+
+// ---------- convite assinado (cv2) + validação no servidor (2026-12-07) ----------
+const SEGREDO_TESTE = 'segredo-de-teste-somente-para-testes';
+const SUPABASE_TESTE = { url: 'https://teste.supabase.co', chave: 'chave-teste' };
+const AGORA_CV2 = Date.parse('2026-12-07T12:00:00-03:00');
+function tokenCv2Teste(agora) {
+  return conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: agora + store.DURACAO_CONVITE_MS, apresentacao: 'Oi, vem!' },
+    SEGREDO_TESTE,
+  );
+}
+// Fetcher falso: responde revogação vazia por padrão; grava as chamadas.
+function buscarFalso(revogados) {
+  const chamadas = [];
+  const fn = async (url, init) => {
+    chamadas.push({ url, init });
+    if (url.includes('convites_revogados') && (!init || !init.method || init.method === 'GET')) {
+      return { ok: true, status: 200, json: async () => revogados || [] };
+    }
+    return { ok: true, status: 201, json: async () => ({}) };
+  };
+  fn.chamadas = chamadas;
+  return fn;
+}
+
+test('convite assinado: gerar cv2, verificar HMAC e decodificar a carga', () => {
+  const { token, expiraEm } = tokenCv2Teste(AGORA_CV2);
+  ok(token.startsWith('cv2.'), 'token assinado começa com cv2.');
+  const partes = token.split('.');
+  eq(partes.length, 3, 'cv2 tem 3 partes: versão, carga e assinatura');
+  const dados = conviteServidor.decodificarTokenConviteV2(token);
+  eq(dados.convidadorNome, 'Leandro');
+  eq(dados.convidadorUsuario, '@leandro');
+  eq(dados.expiraEm, expiraEm);
+  eq(dados.apresentacao, 'Oi, vem!');
+  const ver = conviteServidor.verificarTokenConviteAssinado(token, SEGREDO_TESTE);
+  ok(ver.valido, 'assinatura válida com o segredo certo');
+  eq(ver.dados.convidadorNome, 'Leandro');
+});
+
+test('convite assinado: carga adulterada ou segredo errado é forjado', async () => {
+  const { token } = tokenCv2Teste(AGORA_CV2);
+  const partes = token.split('.');
+  // Troca o primeiro caractere da carga (qualquer mudança quebra o HMAC).
+  const cargaTrocada = (partes[1][0] === 'A' ? 'B' : 'A') + partes[1].slice(1);
+  const forjado = `cv2.${cargaTrocada}.${partes[2]}`;
+  const ver = conviteServidor.verificarTokenConviteAssinado(forjado, SEGREDO_TESTE);
+  ok(!ver.valido, 'carga adulterada não passa na assinatura');
+  const verOutroSegredo = conviteServidor.verificarTokenConviteAssinado(token, 'outro-segredo');
+  ok(!verOutroSegredo.valido, 'segredo errado não valida');
+  const buscar = buscarFalso([]);
+  const r = await conviteServidor.validarConviteNoServidor(forjado, {
+    segredo: SEGREDO_TESTE,
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CV2 + 1000,
+    buscar,
+  });
+  eq(r.estado, 'forjado');
+  ok(!r.assinado, 'forjado não é assinado');
+});
+
+test('convite assinado: válido dentro de 24h e expirado depois, no servidor', async () => {
+  const { token } = tokenCv2Teste(AGORA_CV2);
+  const buscar = buscarFalso([]);
+  const r = await conviteServidor.validarConviteNoServidor(token, {
+    segredo: SEGREDO_TESTE,
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CV2 + 60 * 60 * 1000,
+    buscar,
+  });
+  eq(r.estado, 'valido');
+  ok(r.assinado, 'cv2 válido é assinado');
+  eq(r.convidadorNome, 'Leandro');
+  ok(r.revogacaoVerificada, 'revogação foi conferida no servidor');
+  const expirado = await conviteServidor.validarConviteNoServidor(token, {
+    segredo: SEGREDO_TESTE,
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CV2 + 25 * 60 * 60 * 1000,
+    buscar,
+  });
+  eq(expirado.estado, 'expirado');
+});
+
+test('convite assinado: sem segredo não verifica (nao-configurado)', async () => {
+  const { token } = tokenCv2Teste(AGORA_CV2);
+  const r = await conviteServidor.validarConviteNoServidor(token, {
+    segredo: '',
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CV2 + 1000,
+    buscar: buscarFalso([]),
+  });
+  eq(r.estado, 'nao-configurado');
+});
+
+test('convite cv1: válido no servidor mas sem assinatura; revogado é recusado', async () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  const buscarLivre = buscarFalso([]);
+  const r = await conviteServidor.validarConviteNoServidor(c.token, {
+    segredo: SEGREDO_TESTE,
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CONVITE + 60 * 60 * 1000,
+    buscar: buscarLivre,
+  });
+  eq(r.estado, 'valido');
+  ok(!r.assinado, 'cv1 nunca é assinado — a autenticidade não pode ser provada');
+  // Revogado na tabela: o servidor recusa mesmo dentro das 24h.
+  const hash = conviteServidor.hashTokenConvite(c.token);
+  const buscarRevogado = buscarFalso([{ token_hash: hash }]);
+  const r2 = await conviteServidor.validarConviteNoServidor(c.token, {
+    segredo: SEGREDO_TESTE,
+    supabase: SUPABASE_TESTE,
+    agora: AGORA_CONVITE + 60 * 60 * 1000,
+    buscar: buscarRevogado,
+  });
+  eq(r2.estado, 'revogado');
+  // Sem Supabase, a revogação não é verificada (e o resultado diz isso).
+  const r3 = await conviteServidor.validarConviteNoServidor(c.token, {
+    segredo: SEGREDO_TESTE,
+    supabase: null,
+    agora: AGORA_CONVITE + 60 * 60 * 1000,
+  });
+  eq(r3.estado, 'valido');
+  ok(!r3.revogacaoVerificada, 'sem Supabase, revogação não verificada');
+});
+
+test('convite: hash do token é SHA-256 hex (igual ao do Node)', () => {
+  const esperado = require('crypto').createHash('sha256').update('abc').digest('hex');
+  eq(conviteServidor.hashTokenConvite('abc'), esperado);
+  ok(/^[0-9a-f]{64}$/.test(conviteServidor.hashTokenConvite('cv2.qualquer')), 'hash tem 64 hex');
+});
+
+test('convite: aceite só de convite válido e grava a linha certa no servidor', async () => {
+  const { token } = tokenCv2Teste(AGORA_CV2);
+  const buscar = buscarFalso([]);
+  const r = await conviteServidor.registrarAceiteServidor(
+    token,
+    { nome: 'Maria', usuario: '@maria' },
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CV2 + 1000, buscar },
+  );
+  eq(r.ok, true);
+  const post = buscar.chamadas.find((ch) => ch.url.includes('aceites_convite') && ch.init && ch.init.method === 'POST');
+  ok(post, 'aceite gravado na tabela aceites_convite');
+  const corpo = JSON.parse(post.init.body);
+  eq(corpo.token_hash, conviteServidor.hashTokenConvite(token));
+  eq(corpo.convidado_nome, 'Maria');
+  eq(corpo.convidado_usuario, '@maria');
+  // Convite expirado não registra aceite.
+  const buscar2 = buscarFalso([]);
+  const r2 = await conviteServidor.registrarAceiteServidor(
+    token,
+    { nome: 'João', usuario: '@joao' },
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CV2 + 25 * 60 * 60 * 1000, buscar: buscar2 },
+  );
+  eq(r2.ok, false);
+  ok(!buscar2.chamadas.some((ch) => ch.url.includes('aceites_convite')), 'expirado não grava aceite');
+});
+
+test('convite: revogar grava o hash na tabela de revogados', async () => {
+  const { token } = tokenCv2Teste(AGORA_CV2);
+  const buscar = buscarFalso([]);
+  const okGravou = await conviteServidor.registrarRevogacaoServidor(token, SUPABASE_TESTE, buscar);
+  eq(okGravou, true);
+  const post = buscar.chamadas.find((ch) => ch.url.includes('convites_revogados') && ch.init && ch.init.method === 'POST');
+  ok(post, 'revogação gravada na tabela convites_revogados');
+  eq(JSON.parse(post.init.body).token_hash, conviteServidor.hashTokenConvite(token));
+});
+
+test('convite: registrar link assinado localmente (assinado:true); cv1 não vale aqui', () => {
+  const { token, expiraEm } = tokenCv2Teste(AGORA_CV2);
+  const lista = store.registrarConviteLinkAssinado([], {
+    token,
+    expiraEm,
+    apresentacao: 'Oi, vem!',
+    convidadorNome: 'Leandro',
+    convidadorUsuario: '@leandro',
+  }, AGORA_CV2);
+  eq(lista[0].assinado, true);
+  eq(store.estadoConviteLink(lista, token, AGORA_CV2 + 1000), 'valido');
+  joga(() => store.registrarConviteLinkAssinado([], {
+    token: 'cv1.qualquer', expiraEm: AGORA_CV2 + 1000, apresentacao: 'Oi, vem!', convidadorNome: 'Leandro', convidadorUsuario: '@leandro',
+  }, AGORA_CV2), 'cv1 não é link assinado');
+  joga(() => store.registrarConviteLinkAssinado([], {
+    token, expiraEm, apresentacao: 'oi', convidadorNome: 'Leandro', convidadorUsuario: '@leandro',
+  }, AGORA_CV2), 'apresentação curta não registra');
+});
+
+test('convite: aceites do servidor sobem usos e carimbos sem duplicar', () => {
+  const [c] = linkTeste(AGORA_CONVITE);
+  const hash = conviteServidor.hashTokenConvite(c.token);
+  const comHash = [{ ...c, tokenHash: hash }];
+  const aceites = [
+    { tokenHash: hash, convidadoNome: 'Maria', convidadoUsuario: '@maria', criadoEm: AGORA_CONVITE + 1000 },
+    { tokenHash: hash, convidadoNome: 'João', convidadoUsuario: '@joao', criadoEm: AGORA_CONVITE + 2000 },
+    { tokenHash: 'outro-hash-qualquer', convidadoNome: 'Zé', convidadoUsuario: '@ze', criadoEm: AGORA_CONVITE + 3000 },
+  ];
+  const r = store.aplicarAceitesServidor(comHash, [], aceites, AGORA_CONVITE + 4000);
+  eq(r.convites[0].usos, 2, 'usos sobem para 2 (o aceite de outro link é ignorado)');
+  eq(r.carimbos.length, 2, '2 carimbos novos');
+  eq(r.novosCarimbos, 2);
+  eq(r.carimbos[0].convidadoNome, 'Maria');
+  ok(!r.carimbos[0].remoto, 'carimbo sincronizado não é remoto — conta na pontuação');
+  // Sincronizar de novo não duplica.
+  const r2 = store.aplicarAceitesServidor(r.convites, r.carimbos, aceites, AGORA_CONVITE + 5000);
+  eq(r2.carimbos.length, 2, 'sem carimbo duplicado');
+  eq(r2.convites[0].usos, 2, 'sem uso duplicado');
+  eq(r2.novosCarimbos, 0);
+  // A pontuação do convidador sobe com os carimbos sincronizados.
+  const p = store.pontuacaoConvidador(r.convites, r.carimbos, AGORA_CONVITE + 5000);
+  eq(p.aceitos, 1, '1 link aceito');
+  eq(p.carimbos, 2, '2 carimbos contam');
+});
+
+// ---------- convites-cliente: hash no navegador e rotas ----------
+test('convites-cliente: hash do navegador bate com o do servidor', async () => {
+  const esperado = require('crypto').createHash('sha256').update('abc').digest('hex');
+  eq(await convitesCliente.hashTokenConviteNavegador('abc'), esperado);
+});
+
+test('convites-cliente: validarConviteServidor usa a rota; sem rede volta null', async () => {
+  const original = global.fetch;
+  try {
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, estado: 'revogado', assinado: true, revogacaoVerificada: true }),
+    });
+    const r = await convitesCliente.validarConviteServidor('cv2.teste');
+    eq(r.estado, 'revogado');
+    global.fetch = async () => { throw new Error('sem rede'); };
+    eq(await convitesCliente.validarConviteServidor('cv2.teste'), null);
+  } finally {
+    global.fetch = original;
+  }
+});
+
+test('convites-cliente: criarConviteAssinado sem segredo devolve nao-configurado', async () => {
+  const original = global.fetch;
+  try {
+    global.fetch = async () => ({
+      ok: false,
+      status: 501,
+      json: async () => ({ ok: false, erro: 'nao-configurado' }),
+    });
+    const r = await convitesCliente.criarConviteAssinado({ apresentacao: 'Oi, vem!', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' });
+    eq(r.erro, 'nao-configurado');
+  } finally {
+    global.fetch = original;
+  }
+});
+
+// ---------- Meeting: cancelar encontro + confirmar ----------
+test('meeting: cancelar encontro tira da lista e mantém a amizade', () => {
+  let amigos = store.adicionarAmigo([], { nome: 'Ana' });
+  amigos = store.agendarEncontroAmigo(amigos, amigos[0].id, { data: '2026-12-20', hora: '15:00', lugar: 'Praça da cidade' });
+  eq(store.listarEncontros(amigos, []).length, 1);
+  eq(store.listarEncontros(amigos, [])[0].confirmado, true);
+  const semEncontro = store.cancelarEncontroAmigo(amigos, amigos[0].id);
+  eq(semEncontro.length, 1, 'a amizade continua');
+  eq(semEncontro[0].encontro, undefined);
+  eq(store.listarEncontros(semEncontro, []).length, 0, 'o encontro some da aba');
+  joga(() => store.cancelarEncontroAmigo(semEncontro, semEncontro[0].id), 'sem encontro não cancela');
+  joga(() => store.cancelarEncontroAmigo(amigos, 'id-inexistente'), 'amigo inexistente não cancela');
+});
+
+test('meeting: aceitar convite recebido com encontro confirma; cancelar enviado tira da lista', () => {
+  const recebidos = store.receberConviteAmizade([], { nome: 'Beto', encontro: { data: '2026-12-18', hora: '10:00', lugar: 'Café Central' } });
+  const r = store.aceitarConviteAmizade(recebidos, [], recebidos[0].id);
+  eq(r.amigos.length, 1);
+  eq(r.amigos[0].encontro.data, '2026-12-18');
+  const lista = store.listarEncontros(r.amigos, r.convites);
+  eq(lista.length, 1);
+  eq(lista[0].confirmado, true);
+  eq(lista[0].origem, 'amigo');
+  ok(lista[0].amigoId, 'encontro confirmado traz o id do amigo (para cancelar)');
+  // Convite enviado com encontro: aparece como aguardando; cancelar tira.
+  let enviados = store.enviarConviteAmizade([], { nome: 'Clara', encontro: { data: '2026-12-19', hora: '11:00', lugar: 'Parque' } });
+  const lista2 = store.listarEncontros([], enviados);
+  eq(lista2.length, 1);
+  eq(lista2[0].confirmado, false);
+  eq(lista2[0].origem, 'convite-enviado');
+  ok(lista2[0].conviteId, 'encontro proposto traz o id do convite (para aceitar)');
+  enviados = store.cancelarConviteEnviado(enviados, enviados[0].id);
+  eq(store.listarEncontros([], enviados).length, 0, 'cancelar o convite tira o encontro');
 });
 
 // ---------- Resultado ----------

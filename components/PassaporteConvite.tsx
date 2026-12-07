@@ -104,6 +104,12 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
             <span className="passaporte-rotulo">Validade</span>
             <span className="passaporte-valor">1 dia — até {formatarValidadeConvite(dados.expiraEm)}</span>
           </div>
+          <div className="passaporte-campo">
+            <span className="passaporte-rotulo">Link</span>
+            <span className="passaporte-valor">
+              {convite.assinado ? 'Assinado ✓ — verificado no servidor' : 'Simples — sem assinatura'}
+            </span>
+          </div>
         </div>
         <div className="passaporte-qr">
           {qrDataUrl ? (

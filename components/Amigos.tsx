@@ -31,6 +31,7 @@ interface Props {
   onCancelarConvite: (id: string) => string | null;
   onDesfazer: () => void;
   onAgendarEncontro: (amigoId: string, encontro: Encontro) => string | null;
+  onCancelarEncontro: (amigoId: string) => void;
   onEditarLugar: (amigoId: string, lugar: string) => void;
   onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
   // Convites por link (Passaporte ParaLelo): só com link dá para criar conta.
@@ -39,7 +40,7 @@ interface Props {
   pontuacao: PontuacaoConvidador;
   // Selo Verificado (laudo aprovado) — aparece na linha "Você".
   verificado?: boolean;
-  onCriarConviteLink: (apresentacao: string) => string | null;
+  onCriarConviteLink: (apresentacao: string) => Promise<string | null>;
   onRevogarConviteLink: (id: string) => void;
 }
 
@@ -80,6 +81,7 @@ export default function Amigos({
   onCancelarConvite,
   onDesfazer,
   onAgendarEncontro,
+  onCancelarEncontro,
   onEditarLugar,
   onDenunciar,
   convitesLink,
@@ -111,6 +113,8 @@ export default function Amigos({
   const [aviso, setAviso] = useState<string | null>(null);
   // Convite por link (Passaporte ParaLelo).
   const [apresentacao, setApresentacao] = useState('');
+  const [gerandoConvite, setGerandoConvite] = useState(false);
+  const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
 
@@ -206,16 +210,32 @@ export default function Amigos({
     void falar('Encontro marcado!', config);
   };
 
-  const criarConviteLink = () => {
-    const msg = onCriarConviteLink(apresentacao);
-    if (msg) {
-      setErro(msg);
+  const criarConviteLink = async () => {
+    setGerandoConvite(true);
+    try {
+      const msg = await onCriarConviteLink(apresentacao);
+      if (msg) {
+        setErro(msg);
+        return;
+      }
+      setErro(null);
+      setApresentacao('');
+      setAviso('Convite criado! O passaporte está abaixo — compartilhe o link ou o QR. Ele vale por 1 dia.');
+      void falar('Convite criado!', config);
+    } finally {
+      setGerandoConvite(false);
+    }
+  };
+
+  const cancelarEncontro = (amigoId: string) => {
+    if (confirmandoCancelarEncontroId !== amigoId) {
+      setConfirmandoCancelarEncontroId(amigoId);
       return;
     }
-    setErro(null);
-    setApresentacao('');
-    setAviso('Convite criado! O passaporte está abaixo — compartilhe o link ou o QR. Ele vale por 1 dia.');
-    void falar('Convite criado!', config);
+    onCancelarEncontro(amigoId);
+    setConfirmandoCancelarEncontroId(null);
+    setAviso('Encontro cancelado. A amizade continua.');
+    void falar('Encontro cancelado!', config);
   };
 
   const rotuloVisibilidade =
@@ -325,7 +345,9 @@ export default function Amigos({
           />
           <div className="contador">{apresentacao.length}/200</div>
         </div>
-        <button type="button" className="btn" onClick={criarConviteLink}>Gerar convite</button>
+        <button type="button" className="btn" onClick={criarConviteLink} disabled={gerandoConvite}>
+          {gerandoConvite ? 'Gerando convite…' : 'Gerar convite'}
+        </button>
 
         {convitesLink.length > 0 && (
           <div style={{ marginTop: 16 }}>
@@ -344,7 +366,7 @@ export default function Amigos({
               <div className="lista-item-corpo">
                 <div className="lista-item-titulo">“{c.apresentacao}”</div>
                 <div className="lista-item-sub">
-                  {ROTULO_STATUS_CONVITE_LINK[status]} · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)}
+                  {ROTULO_STATUS_CONVITE_LINK[status]} · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} · {c.assinado ? 'Assinado ✓' : 'Link simples'}
                 </div>
               </div>
               {status === 'enviado' && (
@@ -542,6 +564,15 @@ export default function Amigos({
             >
               {a.encontro ? 'Trocar encontro' : 'Agendar encontro'}
             </button>
+            {a.encontro && (
+              <button
+                type="button"
+                className="btn secundario pequeno"
+                onClick={() => cancelarEncontro(a.id)}
+              >
+                {confirmandoCancelarEncontroId === a.id ? 'Confirmar cancelamento?' : 'Cancelar encontro'}
+              </button>
+            )}
             <button
               type="button"
               className="btn secundario pequeno"

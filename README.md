@@ -85,13 +85,31 @@ não foram fornecidas** — sem elas, os botões mostram "a configurar"
 3. Sem essas variáveis, a rota `app/api/whatsapp-verificar` responde
    "não configurado" e a interface usa a confirmação gratuita pelo wa.me.
 
-## Convites por link (Passaporte ParaLelo) — validação local
+## Convites por link (Passaporte ParaLelo) — validação no servidor
 
-Criar conta nova exige um link de convite válido (24h). A validação é
-**local-first**: o token, quem convidou, quando foi criado e quando expira
-ficam guardados no navegador de quem criou o link e são conferidos no
-cadastro. **A validação entre aparelhos diferentes (e a conferência no
-servidor) precisa do espelho Supabase e não faz parte desta versão.**
+Criar conta nova exige um link de convite válido (24h). O link nasce
+**assinado (cv2)**: carga + HMAC-SHA256 com `CONVITE_SECRET`, emitido
+só pela rota `/api/convite-criar` (o segredo nunca vai para o navegador
+nem para o repositório). A rota `/api/convite-validar` confere a
+assinatura, a validade e a revogação — token forjado é recusado.
+Revogar grava o link em `convites_revogados` (`/api/convite-revogar`)
+e passa a valer em qualquer aparelho. O aceite é registrado em
+`aceites_convite` (`/api/convite-aceite`) e o app de quem convidou
+sincroniza em `/api/convite-meus`: o carimbo chega ao passaporte dele
+e a pontuação sobe.
+
+Para ligar tudo, o Leandro precisa fazer 2 coisas (nada disso está no
+repositório):
+1. **No Render** (Environment): criar `CONVITE_SECRET` com um valor
+   gerado por `openssl rand -hex 32`. Sem ele, os links nascem simples
+   (cv1, sem assinatura) e as rotas respondem 'nao-configurado' — o app
+   continua funcionando com a validação local.
+2. **No Supabase** (projeto Paralelo, SQL Editor): rodar o arquivo
+   `paralelo-convites.sql` (tabelas `convites`, `aceites_convite` e
+   `convites_revogados`). Sem as tabelas, a revogação e os aceites não
+   são gravados no servidor — a assinatura HMAC continua valendo, mas
+   revogar só vale neste aparelho e o carimbo fica só no aparelho do
+   convidado. A conferência no fim do arquivo tem que voltar 3 linhas.
 A pontuação do convidador é a taxa de aceitação (aceitos / enviados);
 nenhuma restrição é aplicada por causa da pontuação nesta versão — as
 penalidades futuras serão definidas pelo Leandro depois.

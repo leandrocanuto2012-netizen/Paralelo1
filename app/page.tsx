@@ -57,11 +57,13 @@ import {
   alternarSalvar,
   anexarLaudo,
   apagarTodosOsDados,
+  aplicarAceitesServidor,
   aplicarModoMestre,
   bloquearUsuario,
   calcularNumerosRede,
   calcularTotaisRede,
   cancelarConviteEnviado,
+  cancelarEncontroAmigo,
   conexoesPadrao,
   criarAlertaAdmin,
   criarConviteLink,
@@ -97,6 +99,7 @@ import {
   privacidadePadrao,
   recusarConviteAmizade,
   registrarAcesso,
+  registrarConviteLinkAssinado,
   registrarEventoConvite,
   registrarUsoConvite,
   removerAmigo,
@@ -140,6 +143,15 @@ import {
 import { ativarLibras, desativarLibras } from '../lib/libras';
 import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
 import type { StatusSupabase } from '../lib/supabase';
+import {
+  anexarHashesConvite,
+  criarConviteAssinado,
+  registrarAceiteServidor,
+  revogarConviteServidor,
+  sincronizarAceitesServidor,
+  validarConviteServidor,
+} from '../lib/convites-cliente';
+import type { ResultadoValidacaoConvite } from '../lib/convite-servidor';
 import AcessibilidadeBar from '../components/AcessibilidadeBar';
 import BoasVindas from '../components/BoasVindas';
 import Autorizacao from '../components/Autorizacao';
@@ -336,6 +348,10 @@ function App() {
   // Convites por link (Passaporte ParaLelo) + carimbos + pontuação.
   const [convitesLink, setConvitesLink] = useState<ConviteLink[]>([]);
   const [carimbos, setCarimbos] = useState<Carimbo[]>([]);
+  // Veredicto do servidor sobre o link da URL (?convite=<token>), quando
+  // a rota /api/convite-validar responde. null = ainda não verificado
+  // ou sem resposta (vale a validação local).
+  const [veredictoServidor, setVeredictoServidor] = useState<ResultadoValidacaoConvite | null>(null);
   // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
   const [adminViaPerfil, setAdminViaPerfil] = useState(false);
   // Retorno do login OAuth (aviso que aparece no topo do app).
@@ -397,14 +413,51 @@ function App() {
   // ---------- valores derivados (v3) ----------
   // Convite por link: o token autocontido da URL vale em qualquer aparelho
   // (a lista local só serve para os links antigos, cv_ + aleatório).
-  const conviteAtivo = useMemo(
-    () => (conviteToken ? validarConviteLink(convitesLink, conviteToken) : null),
-    [convitesLink, conviteToken],
-  );
-  const conviteEstado: EstadoConvite = useMemo(
-    () => estadoConviteLink(convitesLink, conviteToken || ''),
-    [convitesLink, conviteToken],
-  );
+  // O veredicto do servidor (quando há) manda sobre o local: revogado,
+  // forjado ou expirado no servidor anula o convite; válido no servidor
+  // confirma. Sem resposta do servidor, vale a validação local.
+  const conviteAtivo = useMemo(() => {
+    if (!conviteToken) return null;
+    if (
+      veredictoServidor &&
+      (veredictoServidor.estado === 'revogado' ||
+        veredictoServidor.estado === 'forjado' ||
+        veredictoServidor.estado === 'expirado')
+    ) {
+      return null;
+    }
+    return validarConviteLink(convitesLink, conviteToken);
+  }, [convitesLink, conviteToken, veredictoServidor]);
+  const conviteEstado: EstadoConvite = useMemo(() => {
+    if (veredictoServidor) {
+      if (veredictoServidor.estado === 'revogado') return 'revogado';
+      if (veredictoServidor.estado === 'expirado') return 'expirado';
+      // Forjado no servidor = link inválido (não existe convite de verdade).
+      if (veredictoServidor.estado === 'forjado') return 'inexistente';
+      if (veredictoServidor.estado === 'valido') return 'valido';
+    }
+    return estadoConviteLink(convitesLink, conviteToken || '');
+  }, [convitesLink, conviteToken, veredictoServidor]);
+
+  // Quando há link na URL, pergunta ao servidor o veredicto dele.
+  useEffect(() => {
+    let vivo = true;
+    if (!conviteToken) {
+      setVeredictoServidor(null);
+      return;
+    }
+    validarConviteServidor(conviteToken)
+      .then((r) => {
+        if (vivo) setVeredictoServidor(r);
+      })
+      .catch(() => {
+        /* sem resposta: vale a validação local */
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [conviteToken]);
+
   // Admin: a aba só aparece para o admin (ou para criar o acesso no
   // primeiro acesso, ou pela entrada discreta no Perfil).
   const adminVisivel = abaAdminVisivel({ contaExiste: Boolean(adminConta), autenticado: adminAutenticado, viaPerfil: adminViaPerfil });
@@ -580,12 +633,36 @@ function App() {
       // Só com convite: criar conta nova exige um link de convite válido.
       // O token é autocontido (quem convidou + validade de 24h na URL),
       // então vale no aparelho do convidado sem a lista local. A validação
-      // no servidor, pelo espelho Supabase, ainda não faz parte desta versão.
+      // no servidor (/api/convite-validar) manda sobre a local quando
+      // responde: revogado, forjado ou expirado no servidor recusa o
+      // cadastro. Sem resposta do servidor, vale a validação local.
       // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite.
       // Sem ela, a primeira conta nunca poderia ser criada (não há conta
       // inicial no app) e o login com usuário+senha ficava impossível.
-      const conviteValido = Boolean(conviteToken) && podeCriarConta(convitesLink, conviteToken);
+      let conviteValido = Boolean(conviteToken) && podeCriarConta(convitesLink, conviteToken);
+      if (conviteToken && contas.length > 0) {
+        const veredicto = await validarConviteServidor(conviteToken);
+        if (veredicto) {
+          if (
+            veredicto.estado === 'revogado' ||
+            veredicto.estado === 'forjado' ||
+            veredicto.estado === 'expirado'
+          ) {
+            conviteValido = false;
+          } else if (veredicto.estado === 'valido') {
+            conviteValido = true;
+          }
+          // 'inexistente' (link antigo, só na lista local) e
+          // 'nao-configurado' mantêm o veredicto local.
+        }
+      }
       if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido })) {
+        if (veredictoServidor?.estado === 'revogado') {
+          return 'Este convite foi revogado por quem convidou. Peça um convite novo.';
+        }
+        if (veredictoServidor?.estado === 'forjado') {
+          return 'Este convite não é válido. Peça um convite novo para alguém que já está no ParaLelo.';
+        }
         return 'Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.';
       }
       try {
@@ -595,8 +672,8 @@ function App() {
         // O cadastro com o link carimba o passaporte de quem convidou.
         // (Só quando há link: a primeira conta não tem convite. Num link
         // autocontido — convidado em outro aparelho — o carimbo fica
-        // guardado neste aparelho como "remoto" e só chega ao passaporte
-        // de quem convidou quando houver o espelho no servidor.)
+        // guardado neste aparelho como "remoto" e chega ao passaporte
+        // de quem convidou quando o aceite é registrado no servidor.)
         if (conviteToken) {
           try {
             const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
@@ -607,6 +684,12 @@ function App() {
           } catch {
             // O carimbo não impede a entrada; a conta já foi criada.
           }
+          // Aceite no servidor (melhor esforço): é isto que faz o
+          // carimbo aparecer no passaporte de quem convidou.
+          void registrarAceiteServidor(conviteToken, {
+            nome: usuario.trim().toLowerCase(),
+            usuario: usuario.trim().toLowerCase(),
+          }).catch(() => undefined);
         }
         persistir(CHAVES.sessao, 'dentro');
         iniciarSessao(usuario.trim().toLowerCase());
@@ -617,7 +700,7 @@ function App() {
         return e instanceof Error ? e.message : 'Não consegui criar a conta.';
       }
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos],
+    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos, veredictoServidor],
   );
 
   const entrarSemSenha = useCallback(() => {
@@ -841,11 +924,40 @@ function App() {
   );
 
   // ---------- Convites por link (Passaporte ParaLelo) ----------
+  // Tenta o link ASSINADO no servidor (cv2, HMAC). Sem segredo no
+  // Render ou sem resposta, cai para o link simples local (cv1) — o
+  // convite continua funcionando, só sem assinatura.
   const criarConviteLinkAcao = useCallback(
-    (apresentacao: string): string | null => {
+    async (apresentacao: string): Promise<string | null> => {
+      const texto = apresentacao.trim();
+      if (texto.length < 3) return 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).';
+      if (texto.length > 200) return 'A apresentação pode ter no máximo 200 caracteres.';
+      if (!perfil.nome.trim()) return 'Não consegui identificar quem está convidando.';
+      try {
+        const assinado = await criarConviteAssinado({
+          apresentacao: texto,
+          convidadorNome: perfil.nome,
+          convidadorUsuario: perfil.usuario,
+        });
+        if (!('erro' in assinado)) {
+          const novos = registrarConviteLinkAssinado(convitesLink, {
+            token: assinado.token,
+            expiraEm: assinado.expiraEm,
+            apresentacao: texto,
+            convidadorNome: perfil.nome,
+            convidadorUsuario: perfil.usuario,
+            convidadorFoto: perfil.foto,
+          });
+          setConvitesLink(novos);
+          persistir(CHAVES.convitesLink, novos);
+          return null;
+        }
+      } catch {
+        /* cai para o link simples local */
+      }
       try {
         const novos = criarConviteLink(convitesLink, {
-          apresentacao,
+          apresentacao: texto,
           convidadorNome: perfil.nome,
           convidadorUsuario: perfil.usuario,
           convidadorFoto: perfil.foto,
@@ -863,15 +975,62 @@ function App() {
   const revogarConviteLinkAcao = useCallback(
     (id: string) => {
       try {
+        const alvo = convitesLink.find((c) => c.id === id);
         const novos = revogarConviteLink(convitesLink, id);
         setConvitesLink(novos);
         persistir(CHAVES.convitesLink, novos);
+        // Revogação no servidor (melhor esforço): é isto que faz o link
+        // parado valer de verdade em outros aparelhos.
+        if (alvo) void revogarConviteServidor(alvo.token).catch(() => undefined);
       } catch {
         // Convite não encontrado; nada a fazer.
       }
     },
     [convitesLink, persistir],
   );
+
+  // Sincroniza os aceites do servidor: quem entrou com os meus links
+  // sobe os usos e vira carimbo no meu passaporte. Roda na abertura do
+  // app e quando abro a aba Amigos (no máximo 1 vez por minuto).
+  const ultimaSincronizacaoConvites = useRef(0);
+  const sincronizarConvitesServidor = useCallback(async () => {
+    const usuario = perfil.usuario.trim();
+    if (!usuario) return;
+    const agora = Date.now();
+    if (agora - ultimaSincronizacaoConvites.current < 60 * 1000) return;
+    ultimaSincronizacaoConvites.current = agora;
+    try {
+      const comHash = await anexarHashesConvite(convitesLink);
+      const hashes = comHash.map((c) => c.tokenHash).filter((h): h is string => Boolean(h));
+      if (comHash.some((c, i) => c.tokenHash !== convitesLink[i]?.tokenHash)) {
+        setConvitesLink(comHash);
+        persistir(CHAVES.convitesLink, comHash);
+      }
+      if (hashes.length === 0) return;
+      const aceites = await sincronizarAceitesServidor(hashes);
+      if (!aceites) return;
+      const merged = aplicarAceitesServidor(comHash, carimbos, aceites);
+      if (merged.novosCarimbos > 0 || merged.convites.some((c, i) => c.usos !== comHash[i]?.usos)) {
+        setConvitesLink(merged.convites);
+        setCarimbos(merged.carimbos);
+        persistir(CHAVES.convitesLink, merged.convites);
+        persistir(CHAVES.carimbos, merged.carimbos);
+      }
+    } catch {
+      /* sem rede ou sem Supabase: os carimbos locais continuam valendo */
+    }
+  }, [perfil.usuario, convitesLink, carimbos, persistir]);
+
+  // Sincroniza os aceites dos meus links quando o app abre e quando
+  // abro a aba Amigos (a função já limita a 1 vez por minuto).
+  useEffect(() => {
+    if (!hidratado || tela !== 'app') return;
+    void sincronizarConvitesServidor();
+  }, [hidratado, tela, sincronizarConvitesServidor]);
+  useEffect(() => {
+    if (!hidratado || tela !== 'app' || aba !== 'amigos') return;
+    void sincronizarConvitesServidor();
+  }, [hidratado, tela, aba, sincronizarConvitesServidor]);
 
   const adicionarExternoAcao = useCallback(
     (input: { rede: 'Facebook' | 'Instagram' | 'X'; url: string; nota?: string }): string | null => {
@@ -1050,6 +1209,19 @@ function App() {
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui marcar o encontro.';
+      }
+    },
+    [amigos, persistir],
+  );
+
+  const cancelarEncontroAcao = useCallback(
+    (amigoId: string) => {
+      try {
+        const novos = cancelarEncontroAmigo(amigos, amigoId);
+        setAmigos(novos);
+        persistir(CHAVES.amigos, novos);
+      } catch {
+        // Sem encontro para cancelar; nada a fazer.
       }
     },
     [amigos, persistir],
@@ -1672,6 +1844,7 @@ function App() {
             onCancelarConvite={cancelarConviteAcao}
             onDesfazer={desfazerAcao}
             onAgendarEncontro={agendarEncontroAcao}
+            onCancelarEncontro={cancelarEncontroAcao}
             onEditarLugar={editarLugarAmigoAcao}
             onDenunciar={denunciarAcao}
             convitesLink={convitesLink}
@@ -1689,6 +1862,8 @@ function App() {
             convites={convites}
             config={config}
             onIrAmigos={() => irParaAba('amigos')}
+            onCancelarEncontro={cancelarEncontroAcao}
+            onAceitarConvite={aceitarConviteAcao}
           />
         );
       case 'familia':
@@ -1816,7 +1991,7 @@ function App() {
     amigosVisiveis, familiaresVisiveis, numerosRede, totaisRede, marcos,
     denunciarAcao, mudarFiltroFeedAcao, alternarFeedAmigosAcao, publicarParaVivoAcao,
     alternarInteresseAcao, enviarConviteAcao, aceitarConviteAcao, recusarConviteAcao,
-    cancelarConviteAcao, desfazerAcao, agendarEncontroAcao, editarLugarAmigoAcao,
+    cancelarConviteAcao, desfazerAcao, agendarEncontroAcao, cancelarEncontroAcao, editarLugarAmigoAcao,
     editarParentescoAcao, editarLugarFamiliarAcao, navegarRedeAcao,
     salvarPrivacidadeAcao, aplicarModoMestreAcao, sessaoInicio, usuarioLogado, trocarSenhaAcao,
     adminConta, adminAutenticado, alertasAdmin, denuncias, acessos, bloqueados, ultimoBloqueio,

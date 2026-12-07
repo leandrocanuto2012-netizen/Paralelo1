@@ -387,7 +387,7 @@ export interface Laudo {
 // guardados localmente e são conferidos no cadastro.
 export interface ConviteLink {
   id: string;
-  token: string;
+  token: string; // cv1.<base64url> (simples) ou cv2.<carga>.<hmac> (assinado)
   apresentacao: string; // mensagem curta de apresentação do convidador
   convidadorNome: string;
   convidadorUsuario: string;
@@ -396,6 +396,8 @@ export interface ConviteLink {
   expiraEm: number; // criadoEm + 24h
   revogado: boolean;
   usos: number; // quantas pessoas já se cadastraram com este link
+  assinado?: boolean; // true quando o link foi emitido pelo servidor (cv2, HMAC)
+  tokenHash?: string; // SHA-256 do token — casa o link com os aceites do servidor
 }
 
 // Carimbo no passaporte do convidador: um por cadastro feito com o

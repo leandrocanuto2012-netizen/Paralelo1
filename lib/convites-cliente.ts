@@ -1,0 +1,113 @@
+// Cliente do convite no servidor — chamadas às rotas /api/convite-*.
+// Tudo aqui é melhor esforço: sem rede, sem segredo configurado ou sem
+// Supabase, o app cai para a validação local (lib/store.ts) e continua
+// funcionando — o servidor só ENDURECE o convite, nunca é obrigatório
+// para entrar. Nenhuma destas funções joga erro: devolvem null/false.
+
+import type { AceiteServidor, ResultadoValidacaoConvite } from './convite-servidor';
+import type { ConviteLink } from './types';
+
+export type { AceiteServidor, ResultadoValidacaoConvite };
+
+// SHA-256 hex do token, no navegador (WebCrypto). O mesmo valor que o
+// servidor calcula com node:crypto — é o que identifica o link nas
+// tabelas sem o token viajar. null quando o aparelho não tem WebCrypto.
+export async function hashTokenConviteNavegador(token: string): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+    const dados = new TextEncoder().encode(token);
+    const buf = await crypto.subtle.digest('SHA-256', dados);
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
+// Preenche o tokenHash dos links locais (para casar com os aceites do
+// servidor). Sem WebCrypto, devolve a lista como está.
+export async function anexarHashesConvite(convites: ConviteLink[]): Promise<ConviteLink[]> {
+  const saida: ConviteLink[] = [];
+  for (const c of convites) {
+    if (c.tokenHash) {
+      saida.push(c);
+      continue;
+    }
+    const hash = await hashTokenConviteNavegador(c.token);
+    saida.push(hash ? { ...c, tokenHash: hash } : c);
+  }
+  return saida;
+}
+
+async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promise<T | null> {
+  try {
+    const resp = await fetch(rota, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo),
+    });
+    const dados = (await resp.json().catch(() => null)) as T | null;
+    return dados;
+  } catch {
+    return null;
+  }
+}
+
+// Validação no servidor: válido/expirado/revogado/forjado/inexistente.
+// null = a rota não respondeu (sem rede ou deploy antigo) — o chamador
+// usa a validação local.
+export async function validarConviteServidor(token: string): Promise<ResultadoValidacaoConvite | null> {
+  const dados = await postJson<{ ok: boolean; estado?: string } & ResultadoValidacaoConvite>(
+    '/api/convite-validar',
+    { token },
+  );
+  if (!dados || !dados.estado) return null;
+  return dados as ResultadoValidacaoConvite;
+}
+
+// Pede ao servidor um link assinado (cv2). Devolve o token ou o erro:
+// 'nao-configurado' = CONVITE_SECRET não está no Render (o chamador
+// cai para o link simples local, cv1).
+export async function criarConviteAssinado(input: {
+  apresentacao: string;
+  convidadorNome: string;
+  convidadorUsuario: string;
+}): Promise<{ token: string; expiraEm: number } | { erro: string }> {
+  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string }>(
+    '/api/convite-criar',
+    input,
+  );
+  if (!dados) return { erro: 'sem-resposta' };
+  if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha' };
+  return { token: dados.token, expiraEm: dados.expiraEm };
+}
+
+// Revoga no servidor (além da revogação local). false = não gravou
+// (sem Supabase) — a revogação local continua valendo neste aparelho.
+export async function revogarConviteServidor(token: string): Promise<boolean> {
+  const dados = await postJson<{ ok: boolean }>('/api/convite-revogar', { token });
+  return Boolean(dados && dados.ok);
+}
+
+// Registra o aceite no servidor, para o carimbo chegar a quem convidou.
+// false = não gravou — o carimbo local (remoto) continua valendo.
+export async function registrarAceiteServidor(
+  token: string,
+  convidado: { nome: string; usuario: string },
+): Promise<boolean> {
+  const dados = await postJson<{ ok: boolean }>('/api/convite-aceite', {
+    token,
+    convidadoNome: convidado.nome,
+    convidadoUsuario: convidado.usuario,
+  });
+  return Boolean(dados && dados.ok);
+}
+
+// Aceites dos meus links (pelos hashes — nenhum token viaja).
+// null = o servidor não respondeu ou não está configurado.
+export async function sincronizarAceitesServidor(hashes: string[]): Promise<AceiteServidor[] | null> {
+  const dados = await postJson<{ ok: boolean; aceites?: AceiteServidor[] }>('/api/convite-meus', {
+    hashes,
+  });
+  if (!dados || !dados.ok || !Array.isArray(dados.aceites)) return null;
+  return dados.aceites;
+}

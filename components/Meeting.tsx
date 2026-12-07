@@ -17,6 +17,10 @@ interface Props {
   convites: ConviteAmizade[];
   config: Acessibilidade;
   onIrAmigos: () => void;
+  // Cancelar um encontro confirmado (a amizade continua).
+  onCancelarEncontro?: (amigoId: string) => void;
+  // Aceitar um convite recebido com encontro: confirma o encontro.
+  onAceitarConvite?: (conviteId: string) => string | null;
 }
 
 export const TEXTO_DESCRICAO_MEETING =
@@ -34,10 +38,36 @@ function dataCurta(data: string): { dia: string; mes: string } {
   return { dia, mes: meses[Number(mes) - 1] || '' };
 }
 
-export default function Meeting({ amigos, convites, config, onIrAmigos }: Props) {
+export default function Meeting({ amigos, convites, config, onIrAmigos, onCancelarEncontro, onAceitarConvite }: Props) {
   useAnuncioTela(TEXTO_DESCRICAO_MEETING, config);
   const [abertoId, setAbertoId] = useState<string | null>(null);
+  const [confirmandoCancelarId, setConfirmandoCancelarId] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const encontros = listarEncontros(amigos, convites);
+
+  const cancelarEncontro = (e: EncontroMarcado) => {
+    if (!e.amigoId || !onCancelarEncontro) return;
+    if (confirmandoCancelarId !== e.id) {
+      setConfirmandoCancelarId(e.id);
+      return;
+    }
+    onCancelarEncontro(e.amigoId);
+    setConfirmandoCancelarId(null);
+    setAbertoId(null);
+    setAviso('Encontro cancelado. A amizade continua.');
+    void descrever('Encontro cancelado.', config);
+  };
+
+  const aceitarEConfirmar = (e: EncontroMarcado) => {
+    if (!e.conviteId || !onAceitarConvite) return;
+    const msg = onAceitarConvite(e.conviteId);
+    if (msg) {
+      setAviso(msg);
+      return;
+    }
+    setAviso('Convite aceito — encontro confirmado!');
+    void descrever('Convite aceito, encontro confirmado!', config);
+  };
 
   return (
     <div>
@@ -54,6 +84,8 @@ export default function Meeting({ amigos, convites, config, onIrAmigos }: Props)
         >
           Ouvir esta tela
         </button>
+
+        {aviso && <div className="sucesso" role="status" style={{ marginBottom: 12 }}>{aviso}</div>}
 
         {encontros.length === 0 && (
           <div className="vazio">
@@ -101,6 +133,20 @@ export default function Meeting({ amigos, convites, config, onIrAmigos }: Props)
                       Abrir no Google Maps ↗
                     </a>
                   </p>
+                  {e.origem === 'convite-recebido' && onAceitarConvite && (
+                    <button type="button" className="btn pequeno" onClick={() => aceitarEConfirmar(e)}>
+                      Aceitar convite e confirmar encontro
+                    </button>
+                  )}
+                  {e.origem === 'amigo' && e.amigoId && onCancelarEncontro && (
+                    <button
+                      type="button"
+                      className="btn secundario pequeno"
+                      onClick={() => cancelarEncontro(e)}
+                    >
+                      {confirmandoCancelarId === e.id ? 'Confirmar cancelamento do encontro?' : 'Cancelar encontro'}
+                    </button>
+                  )}
                   <button type="button" className="btn secundario pequeno" onClick={onIrAmigos}>
                     Ver em Amigos
                   </button>
