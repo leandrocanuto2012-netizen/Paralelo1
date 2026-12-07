@@ -113,7 +113,7 @@ import {
   TEXTO_MARCO_USUARIOS,
 } from '../lib/store';
 import type { EstadoAmizade, EstadoConvite, PontuacaoConvidador } from '../lib/store';
-import { abaAdminVisivel, criarConta, criarContaAdmin, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
+import { abaAdminVisivel, criarConta, criarContaAdmin, podeCriarContaAgora, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
 import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../lib/voz';
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
@@ -308,6 +308,7 @@ function App() {
   const [consentimento, setConsentimento] = useState<ConsentimentoLGPD | null>(null);
   const [autorizacao, setAutorizacao] = useState<AutorizacaoGravacao | null>(null);
   const [statusSupabase, setStatusSupabase] = useState<StatusSupabase>({ configurado: false, acessivel: null });
+  const [testandoSupabase, setTestandoSupabase] = useState(false);
   // Amigos: convites, histórico e pilha de desfazer.
   const [convites, setConvites] = useState<ConviteAmizade[]>([]);
   const [historicoConvites, setHistoricoConvites] = useState<EventoConvite[]>([]);
@@ -578,7 +579,11 @@ function App() {
       // Só com convite: criar conta nova exige um link de convite válido.
       // (A validação é local — a conferência no servidor, pelo espelho
       // Supabase, ainda não faz parte desta versão.)
-      if (!conviteToken || !podeCriarConta(convitesLink, conviteToken)) {
+      // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite.
+      // Sem ela, a primeira conta nunca poderia ser criada (não há conta
+      // inicial no app) e o login com usuário+senha ficava impossível.
+      const conviteValido = Boolean(conviteToken) && podeCriarConta(convitesLink, conviteToken);
+      if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido })) {
         return 'Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.';
       }
       try {
@@ -586,14 +591,17 @@ function App() {
         setContas(novas);
         persistir(CHAVES.contas, novas);
         // O cadastro com o link carimba o passaporte de quem convidou.
-        try {
-          const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
-          setConvitesLink(uso.convites);
-          setCarimbos(uso.carimbos);
-          persistir(CHAVES.convitesLink, uso.convites);
-          persistir(CHAVES.carimbos, uso.carimbos);
-        } catch {
-          // O carimbo não impede a entrada; a conta já foi criada.
+        // (Só quando há link: a primeira conta não tem convite.)
+        if (conviteToken) {
+          try {
+            const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
+            setConvitesLink(uso.convites);
+            setCarimbos(uso.carimbos);
+            persistir(CHAVES.convitesLink, uso.convites);
+            persistir(CHAVES.carimbos, uso.carimbos);
+          } catch {
+            // O carimbo não impede a entrada; a conta já foi criada.
+          }
         }
         persistir(CHAVES.sessao, 'dentro');
         iniciarSessao(usuario.trim().toLowerCase());
@@ -1496,7 +1504,11 @@ function App() {
   );
 
   const testarSupabaseAcao = useCallback(() => {
-    void testarSupabase().then(setStatusSupabase).catch(() => undefined);
+    setTestandoSupabase(true);
+    void testarSupabase()
+      .then(setStatusSupabase)
+      .catch(() => undefined)
+      .finally(() => setTestandoSupabase(false));
   }, []);
 
   // Volta do login oficial (OAuth): o provedor devolve ?rede=...&code=...
@@ -1730,6 +1742,7 @@ function App() {
             onSair={pedirSaida}
             statusSupabase={statusSupabase}
             onTestarSupabase={testarSupabaseAcao}
+            testandoSupabase={testandoSupabase}
             consentimento={consentimento}
             onApagarDados={apagarDados}
             privacidade={privacidade}
@@ -1881,6 +1894,7 @@ function App() {
           onEntrarDireto={entrarSemSenha}
           convite={conviteAtivo}
           conviteEstado={conviteEstado}
+          contasProntas={hidratado}
         />
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>

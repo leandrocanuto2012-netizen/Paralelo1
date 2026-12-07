@@ -604,6 +604,19 @@ test('conta: criar, login certo e errado', async () => {
   const duplicada = await auth.criarConta(contas, { usuario: 'leandro', senha: 'x123', confirmar: 'x123' }).then(() => 'não errou', (e) => e.message);
   ok(duplicada.length > 0, 'conta duplicada é rejeitada');
 });
+test('login: primeira conta não precisa de convite; depois, só com convite válido (erro de logon 2026-12-07)', () => {
+  ok(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: false }), 'primeira conta sem convite');
+  ok(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: true }), 'primeira conta com convite');
+  ok(!auth.podeCriarContaAgora({ totalContas: 1, conviteValido: false }), 'com conta existente, sem convite não cria');
+  ok(auth.podeCriarContaAgora({ totalContas: 2, conviteValido: true }), 'com conta existente e convite válido cria');
+});
+test('login: aba inicial — entrar quando já há contas, criar quando não há ou com convite (erro de logon 2026-12-07)', () => {
+  eq(auth.abaInicialLogin({ convite: false, contasProntas: false, totalContas: 0 }), 'entrar');
+  eq(auth.abaInicialLogin({ convite: true, contasProntas: false, totalContas: 0 }), 'criar');
+  eq(auth.abaInicialLogin({ convite: false, contasProntas: true, totalContas: 2 }), 'entrar');
+  eq(auth.abaInicialLogin({ convite: false, contasProntas: true, totalContas: 0 }), 'criar');
+  eq(auth.abaInicialLogin({ convite: true, contasProntas: true, totalContas: 2 }), 'criar');
+});
 
 // ---------- v3: Meeting (Encontros) ----------
 test('meeting: sem amigos nem convites, a lista começa vazia', () => {

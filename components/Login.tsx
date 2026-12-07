@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Acessibilidade, Conta, ConviteLink } from '../lib/types';
 import type { EstadoConvite } from '../lib/store';
 import { formatarValidadeConvite } from '../lib/store';
+import { abaInicialLogin, podeCriarContaAgora } from '../lib/auth';
 import type { ModoTermo } from '../lib/lgpd';
 import { falar, textoLogin } from '../lib/voz';
 import { useAnuncioAutomatico } from './useAnuncio';
@@ -18,12 +19,19 @@ interface Props {
   onEntrarDireto: () => void;
   // Convite por link: criar conta nova só com um link válido. Sem ele,
   // o cadastro é recusado (quem já tem conta entra normalmente).
+  // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite —
+  // sem ela, ninguém conseguiria criar a primeira conta nunca.
   convite: ConviteLink | null;
   conviteEstado: EstadoConvite;
+  // As contas chegam depois de hidratar: antes disso contas é [] e a aba
+  // inicial nasceria sempre 'criar'. Com esta flag a aba se corrige.
+  contasProntas: boolean;
 }
 
-export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado }: Props) {
-  const [modo, setModo] = useState<'entrar' | 'criar'>(convite ? 'criar' : contas.length === 0 ? 'criar' : 'entrar');
+export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas }: Props) {
+  const [modo, setModo] = useState<'entrar' | 'criar'>(() =>
+    abaInicialLogin({ convite: Boolean(convite), contasProntas: false, totalContas: contas.length }),
+  );
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState('');
   const [confirmar, setConfirmar] = useState('');
@@ -31,6 +39,14 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   const [carregando, setCarregando] = useState(false);
   const [whatsAberto, setWhatsAberto] = useState(false);
   const [ouvindo, setOuvindo] = useState(false);
+
+  // A aba inicial segue as contas carregadas (ver abaInicialLogin): no
+  // primeiro render as contas ainda não chegaram e o modo nasceria
+  // sempre 'criar' com o botão travado. A escolha manual do usuário
+  // não é refeita (o efeito só roda quando as dependências mudam).
+  useEffect(() => {
+    setModo(abaInicialLogin({ convite: Boolean(convite), contasProntas, totalContas: contas.length }));
+  }, [contasProntas, convite, contas.length]);
 
   // Acessibilidade automática desde a entrada: voz + Libras + descrição.
   // Só depois do termo: enquanto o termo está na tela, é ele que se anuncia.
@@ -59,7 +75,9 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   };
 
   const criar = async () => {
-    if (!convite) {
+    // Sem convite, só a primeira conta deste aparelho pode ser criada
+    // (sem ela, ninguém criaria a primeira conta nunca).
+    if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite) })) {
       setErro('Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.');
       return;
     }
@@ -102,13 +120,18 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             </div>
           </div>
         )}
-        {modo === 'criar' && !convite && (
+        {modo === 'criar' && !convite && contas.length > 0 && (
           <div className="aviso" role="alert">
             <strong>Para criar uma conta, você precisa de um link de convite do ParaLelo.</strong>
             {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
             {' '}Quem já tem conta entra normalmente na aba Entrar.
+          </div>
+        )}
+        {modo === 'criar' && !convite && contas.length === 0 && (
+          <div className="aviso" role="status">
+            <strong>Primeira conta neste aparelho.</strong> Crie seu usuário e senha — depois, novos cadastros só entram com link de convite.
           </div>
         )}
 
@@ -171,7 +194,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {carregando ? 'Entrando…' : 'Entrar'}
           </button>
         ) : (
-          <button type="button" className="btn grande" onClick={criar} disabled={carregando || !convite}>
+          <button type="button" className="btn grande" onClick={criar} disabled={carregando || !podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite) })}>
             {carregando ? 'Criando…' : 'Criar usuário e senha'}
           </button>
         )}

@@ -170,3 +170,31 @@ export function precisaTrocarSenhaAdmin(conta: ContaAdmin, agora = Date.now()): 
   const trintaDias = 30 * 24 * 60 * 60 * 1000;
   return agora - conta.senhaAlteradaEm > trintaDias;
 }
+
+// ---------- Regras da tela de login (erro de logon, 2026-12-07) ----------
+// Criar conta exige convite válido, EXCETO a primeira conta do aparelho.
+// Sem essa exceção, a primeira conta nunca poderia ser criada (não há
+// conta inicial no app) e o login com usuário+senha ficava impossível:
+// quem tentava entrar caía em "Usuário ou senha incorretos" sem ter
+// como criar a conta. Depois da primeira, o portão de convite vale.
+export function podeCriarContaAgora(input: { totalContas: number; conviteValido: boolean }): boolean {
+  if (input.totalContas === 0) return true;
+  return input.conviteValido;
+}
+
+// Aba inicial da tela de login. Antes, a aba nascia de `contas` no
+// primeiro render — mas as contas só chegam depois de hidratar, então
+// no primeiro render `contas` é sempre [] e TODO MUNDO caía na aba
+// 'criar' com o botão "Criar usuário e senha" travado (sem convite),
+// parecendo que o login estava quebrado. Enquanto as contas não
+// carregaram, o padrão seguro é 'entrar' (só 'criar' com convite);
+// depois de carregar, 'entrar' se já há contas, 'criar' se não há.
+export function abaInicialLogin(input: {
+  convite: boolean;
+  contasProntas: boolean;
+  totalContas: number;
+}): 'entrar' | 'criar' {
+  if (input.convite) return 'criar';
+  if (!input.contasProntas) return 'entrar';
+  return input.totalContas > 0 ? 'entrar' : 'criar';
+}

@@ -26,6 +26,7 @@ interface Props {
   onSair: () => void;
   statusSupabase: StatusSupabase;
   onTestarSupabase: () => void;
+  testandoSupabase: boolean;
   consentimento: ConsentimentoLGPD | null;
   onApagarDados: () => void;
   // Privacidade e Segurança.
@@ -61,6 +62,7 @@ export default function Perfil({
   onSair,
   statusSupabase,
   onTestarSupabase,
+  testandoSupabase,
   consentimento,
   onApagarDados,
   privacidade,
@@ -496,7 +498,26 @@ export default function Perfil({
           </div>
         )}
         {statusSupabase.configurado && (
-          <button type="button" className="btn secundario" onClick={onTestarSupabase}>Testar conexão Supabase</button>
+          <>
+            <button
+              type="button"
+              className="btn secundario"
+              onClick={onTestarSupabase}
+              disabled={testandoSupabase}
+            >
+              {testandoSupabase ? 'Testando…' : 'Testar conexão Supabase'}
+            </button>
+            {statusSupabase.testadoEm ? (
+              <p role="status" className="card-sub">
+                Último teste às {new Date(statusSupabase.testadoEm).toLocaleTimeString('pt-BR')} —{' '}
+                {statusSupabase.acessivel === true
+                  ? 'conectado ✓'
+                  : statusSupabase.acessivel === false
+                    ? 'sem acesso'
+                    : 'não testado'}
+              </p>
+            ) : null}
+          </>
         )}
       </div>
 

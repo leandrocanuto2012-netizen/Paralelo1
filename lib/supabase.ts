@@ -19,6 +19,7 @@ export interface StatusSupabase {
   configurado: boolean;
   acessivel: boolean | null; // null = ainda não testado
   erro?: string;
+  testadoEm?: number; // epoch ms do último teste — mostra que o botão respondeu
 }
 
 export function supabaseConfigurado(): boolean {
@@ -36,7 +37,14 @@ function base(): { url: string; chave: string } | null {
 
 // Testa leitura na tabela profiles (1 linha). Em 2026-12-03 o anon estava
 // bloqueado (401/42501); enquanto não liberarem o SELECT, volta erro.
+// Carimba testadoEm em todo resultado: antes o botão devolvia o mesmo
+// estado da abertura e nada mudava na tela (observado 2026-12-05).
 export async function testarSupabase(): Promise<StatusSupabase> {
+  const resultado = await testarSupabaseInterno();
+  return { ...resultado, testadoEm: Date.now() };
+}
+
+async function testarSupabaseInterno(): Promise<StatusSupabase> {
   const cfg = base();
   if (!cfg) return { configurado: false, acessivel: null };
   try {
