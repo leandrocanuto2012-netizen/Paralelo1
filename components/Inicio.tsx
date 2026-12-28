@@ -88,7 +88,8 @@ export default function Inicio({
   const comunidadesDoFeed = ['Tudo', ...Array.from(new Set(posts.map((p) => p.comunidade).filter(Boolean) as string[]))];
   // Primeiro o filtro do feed (Todos / Só amigos / Assuntos de interesse),
   // depois o filtro por comunidade, se escolhido.
-  const postsDoFiltro = filtrarPosts(posts, filtroFeed, amigos, perfil.interesses, perfil.feedAmigosAtivo);
+  const interesses = Array.isArray(perfil.interesses) ? perfil.interesses : [];
+  const postsDoFiltro = filtrarPosts(posts, filtroFeed, amigos, interesses, perfil.feedAmigosAtivo !== false);
   const filtrados = filtro === 'Tudo' ? postsDoFiltro : postsDoFiltro.filter((p) => p.comunidade === filtro);
 
   const escolherFoto = async (arquivo: File | undefined, onde: 'post' | 'momento') => {
@@ -370,9 +371,9 @@ export default function Inicio({
           Feed de amigos {perfil.feedAmigosAtivo ? 'ligado' : 'desligado'}
         </label>
         <p className="ajuda" style={{ marginTop: 6 }}>
-          {perfil.interesses.length === 0
+          {interesses.length === 0
             ? 'Você ainda não marcou nenhum assunto de interesse. Marque seus assuntos na aba Explorar.'
-            : `Seus assuntos de interesse: ${perfil.interesses.join(', ')} (marque ou desmarque na aba Explorar).`}
+            : `Seus assuntos de interesse: ${interesses.join(', ')} (marque ou desmarque na aba Explorar).`}
         </p>
       </div>
 
@@ -396,7 +397,7 @@ export default function Inicio({
                 <p><strong>Nenhum post dos seus amigos ainda.</strong></p>
                 <p>Seus amigos ainda não postaram no ParaLelo.</p>
               </>
-            ) : filtroFeed === 'interesses' && perfil.interesses.length === 0 ? (
+            ) : filtroFeed === 'interesses' && interesses.length === 0 ? (
               <>
                 <p><strong>Você ainda não marcou nenhum assunto de interesse.</strong></p>
                 <p>Marque seus assuntos na aba Explorar e o feed mostra só sobre eles.</p>
@@ -404,7 +405,7 @@ export default function Inicio({
             ) : filtroFeed === 'interesses' ? (
               <>
                 <p><strong>Nenhum post sobre os seus assuntos de interesse ainda.</strong></p>
-                <p>Quando alguém postar sobre {perfil.interesses.join(', ')}, aparece aqui.</p>
+                <p>Quando alguém postar sobre {interesses.join(', ')}, aparece aqui.</p>
               </>
             ) : (
               <>

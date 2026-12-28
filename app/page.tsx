@@ -171,13 +171,12 @@ import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
 import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
-import Meeting from '../components/Meeting';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
 import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'meeting' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -213,13 +212,6 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Amigos',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5a6.5 6.5 0 0 1 4 5.5" /></svg>
-    ),
-  },
-  {
-    id: 'meeting',
-    nome: 'Encontros',
-    icone: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>
     ),
   },
   {
@@ -373,8 +365,28 @@ function App() {
   useEffect(() => {
     const p = lerJson<Perfil | null>(CHAVES.perfil, null);
     setPerfilExiste(Boolean(p));
-    if (p) setPerfil(p);
-    setPosts(lerJson<Post[]>(CHAVES.posts, postsPadrao()));
+    // Perfil guardado em versão antiga pode não ter interesses/
+    // feedAmigosAtivo: mescla com o padrão para Início e Explorar
+    // não quebrarem ao abrir.
+    if (p) {
+      setPerfil({
+        ...perfilPadrao(),
+        ...p,
+        interesses: Array.isArray(p.interesses) ? p.interesses : [],
+        feedAmigosAtivo: p.feedAmigosAtivo !== false,
+      });
+    }
+    // Post antigo pode não ter reações/comentários/texto: completa.
+    setPosts(
+      lerJson<Post[]>(CHAVES.posts, postsPadrao()).map((post) => ({
+        ...post,
+        texto: post.texto || '',
+        reacoes: post.reacoes || { Amei: 0, Curti: 0, 'Boa ideia': 0 },
+        minhaReacao: post.minhaReacao ?? null,
+        salvo: Boolean(post.salvo),
+        comentarios: Array.isArray(post.comentarios) ? post.comentarios : [],
+      })),
+    );
     setMomentos(lerJson<Momento[]>(CHAVES.momentos, []));
     setMemberships(lerJson<string[]>(CHAVES.memberships, membershipsPadrao()));
     setTopicos(lerJson<Topico[]>(CHAVES.topicos, []));
@@ -1870,17 +1882,6 @@ function App() {
             verificado={verificado}
             onCriarConviteLink={criarConviteLinkAcao}
             onRevogarConviteLink={revogarConviteLinkAcao}
-          />
-        );
-      case 'meeting':
-        return (
-          <Meeting
-            amigos={amigosVisiveis}
-            convites={convites}
-            config={config}
-            onIrAmigos={() => irParaAba('amigos')}
-            onCancelarEncontro={cancelarEncontroAcao}
-            onAceitarConvite={aceitarConviteAcao}
           />
         );
       case 'familia':

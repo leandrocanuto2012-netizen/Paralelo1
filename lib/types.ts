@@ -131,11 +131,11 @@ export interface ServicoLink {
   criadoEm: number;
 }
 
-// Abas do app (ordem do menu): as 7 originais + Amigos, Meeting
-// (Encontros), Família, Médicos, Mentor e Metaverso.
+// Abas do app (ordem do menu): as 7 originais + Amigos, Família,
+// Médicos, Mentor e Metaverso. (Encontros removida em 28/12/2026.)
 export type AbaId =
   | 'inicio' | 'explorar' | 'foruns' | 'redes'
-  | 'amigos' | 'meeting' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
+  | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 export const NOMES_ABAS: Record<AbaId, string> = {
@@ -144,7 +144,6 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   foruns: 'Fóruns',
   redes: 'Redes',
   amigos: 'Amigos',
-  meeting: 'Encontros',
   familia: 'Família',
   medicos: 'Médicos',
   mentor: 'Mentor',

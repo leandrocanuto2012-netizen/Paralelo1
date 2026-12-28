@@ -13,14 +13,15 @@ interface Props {
   onAlternarInteresse: (assunto: string) => void;
 }
 
-export default function Explorar({ posts, memberships, config, onAlternarMembership, interesses, onAlternarInteresse }: Props) {
+export default function Explorar({ posts, memberships, config, onAlternarMembership, interesses: interessesProp, onAlternarInteresse }: Props) {
   const [busca, setBusca] = useState('');
+  const interesses = Array.isArray(interessesProp) ? interessesProp : [];
 
   const termo = busca.trim().toLowerCase();
   const resultados = termo
     ? posts.filter(
         (p) =>
-          p.texto.toLowerCase().includes(termo) ||
+          (p.texto || '').toLowerCase().includes(termo) ||
           (p.comunidade || '').toLowerCase().includes(termo),
       )
     : [];
