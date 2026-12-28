@@ -1,5 +1,13 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
+
+// Celular: largura real do aparelho (sem zoom-out de desktop) e barra
+// do navegador no verde escuro da identidade.
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#075e54',
+};
 
 // Atributos do VLibras (vw, vw-access-button, vw-plugin-wrapper) não
 // existem nos tipos do React — o cast abaixo é só para o TypeScript.

@@ -24,6 +24,10 @@
 }
 
 * { box-sizing: border-box; }
+html, body { overflow-x: clip; max-width: 100%; }
+button, a, input, select, textarea, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+img, video, iframe, canvas, svg { max-width: 100%; }
+p, span, div, li, td { overflow-wrap: break-word; }
 
 html { font-size: 16px; }
 html[data-fonte="-1"] { font-size: 14px; }
@@ -596,4 +600,128 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   .passaporte-corpo { padding: 14px; }
   .passaporte-qr { margin: 0 auto; }
   .sol-raios { width: 280px; height: 280px; }
+}
+
+/* ---------- otimização celular (telas e uso no aparelho) ----------
+   Alvos de toque de pelo menos 48px, cabeçalho compacto que não cobre
+   o conteúdo, nada de rolagem lateral e texto legível. As regras da
+   identidade ficam: alto contraste, verde #25D366/#075E54 em branco. */
+@media (max-width: 860px) {
+  /* cabeçalho: logo numa linha, acessibilidade rolando na horizontal
+     na linha de baixo — no máximo 2 linhas fixas no topo. */
+  .header-inner { padding: 8px 12px; gap: 8px; row-gap: 6px; }
+  .logo { padding: 2px; min-height: 48px; }
+  .logo-mark { width: 38px; height: 38px; font-size: 1.3rem; border-radius: 10px; }
+  .logo-nome { font-size: 1.25rem; }
+  .logo-tag { display: none !important; }
+  .header-spacer { display: none; }
+  .acess-bar {
+    width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    padding-bottom: 2px; -webkit-overflow-scrolling: touch;
+  }
+  .acess-bar::-webkit-scrollbar { display: none; }
+  .acess-btn { flex: 0 0 auto; min-height: 48px; padding: 10px 14px; font-size: 0.92rem; }
+
+  /* estrutura: respiro certo acima do menu inferior + área segura */
+  .app-shell { padding: 14px 12px calc(104px + env(safe-area-inset-bottom)); gap: 0; }
+  .main-col { width: 100%; }
+  .ferramentas { padding: 10px 12px 0; }
+  .ferramenta-btn { min-height: 64px; padding: 14px; }
+  .tela-centro { min-height: 100dvh; align-items: flex-start; padding: 16px 12px calc(40px + env(safe-area-inset-bottom)); }
+  .tela-card { padding: 22px 16px; border-radius: 18px; }
+  .tela-titulo { font-size: 1.45rem; }
+  .rodape-tela { padding: 16px 12px calc(24px + env(safe-area-inset-bottom)); }
+  .rodape-mobile { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+  /* cartões e texto */
+  .card, .post-card, .composer { padding: 16px; margin-bottom: 14px; border-radius: 16px; }
+  .card h2 { font-size: 1.2rem; }
+  .post-texto { font-size: 1.05rem; }
+  .post-meta { font-size: 0.9rem; }
+  .avatar { width: 46px; height: 46px; }
+  .boas-vindas h1 { font-size: 1.6rem; }
+  .boas-vindas .saudacao { font-size: 1.05rem; margin-bottom: 18px; }
+  .modo-card { padding: 18px 16px; min-height: 96px; }
+  .vazio { padding: 28px 12px; }
+
+  /* botões e alvos de toque grandes */
+  .btn { min-height: 52px; padding: 13px 20px; }
+  .btn.pequeno { min-height: 48px; padding: 11px 16px; font-size: 0.95rem; }
+  .btn.grande { min-height: 58px; }
+  .ouvir-destaque { min-height: 56px; }
+  .abas-login button { min-height: 52px; font-size: 1rem; }
+  .chip { min-height: 36px; padding: 7px 13px; }
+  .cor-dot { width: 42px; height: 42px; }
+  .select-comunidade { min-height: 48px; padding: 10px 14px; }
+  .switch { width: 58px; height: 40px; }
+  .switch .trilho::after { width: 32px; height: 32px; left: 4px; top: 4px; }
+  .switch input:checked + .trilho::after { transform: translateX(18px); }
+  input[type="range"] { width: 100%; max-width: 220px; min-height: 40px; }
+  input[type="checkbox"], input[type="radio"] { width: 24px; height: 24px; accent-color: var(--verde-apoio); }
+
+  /* formulários: campo alto e fonte de 16px (sem zoom automático) */
+  .campo input[type="text"], .campo input[type="password"], .campo input[type="url"],
+  .campo input[type="tel"], .campo input[type="email"], .campo input[type="date"],
+  .campo input[type="time"], .campo input[type="number"], .campo textarea, .campo select {
+    min-height: 52px; padding: 13px 14px; font-size: 16px;
+  }
+  input, textarea, select { font-size: 16px; }
+  .composer textarea { font-size: 1.05rem; min-height: 72px; }
+  .composer-acoes { gap: 8px; }
+  .composer-acoes .btn { flex: 1 1 auto; }
+
+  /* reações Amei/Curti/Boa ideia: três alvos grandes lado a lado */
+  .reacoes { gap: 8px; }
+  .reacao-btn { flex: 1 1 0; justify-content: center; min-height: 52px; padding: 11px 8px; font-size: 0.98rem; }
+  .post-acoes { gap: 4px; }
+  .acao-btn { flex: 1 1 auto; justify-content: center; min-height: 50px; padding: 11px 8px; font-size: 0.98rem; }
+  .comentario-form input { min-width: 0; min-height: 52px; padding: 12px 16px; }
+  .comentario-form .btn { flex-shrink: 0; }
+  .comentario-corpo { min-width: 0; }
+
+  /* listas: quebra em vez de estourar a largura */
+  .lista-item { flex-wrap: wrap; gap: 10px; padding: 14px 2px; }
+  .lista-item .btn { margin-left: auto; }
+  .momentos { scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .momento { scroll-snap-align: start; min-height: 104px; }
+
+  /* menu inferior: rótulo legível, alvo alto, aba ativa visível */
+  .bottom-nav { padding: 4px 2px calc(4px + env(safe-area-inset-bottom)); }
+  .bottom-nav-itens { scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .bottom-nav-item {
+    min-width: 66px; min-height: 60px; font-size: 0.72rem; line-height: 1.15;
+    padding: 7px 6px 4px; scroll-snap-align: center; border-radius: 12px 12px 0 0;
+  }
+  .bottom-nav-item.ativo { box-shadow: inset 0 3px 0 var(--verde); background: var(--verde-fundo); }
+
+  /* perfil e configurações */
+  .perfil-capa { margin: -16px -16px 0; height: 96px; }
+  .perfil-topo { flex-wrap: wrap; }
+  .contadores { gap: 16px; }
+  .config-linha { flex-wrap: wrap; min-height: 56px; }
+
+  /* passaporte e metaverso cabem na tela estreita */
+  .passaporte-dados { min-width: 150px; }
+  .passaporte-mrz { font-size: 0.68rem; }
+  .sistema-solar { max-width: min(540px, 92vw); }
+  .sol-raios { width: 78%; height: auto; aspect-ratio: 1; }
+  .sol-centro { width: 154px; min-height: 48px; }
+  .sol-avatar { width: 90px; height: 90px; font-size: 1.9rem; }
+  .planeta { width: 50px; height: 50px; left: calc(50% - 25px); }
+  .planeta.topo { top: -25px; }
+  .planeta.base { bottom: -25px; }
+  .planeta.direita { right: -25px; top: calc(50% - 25px); }
+  .planeta.esquerda { left: -25px; top: calc(50% - 25px); }
+}
+
+@media (max-width: 380px) {
+  .reacao-btn { font-size: 0.9rem; padding: 11px 4px; }
+  .bottom-nav-item { min-width: 60px; font-size: 0.68rem; }
+  .card, .post-card, .composer { padding: 14px; }
+  .perfil-capa { margin: -14px -14px 0; }
+}
+
+/* movimento reduzido: sem animação/transição desnecessária */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

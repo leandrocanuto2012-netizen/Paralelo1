@@ -1380,8 +1380,17 @@ function App() {
 
   const irParaAba = useCallback((nova: Aba) => {
     setAba(nova);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduzMovimento ? 'auto' : 'smooth' });
   }, []);
+
+  // Celular: o menu inferior rola na horizontal — a aba ativa tem que
+  // ficar visível nele, mesmo chegando por outro caminho (link, voz).
+  useEffect(() => {
+    if (tela !== 'app') return;
+    const ativa = document.querySelector('.bottom-nav-item.ativo');
+    ativa?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
+  }, [aba, tela]);
 
   // Entrada discreta na área do administrador, pelo Perfil: mostra a
   // aba Admin para criar o acesso (primeiro acesso) ou fazer login.
