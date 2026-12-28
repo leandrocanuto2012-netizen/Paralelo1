@@ -142,6 +142,7 @@ import {
 } from '../lib/lgpd';
 import { ativarLibras, desativarLibras } from '../lib/libras';
 import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
+import { buscarPostsBanco, publicarMomentoBanco, publicarPostBanco } from '../lib/banco';
 import type { StatusSupabase } from '../lib/supabase';
 import {
   anexarHashesConvite,
@@ -512,6 +513,22 @@ function App() {
     void testarSupabase().then(setStatusSupabase).catch(() => undefined);
   }, []);
 
+  // Semana 1 (banco de verdade): busca o feed gravado no banco e junta
+  // com o local, sem duplicar. É isto que faz post de outro aparelho
+  // aparecer aqui. Sem banco/sem posts remotos, nada muda.
+  useEffect(() => {
+    void buscarPostsBanco()
+      .then((remotos) => {
+        if (!remotos.length) return;
+        setPosts((locais) => {
+          const ids = new Set(locais.map((p) => p.id));
+          const novos = remotos.filter((p) => !ids.has(p.id));
+          return novos.length ? [...novos, ...locais] : locais;
+        });
+      })
+      .catch(() => undefined);
+  }, []);
+
   const persistir = useCallback((chave: string, valor: unknown) => {
     gravarJson(chave, valor);
   }, []);
@@ -748,7 +765,7 @@ function App() {
         setPosts(novos);
         persistir(CHAVES.posts, novos);
         const post = novos[0];
-        espelhar('posts', payloadPost(post, null));
+        void publicarPostBanco(post, perfil).then((gravou) => { if (!gravou) espelhar('posts', payloadPost(post, null)); }).catch(() => undefined);
         alertarPerseguicao(post.texto);
         return null;
       } catch (e) {
@@ -764,7 +781,7 @@ function App() {
         const novos = criarMomento(momentos, input);
         setMomentos(novos);
         persistir(CHAVES.momentos, novos);
-        espelhar('momentos', payloadMomento(novos[0], null));
+        void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui publicar o momento.';
@@ -780,7 +797,7 @@ function App() {
         const novos = publicarParaVivo(momentos, { video, duracaoSegundos });
         setMomentos(novos);
         persistir(CHAVES.momentos, novos);
-        espelhar('momentos', payloadMomento(novos[0], null));
+        void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
       } catch {
         // O componente ParaVivo já valida antes; aqui só não quebra.
       }

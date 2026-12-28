@@ -7,6 +7,7 @@ import { nivelRecompensa, temLaudoAprovado, validarLaudo } from '../lib/store';
 import type { PontuacaoConvidador } from '../lib/store';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
+import ContaBanco from './ContaBanco';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
   { valor: 'publico', rotulo: 'Público (todo mundo)' },
@@ -480,7 +481,7 @@ export default function Perfil({
       </div>
 
       <div className="card">
-        <h2>Supabase (espelho opcional)</h2>
+        <h2>Banco do ParaLelo</h2>
         {!statusSupabase.configurado && (
           <p className="card-sub">
             O Supabase não está configurado neste ambiente. Os dados ficam só no seu navegador — o app funciona
@@ -519,6 +520,7 @@ export default function Perfil({
             ) : null}
           </>
         )}
+        <ContaBanco perfil={perfil} />
       </div>
 
       <div className="card">
