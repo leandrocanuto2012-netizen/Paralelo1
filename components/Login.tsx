@@ -25,6 +25,9 @@ interface Props {
   // onCriarEmpresarial leva ao cadastro empresarial completo.
   convite: ConviteLink | null;
   empresarialSemConvite?: boolean;
+  // Empresarial aguardando/rejeitada: conta aberta, uso só após o
+  // administrador aprovar a veracidade dos dados.
+  statusValidacaoEmpresa?: 'pendente' | 'aprovada' | 'rejeitada' | null;
   onCriarEmpresarial?: () => void;
   conviteEstado: EstadoConvite;
   // As contas chegam depois de hidratar: antes disso contas é [] e a aba
@@ -32,7 +35,7 @@ interface Props {
   contasProntas: boolean;
 }
 
-export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas, empresarialSemConvite, onCriarEmpresarial }: Props) {
+export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas, empresarialSemConvite, onCriarEmpresarial, statusValidacaoEmpresa }: Props) {
   const [modo, setModo] = useState<'entrar' | 'criar'>(() =>
     abaInicialLogin({ convite: Boolean(convite), contasProntas: false, totalContas: contas.length, empresarial: empresarialSemConvite }),
   );
@@ -126,7 +129,22 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         {modo === 'criar' && !convite && empresarialSemConvite && (
           <div className="aviso" role="status">
             <strong>Conta empresarial/clínica: não precisa de convite.</strong>{' '}
+            Depois de criar o usuário e a senha, a conta fica aguardando o administrador
+            validar a veracidade dos dados — o uso da rede só é liberado com a aprovação.{' '}
             Crie o usuário e a senha da empresa para entrar.
+          </div>
+        )}
+        {statusValidacaoEmpresa === 'pendente' && (
+          <div className="aviso" role="status">
+            ⏳ <strong>Conta empresarial aguardando validação do administrador.</strong> Você pode
+            entrar para acompanhar, mas o uso da rede só é liberado depois que ele conferir a
+            veracidade dos dados e aprovar.
+          </div>
+        )}
+        {statusValidacaoEmpresa === 'rejeitada' && (
+          <div className="aviso" role="alert">
+            ✗ <strong>Conta empresarial não aprovada.</strong> Entre para ver o motivo, corrigir o
+            cadastro e reenviar para validação.
           </div>
         )}
         {modo === 'criar' && !convite && !empresarialSemConvite && (

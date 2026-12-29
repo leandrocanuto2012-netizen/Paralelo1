@@ -22,6 +22,9 @@ import type {
 import type { NumerosRede, TotaisRede } from '../lib/store';
 import { ROTULOS_MOTIVO_DENUNCIA } from '../lib/types';
 import { precisaTrocarSenhaAdmin } from '../lib/auth';
+import type { Perfil } from '../lib/types';
+import type { EmpresaBanco } from '../lib/banco';
+import { statusValidacaoEmpresa } from '../lib/cadastro';
 
 interface Props {
   admin: ContaAdmin | null;
@@ -43,6 +46,16 @@ interface Props {
   // para a própria pessoa — nunca é público. Aprovar dá o selo Verificado.
   laudo: Laudo | null;
   onResolverLaudo: (decisao: 'aprovar' | 'rejeitar') => void;
+  // Validação de conta empresarial/clínica: a conta abre aguardando
+  // o administrador conferir a veracidade; só aprovada usa a rede.
+  // perfilEmpresarial = conta empresarial deste aparelho (se houver);
+  // empresasBanco = fila gravada no banco (outros aparelhos).
+  perfilEmpresarial: Perfil | null;
+  onResolverValidacaoEmpresa: (decisao: 'aprovar' | 'rejeitar', motivo: string) => string | null;
+  empresasBanco: EmpresaBanco[];
+  erroEmpresasBanco: string | null;
+  onAtualizarEmpresasBanco: () => void;
+  onResolverValidacaoBanco: (empresa: EmpresaBanco, decisao: 'aprovar' | 'rejeitar', motivo: string) => Promise<string>;
   onCriarAdmin: (input: { usuario: string; senha: string; confirmar: string }) => Promise<string | null>;
   onLoginAdmin: (usuario: string, senha: string) => Promise<string | null>;
   onSairAdmin: () => void;
@@ -99,6 +112,8 @@ export default function Admin(props: Props) {
   const [senhaAtual, setSenhaAtual] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
   const [confirmarNova, setConfirmarNova] = useState('');
+  const [motivoEmpresa, setMotivoEmpresa] = useState('');
+  const [motivosBanco, setMotivosBanco] = useState<Record<string, string>>({});
   const [bloquearNome, setBloquearNome] = useState('');
   const [bloquearMotivo, setBloquearMotivo] = useState('');
 
@@ -158,6 +173,45 @@ export default function Admin(props: Props) {
     setBloquearNome('');
     setBloquearMotivo('');
     setAviso(`Usuário ${bloquearNome.trim()} bloqueado. Dá para desfazer logo abaixo.`);
+  };
+
+
+  const statusEmpresaLocal = props.perfilEmpresarial ? statusValidacaoEmpresa(props.perfilEmpresarial) : null;
+  const empresaLocalPendente = statusEmpresaLocal === 'pendente';
+  const empresasPendentesBanco = props.empresasBanco.filter((e) => e.validacao.status === 'pendente');
+
+  const dadosEmpresaTexto = (empresa: Perfil['empresa'] | null) => {
+    if (!empresa) return <div className="lista-item-sub">Sem dados empresariais gravados — confira antes de aprovar.</div>;
+    const linhas = [
+      empresa.razaoSocial ? `Razão social: ${empresa.razaoSocial}` : '',
+      empresa.cnpj ? `CNPJ: ${empresa.cnpj}` : 'CNPJ: não informado',
+      `Segmento: ${empresa.segmento}`,
+      `Responsável: ${empresa.responsavel}${empresa.cargoResponsavel ? ` (${empresa.cargoResponsavel})` : ''}`,
+      empresa.registroProfissional ? `Responsável técnico: ${empresa.registroProfissional}` : '',
+      `Endereço: ${empresa.endereco}${empresa.numero ? `, ${empresa.numero}` : ''}${empresa.bairro ? ` · ${empresa.bairro}` : ''} — ${empresa.cidade}/${empresa.uf}${empresa.cep ? ` · CEP ${empresa.cep}` : ''}`,
+      `Contato: ${empresa.whatsapp} · ${empresa.email}${empresa.telefone ? ` · ${empresa.telefone}` : ''}`,
+      `Horários: ${empresa.horarios}`,
+      empresa.especialidades ? `Especialidades/serviços: ${empresa.especialidades}` : '',
+      empresa.acessibilidadeLocal?.length ? `Acessibilidade do local: ${empresa.acessibilidadeLocal.join('; ')}` : '',
+      empresa.site ? `Site: ${empresa.site}` : '',
+      `Descrição: ${empresa.descricao}`,
+    ].filter(Boolean);
+    return linhas.map((l) => (
+      <div key={l} className="lista-item-sub">{l}</div>
+    ));
+  };
+
+  const resolverEmpresaLocal = (decisao: 'aprovar' | 'rejeitar') => {
+    const msg = props.onResolverValidacaoEmpresa(decisao, motivoEmpresa);
+    if (msg) { setErro(msg); return; }
+    setErro(null);
+    setMotivoEmpresa('');
+    setAviso(decisao === 'aprovar' ? 'Empresa aprovada. O uso da rede está liberado para ela.' : 'Empresa rejeitada, com o motivo registrado.');
+  };
+
+  const resolverEmpresaBanco = async (empresa: EmpresaBanco, decisao: 'aprovar' | 'rejeitar') => {
+    const msg = await props.onResolverValidacaoBanco(empresa, decisao, motivosBanco[empresa.id] || '');
+    setAviso(msg);
   };
 
   // ---------- sem conta de admin: criação (primeiro acesso) ----------
@@ -352,9 +406,93 @@ export default function Admin(props: Props) {
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">{a.texto}</div>
               <div className="lista-item-sub">
-                {a.tipo === 'denuncia' ? 'Denúncia' : a.tipo === 'perseguicao' ? 'Perseguição' : 'Acesso'} · {dataHora(a.criadoEm)}{a.lido ? ' · lido' : ' · não lido'}
+                {a.tipo === 'denuncia' ? 'Denúncia' : a.tipo === 'perseguicao' ? 'Perseguição' : a.tipo === 'empresa' ? 'Empresa aguardando validação' : 'Acesso'} · {dataHora(a.criadoEm)}{a.lido ? ' · lido' : ' · não lido'}
               </div>
             </div>
+          </div>
+        ))}
+      </div>
+
+
+      <div className="card">
+        <h2>Empresas aguardando validação ({empresasPendentesBanco.length + (empresaLocalPendente ? 1 : 0)} pendentes)</h2>
+        <p className="card-sub">
+          Conta empresarial/clínica abre sem convite, mas só usa a rede depois que você, administrador,
+          confere a veracidade dos dados e aprova. Rejeitar exige motivo, para a empresa corrigir e reenviar.
+        </p>
+        <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={props.onAtualizarEmpresasBanco}>
+          Atualizar fila do banco
+        </button>
+        {props.erroEmpresasBanco && <div className="aviso" role="status">{props.erroEmpresasBanco}</div>}
+        {!props.perfilEmpresarial && props.empresasBanco.length === 0 && !props.erroEmpresasBanco && (
+          <p style={{ color: 'var(--muted)' }}>Nenhuma conta empresarial aguardando validação.</p>
+        )}
+        {props.perfilEmpresarial && (
+          <div className="lista-item" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">
+                🏥 {props.perfilEmpresarial.nome} ({props.perfilEmpresarial.usuario}) — neste aparelho
+                {statusEmpresaLocal === 'pendente' && ' · ⏳ Aguardando sua validação'}
+                {statusEmpresaLocal === 'aprovada' && ' · ✓ Aprovada — uso liberado'}
+                {statusEmpresaLocal === 'rejeitada' && ' · ✗ Rejeitada'}
+              </div>
+              {dadosEmpresaTexto(props.perfilEmpresarial.empresa)}
+              {props.perfilEmpresarial.validacaoEmpresa?.motivoRejeicao && (
+                <div className="lista-item-sub">Motivo da rejeição: {props.perfilEmpresarial.validacaoEmpresa.motivoRejeicao}</div>
+              )}
+            </div>
+            {statusEmpresaLocal === 'pendente' && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={motivoEmpresa}
+                  onChange={(e) => setMotivoEmpresa(e.target.value)}
+                  placeholder="Motivo (obrigatório para rejeitar)"
+                  aria-label="Motivo da rejeição da empresa deste aparelho"
+                  style={{ minWidth: 220, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
+                />
+                <button type="button" className="btn pequeno" onClick={() => resolverEmpresaLocal('aprovar')}>
+                  Aprovar — liberar uso
+                </button>
+                <button type="button" className="btn perigo pequeno" onClick={() => resolverEmpresaLocal('rejeitar')}>
+                  Rejeitar
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {props.empresasBanco.map((e) => (
+          <div key={e.id} className="lista-item" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">
+                🏥 {e.nome}{e.usuario ? ` (${e.usuario})` : ''} — no banco
+                {e.validacao.status === 'pendente' && ' · ⏳ Aguardando sua validação'}
+                {e.validacao.status === 'aprovada' && ' · ✓ Aprovada — uso liberado'}
+                {e.validacao.status === 'rejeitada' && ' · ✗ Rejeitada'}
+              </div>
+              {dadosEmpresaTexto(e.empresa)}
+              {e.validacao.motivoRejeicao && (
+                <div className="lista-item-sub">Motivo da rejeição: {e.validacao.motivoRejeicao}</div>
+              )}
+            </div>
+            {e.validacao.status === 'pendente' && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={motivosBanco[e.id] || ''}
+                  onChange={(ev) => setMotivosBanco((atual) => ({ ...atual, [e.id]: ev.target.value }))}
+                  placeholder="Motivo (obrigatório para rejeitar)"
+                  aria-label={`Motivo da rejeição de ${e.nome}`}
+                  style={{ minWidth: 220, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
+                />
+                <button type="button" className="btn pequeno" onClick={() => void resolverEmpresaBanco(e, 'aprovar')}>
+                  Aprovar — liberar uso
+                </button>
+                <button type="button" className="btn perigo pequeno" onClick={() => void resolverEmpresaBanco(e, 'rejeitar')}>
+                  Rejeitar
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>

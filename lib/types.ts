@@ -388,7 +388,7 @@ export interface Denuncia {
 // Alerta para o admin: denúncia, perseguição/hater ou acesso.
 export interface AlertaAdmin {
   id: string;
-  tipo: 'denuncia' | 'hater' | 'perseguicao' | 'acesso';
+  tipo: 'denuncia' | 'hater' | 'perseguicao' | 'acesso' | 'empresa';
   texto: string;
   lido: boolean;
   criadoEm: number;
@@ -445,6 +445,9 @@ export interface Perfil {
   whatsapp?: string;
   uf?: string;
   empresa?: import('./cadastro').DadosEmpresa;
+  // Validação do administrador (só empresarial): a conta abre
+  // aguardando; uso da rede só depois de aprovada.
+  validacaoEmpresa?: import('./cadastro').ValidacaoEmpresa;
   // Assuntos de interesse marcados pela pessoa (nomes de comunidades/
   // assuntos). O feed "Assuntos de interesse" mostra só posts desses.
   interesses: string[];

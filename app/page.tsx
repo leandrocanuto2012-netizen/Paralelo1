@@ -163,7 +163,22 @@ import {
 } from '../lib/lgpd';
 import { ativarLibras, desativarLibras } from '../lib/libras';
 import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
-import { buscarPostsBanco, publicarMomentoBanco, publicarPostBanco } from '../lib/banco';
+import {
+  buscarPostsBanco,
+  buscarValidacaoEmpresaBanco,
+  listarEmpresasBanco,
+  publicarMomentoBanco,
+  publicarPostBanco,
+  resolverValidacaoEmpresaBanco,
+  sincronizarPerfilBanco,
+} from '../lib/banco';
+import type { EmpresaBanco } from '../lib/banco';
+import {
+  empresaPodeUsarRede,
+  resolverValidacaoEmpresa,
+  statusValidacaoEmpresa,
+  validacaoAoSalvarPerfil,
+} from '../lib/cadastro';
 import type { StatusSupabase } from '../lib/supabase';
 import {
   anexarHashesConvite,
@@ -198,10 +213,11 @@ import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
 import Admin from '../components/Admin';
+import ContaBanco from '../components/ContaBanco';
 import Ferramentas from '../components/Ferramentas';
 import IconeRede from '../components/IconeRede';
 
-type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
+type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'aguardando-validacao' | 'app' | 'saida';
 type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
@@ -437,6 +453,10 @@ function App() {
   const [veredictoServidor, setVeredictoServidor] = useState<ResultadoValidacaoConvite | null>(null);
   // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
   const [adminViaPerfil, setAdminViaPerfil] = useState(false);
+  // Fila de validação empresarial gravada no banco (Admin).
+  const [empresasBanco, setEmpresasBanco] = useState<EmpresaBanco[]>([]);
+  const [erroEmpresasBanco, setErroEmpresasBanco] = useState<string | null>(null);
+  const [avisoValidacao, setAvisoValidacao] = useState<string | null>(null);
   // Retorno do login OAuth (aviso que aparece no topo do app).
   const [avisoLoginRede, setAvisoLoginRede] = useState<string | null>(null);
   const oauthProcessado = useRef(false);
@@ -595,6 +615,10 @@ function App() {
   const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
+  // Conta empresarial abre aguardando o administrador validar a
+  // veracidade: sem aprovação, não usa a rede (tela de aguardando).
+  const statusEmpresa = perfilExiste ? statusValidacaoEmpresa(perfil) : null;
+  const empresaBloqueada = perfilExiste && !empresaPodeUsarRede(perfil);
   const pontuacao: PontuacaoConvidador = useMemo(
     () => pontuacaoConvidador(convitesLink, carimbos),
     [convitesLink, carimbos],
@@ -617,8 +641,12 @@ function App() {
       setTela('criar-perfil');
       return;
     }
+    if (sessao === 'dentro' && empresaBloqueada) {
+      setTela('aguardando-validacao');
+      return;
+    }
     setTela(sessao === 'dentro' ? 'app' : 'login');
-  }, [hidratado, perfilExiste, telaParam, autorizacao]);
+  }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada]);
 
   // Aplica as preferências de acessibilidade no documento.
   // Sem autorização para gravar, nada é persistido (só aplicado na tela).
@@ -752,18 +780,40 @@ function App() {
     (p: Perfil) => {
       // Cadastro NOVO pessoal só salva com convite válido; o
       // EMPRESARIAL/clínica abre SEM convite (regra do Leandro,
-      // 2026-12-28), com o cadastro completo e exigente. Editar
-      // perfil de quem já está dentro continua normal.
+      // 2026-12-28), com o cadastro completo e exigente — mas nasce
+      // AGUARDANDO o administrador validar a veracidade dos dados;
+      // o uso da rede só é liberado depois da aprovação. Rejeitada
+      // que corrige volta para a fila; aprovada que troca
+      // CNPJ/razão social/registro é revalidada.
       if (!perfilExiste && !conviteAtivo && p.tipoConta !== 'empresarial') {
         setTela('criar-perfil');
         return;
       }
-      setPerfil(p);
+      const anterior = perfilExiste ? perfil : null;
+      const validacaoEmpresa = validacaoAoSalvarPerfil(anterior, p);
+      const novo: Perfil = { ...p, validacaoEmpresa };
+      const entrouNaFila =
+        validacaoEmpresa?.status === 'pendente' &&
+        (!anterior || statusValidacaoEmpresa(anterior) !== 'pendente' || anterior.tipoConta !== 'empresarial');
+      setPerfil(novo);
       setPerfilExiste(true);
-      persistir(CHAVES.perfil, p);
+      persistir(CHAVES.perfil, novo);
+      if (entrouNaFila) {
+        const novosAlertas = criarAlertaAdmin(
+          alertasAdmin,
+          'empresa',
+          `Conta empresarial aguardando validação: ${novo.nome} (${novo.usuario})${novo.empresa?.cnpj ? ` · CNPJ ${novo.empresa.cnpj}` : ''}. Confira a veracidade na área Admin e aprove ou rejeite.`,
+        );
+        setAlertasAdmin(novosAlertas);
+        persistir(CHAVES.alertasAdmin, novosAlertas);
+      }
+      // Envia o cadastro para a fila do banco quando já há conta no
+      // banco neste aparelho (sem conta no banco, fica só local e a
+      // tela de aguardando orienta a criar/entrar no banco).
+      void sincronizarPerfilBanco(novo).catch(() => undefined);
       setTela('login');
     },
-    [persistir, perfilExiste, conviteAtivo],
+    [persistir, perfilExiste, conviteAtivo, perfil, alertasAdmin],
   );
 
   const entrar = useCallback(
@@ -775,10 +825,12 @@ function App() {
       persistir(CHAVES.sessao, 'dentro');
       iniciarSessao(conta.usuario);
       setAba(ABA_ABERTURA);
-      setTela('app');
+      // Empresarial sem aprovação: conta aberta, uso aguardando o
+      // administrador liberar.
+      setTela(empresaBloqueada ? 'aguardando-validacao' : 'app');
       return null;
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao],
+    [contas, persistir, consentido, autorizado, iniciarSessao, empresaBloqueada],
   );
 
   const criarContaEEntrar = useCallback(
@@ -855,13 +907,13 @@ function App() {
         persistir(CHAVES.sessao, 'dentro');
         iniciarSessao(usuario.trim().toLowerCase());
         setAba(ABA_ABERTURA);
-        setTela('app');
+        setTela(empresaBloqueada ? 'aguardando-validacao' : 'app');
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui criar a conta.';
       }
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos, veredictoServidor, perfilExiste, perfil.tipoConta],
+    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos, veredictoServidor, perfilExiste, perfil.tipoConta, empresaBloqueada],
   );
 
   const entrarSemSenha = useCallback(() => {
@@ -876,8 +928,8 @@ function App() {
     persistir(CHAVES.sessao, 'dentro');
     iniciarSessao(usuarioLogado || perfil.usuario);
     setAba(ABA_ABERTURA);
-    setTela('app');
-  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario, perfilExiste]);
+    setTela(empresaBloqueada ? 'aguardando-validacao' : 'app');
+  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario, perfilExiste, empresaBloqueada]);
 
   const pedirSaida = useCallback(() => setTela('saida'), []);
 
@@ -1697,6 +1749,12 @@ function App() {
     irParaAba('inicio');
   }, [fotoColorida, persistir, irParaAba]);
 
+  // Guarda da validação empresarial: sem aprovação do administrador,
+  // a empresa não fica no app por nenhum caminho (link, voltar etc.).
+  useEffect(() => {
+    if (tela === 'app' && empresaBloqueada) setTela('aguardando-validacao');
+  }, [tela, empresaBloqueada]);
+
   // Guarda da aba Admin: usuário convencional nunca fica nela — se
   // cair aqui sem permissão (ex.: ?aba=admin na URL), volta ao Metaverso.
   useEffect(() => {
@@ -1896,9 +1954,77 @@ function App() {
     persistir(CHAVES.alertasAdmin, novos);
   }, [alertasAdmin, persistir]);
 
+  // ---------- Validação de conta empresarial (Admin) ----------
+  const resolverValidacaoEmpresaAcao = useCallback(
+    (decisao: 'aprovar' | 'rejeitar', motivo: string): string | null => {
+      if (!adminAutenticado) return 'Entre na área Admin para validar a empresa.';
+      if (perfil.tipoConta !== 'empresarial') return 'Não há conta empresarial neste aparelho.';
+      try {
+        const validacaoEmpresa = resolverValidacaoEmpresa(perfil.validacaoEmpresa, decisao, motivo);
+        const novo: Perfil = { ...perfil, validacaoEmpresa };
+        setPerfil(novo);
+        persistir(CHAVES.perfil, novo);
+        registrarAcessoAcao(adminConta?.usuario || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${novo.nome}`);
+        void sincronizarPerfilBanco(novo).catch(() => undefined);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui registrar a decisão.';
+      }
+    },
+    [adminAutenticado, perfil, persistir, registrarAcessoAcao, adminConta],
+  );
+
+  const atualizarEmpresasBancoAcao = useCallback(async () => {
+    const r = await listarEmpresasBanco();
+    setEmpresasBanco(r.empresas);
+    setErroEmpresasBanco(r.erro);
+  }, []);
+
+  const resolverValidacaoBancoAcao = useCallback(
+    async (empresa: EmpresaBanco, decisao: 'aprovar' | 'rejeitar', motivo: string): Promise<string> => {
+      if (!adminAutenticado) return 'Entre na área Admin para validar a empresa.';
+      const r = await resolverValidacaoEmpresaBanco(empresa, decisao, motivo);
+      if (r.ok) {
+        registrarAcessoAcao(adminConta?.usuario || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${empresa.nome} no banco`);
+        await atualizarEmpresasBancoAcao();
+      }
+      return r.mensagem;
+    },
+    [adminAutenticado, registrarAcessoAcao, adminConta, atualizarEmpresasBancoAcao],
+  );
+
+  // Tela de aguardando: envia o cadastro para a fila do banco e
+  // busca a decisão do administrador. Aprovada, libera o uso.
+  const atualizarValidacaoAcao = useCallback(async () => {
+    setAvisoValidacao('Enviando o cadastro e conferindo a decisão do administrador…');
+    await sincronizarPerfilBanco(perfil).catch(() => false);
+    const doBanco = await buscarValidacaoEmpresaBanco().catch(() => null);
+    if (!doBanco) {
+      setAvisoValidacao(
+        'Ainda não consegui ler a decisão no banco. Crie ou entre na conta do banco abaixo, com o e-mail da empresa, para o cadastro chegar à fila do administrador — depois toque em Atualizar de novo.',
+      );
+      return;
+    }
+    const novo: Perfil = { ...perfil, validacaoEmpresa: doBanco };
+    setPerfil(novo);
+    persistir(CHAVES.perfil, novo);
+    if (doBanco.status === 'aprovada') {
+      setAvisoValidacao('✓ Empresa aprovada pelo administrador. Uso da rede liberado!');
+      setTela('app');
+    } else if (doBanco.status === 'rejeitada') {
+      setAvisoValidacao(`✗ Empresa não aprovada.${doBanco.motivoRejeicao ? ` Motivo: ${doBanco.motivoRejeicao}` : ''} Corrija o cadastro e reenvie.`);
+    } else {
+      setAvisoValidacao('⏳ Cadastro na fila. Ainda aguardando o administrador conferir a veracidade dos dados e aprovar.');
+    }
+  }, [perfil, persistir]);
+
   // ---------- Conta do admin (só o Leandro) ----------
   const criarContaAdminAcao = useCallback(
     async (input: { usuario: string; senha: string; confirmar: string }): Promise<string | null> => {
+      // Empresa aguardando validação não cria a conta do admin neste
+      // aparelho: quem valida é o Leandro, não a própria empresa.
+      if (empresaBloqueada)
+        return 'A conta do administrador é só do Leandro. Empresa aguardando validação não cria acesso de admin — aguarde a aprovação.';
       try {
         const conta = await criarContaAdmin(adminConta, input);
         setAdminConta(conta);
@@ -1910,7 +2036,7 @@ function App() {
         return e instanceof Error ? e.message : 'Não consegui criar a conta do admin.';
       }
     },
-    [adminConta, persistir, registrarAcessoAcao],
+    [adminConta, persistir, registrarAcessoAcao, empresaBloqueada],
   );
 
   const loginAdminAcao = useCallback(
@@ -2318,6 +2444,12 @@ function App() {
             marcos={marcos}
             laudo={laudo}
             onResolverLaudo={resolverLaudoAcao}
+            perfilEmpresarial={perfil.tipoConta === 'empresarial' ? perfil : null}
+            onResolverValidacaoEmpresa={resolverValidacaoEmpresaAcao}
+            empresasBanco={empresasBanco}
+            erroEmpresasBanco={erroEmpresasBanco}
+            onAtualizarEmpresasBanco={() => void atualizarEmpresasBancoAcao()}
+            onResolverValidacaoBanco={resolverValidacaoBancoAcao}
             onCriarAdmin={criarContaAdminAcao}
             onLoginAdmin={loginAdminAcao}
             onSairAdmin={sairAdminAcao}
@@ -2358,6 +2490,7 @@ function App() {
     descricaoAcessibilidade, laudo, fotoColorida, convitesLink, carimbos, pontuacao, verificado,
     oauthConfig, salvarDescricaoAcao, anexarLaudoAcao, resolverLaudoAcao,
     criarConviteLinkAcao, revogarConviteLinkAcao, irAdminAcao, aoClicarCentro,
+    empresasBanco, erroEmpresasBanco, resolverValidacaoEmpresaAcao, atualizarEmpresasBancoAcao, resolverValidacaoBancoAcao,
   ]);
 
   // ---------- telas de primeiro acesso ----------
@@ -2393,12 +2526,14 @@ function App() {
               <div className="tela-logo">
                 <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
                 <h1 className="tela-titulo">Cadastro no ParaLelo</h1>
-                <p className="tela-sub">Conta pessoal é fechada, para proteger a comunidade. Empresa e clínica entram direto.</p>
+                <p className="tela-sub">Conta pessoal é fechada, para proteger a comunidade. Empresa e clínica abrem a conta sem convite e aguardam o administrador validar.</p>
               </div>
               <div className="aviso" role="alert">
                 <strong>Conta pessoal só abre com convite válido.</strong>{' '}
                 <strong>Conta empresarial/clínica não precisa de convite</strong> — o cadastro é
-                completo e exigente (CNPJ, razão social, responsável, acessibilidade do local).
+                completo e exigente (CNPJ, razão social, responsável, acessibilidade do local) e a
+                conta nasce aguardando o administrador validar a veracidade dos dados; o uso da
+                rede só é liberado depois da aprovação.
                 {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
                 {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
                 {conviteEstado === 'inexistente' && conviteToken && ' Este link de convite não é válido. Confira o link ou peça um convite novo.'}
@@ -2459,8 +2594,80 @@ function App() {
           conviteEstado={conviteEstado}
           contasProntas={hidratado}
           empresarialSemConvite={perfilExiste && perfil.tipoConta === 'empresarial'}
+          statusValidacaoEmpresa={statusEmpresa}
           onCriarEmpresarial={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}
         />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+      </>
+    );
+  }
+
+
+  if (tela === 'aguardando-validacao') {
+    const rejeitada = statusEmpresa === 'rejeitada';
+    return (
+      <>
+        <header className="header">
+          <div className="header-inner">
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
+            <span className="header-spacer" />
+            <AcessibilidadeBar config={config} onChange={setConfig} compacto />
+          </div>
+        </header>
+        <div className="tela-centro">
+          <div className="tela-card">
+            <div className="tela-logo">
+              <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
+              <h1 className="tela-titulo">{rejeitada ? 'Conta empresarial não aprovada' : 'Aguardando validação do administrador'}</h1>
+              <p className="tela-sub">
+                {perfil.nome} ({perfil.usuario})
+                {perfil.empresa?.cnpj ? ` · CNPJ ${perfil.empresa.cnpj}` : ''}
+              </p>
+            </div>
+            <div className="aviso" role="status">
+              {rejeitada ? (
+                <>
+                  ✗ <strong>O administrador não aprovou esta conta empresarial.</strong>
+                  {perfil.validacaoEmpresa?.motivoRejeicao ? <> Motivo: {perfil.validacaoEmpresa.motivoRejeicao}</> : null}
+                  {' '}Corrija o cadastro e salve para reenviar à validação. O uso da rede continua
+                  bloqueado até a aprovação.
+                </>
+              ) : (
+                <>
+                  ⏳ <strong>Sua conta empresarial foi aberta e está aguardando o administrador</strong>{' '}
+                  conferir a veracidade dos dados (CNPJ, razão social, responsável e registro
+                  profissional). O uso da rede só é liberado depois da aprovação — é assim que a
+                  comunidade sabe que a empresa é de verdade.
+                </>
+              )}
+            </div>
+            {avisoValidacao && <p className="card-sub" role="status">{avisoValidacao}</p>}
+            <button type="button" className="btn grande" onClick={() => void atualizarValidacaoAcao()}>
+              Atualizar — conferir decisão do administrador
+            </button>
+            <ContaBanco perfil={perfil} />
+            <p className="card-sub" style={{ marginTop: 12 }}>
+              Para o seu cadastro chegar à fila do administrador em outro aparelho, crie ou entre
+              na conta do banco acima com o e-mail da empresa e depois toque em Atualizar.
+            </p>
+            <button
+              type="button"
+              className="btn secundario grande"
+              style={{ marginTop: 12 }}
+              onClick={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}
+            >
+              {rejeitada ? 'Corrigir cadastro e reenviar' : 'Conferir / corrigir cadastro'}
+            </button>
+            <button
+              type="button"
+              className="btn secundario grande"
+              style={{ marginTop: 12 }}
+              onClick={() => { persistir(CHAVES.sessao, 'fora'); setTela('login'); }}
+            >
+              Sair
+            </button>
+          </div>
+        </div>
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );

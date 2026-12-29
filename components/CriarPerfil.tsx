@@ -246,10 +246,20 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
               Você está sem convite: a conta empresarial/clínica abre direto, com o cadastro
               completo e exigente abaixo (CNPJ, razão social, responsável e acessibilidade do
               local). Conta pessoal só com link de convite de quem já está no ParaLelo.
+              Atenção: a conta empresarial nasce aguardando o administrador validar a
+              veracidade dos dados — o uso da rede só é liberado depois da aprovação.
             </p>
           )}
         </div>
 
+        {tipoConta === 'empresarial' && (
+          <p className="ajuda" role="status">
+            🏥 Conta empresarial/clínica: depois de criar, ela fica aguardando o administrador
+            conferir a veracidade dos dados (CNPJ, razão social, responsável e registro).
+            Só com a aprovação o uso da rede é liberado. Se for rejeitada, você recebe o
+            motivo, corrige o cadastro e reenvia.
+          </p>
+        )}
         {Object.keys(erros).length > 0 && (
           <div className="erro" role="alert">
             Falta completar {Object.keys(erros).length} campo(s). Confira os avisos em cada campo — nada foi salvo ainda.
@@ -391,7 +401,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
           {foto && <img src={foto} alt="Pré-visualização da foto" style={{ marginTop: 10, borderRadius: 12, maxHeight: 180 }} />}
         </div>
         <button type="button" className="btn grande" onClick={salvar}>
-          {tipoConta === 'empresarial' ? 'Criar conta empresarial' : 'Salvar cadastro'}
+          {tipoConta === 'empresarial' ? 'Criar conta empresarial — aguardar validação do administrador' : 'Salvar cadastro'}
         </button>
       </div>
     </div>

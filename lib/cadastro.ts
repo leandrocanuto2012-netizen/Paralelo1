@@ -239,3 +239,85 @@ export function validarCadastroEmpresarial(d: DadosEmpresa & { usuario: string }
 export function cadastroCompleto(erros: ErrosCadastro): boolean {
   return Object.keys(erros).length === 0;
 }
+
+// ---------- Validação da conta empresarial pelo administrador ----------
+// Regra do Leandro (2026-12-28): a conta empresarial/clínica abre sem
+// convite, mas nasce AGUARDANDO o administrador (ele) validar a
+// veracidade dos dados. Só depois da aprovação o uso da rede é
+// liberado. Rejeitada, a empresa corrige o cadastro e reenvia.
+export type StatusValidacaoEmpresa = 'pendente' | 'aprovada' | 'rejeitada';
+
+export interface ValidacaoEmpresa {
+  status: StatusValidacaoEmpresa;
+  solicitadoEm: number;
+  resolvidoEm?: number;
+  motivoRejeicao?: string;
+}
+
+export function validacaoEmpresaInicial(agora = Date.now()): ValidacaoEmpresa {
+  return { status: 'pendente', solicitadoEm: agora };
+}
+
+// Perfil empresarial antigo, sem validação gravada, também aguarda:
+// nenhuma empresa usa a rede sem o administrador liberar.
+export function statusValidacaoEmpresa(perfil: {
+  tipoConta?: TipoConta;
+  validacaoEmpresa?: ValidacaoEmpresa;
+}): StatusValidacaoEmpresa | null {
+  if (perfil.tipoConta !== 'empresarial') return null;
+  return perfil.validacaoEmpresa?.status || 'pendente';
+}
+
+export function empresaPodeUsarRede(perfil: {
+  tipoConta?: TipoConta;
+  validacaoEmpresa?: ValidacaoEmpresa;
+}): boolean {
+  if (perfil.tipoConta !== 'empresarial') return true;
+  return statusValidacaoEmpresa(perfil) === 'aprovada';
+}
+
+export function resolverValidacaoEmpresa(
+  atual: ValidacaoEmpresa | undefined,
+  decisao: 'aprovar' | 'rejeitar',
+  motivo = '',
+  agora = Date.now(),
+): ValidacaoEmpresa {
+  const base = atual || validacaoEmpresaInicial(agora);
+  if (base.status !== 'pendente') throw new Error('Essa conta empresarial já foi resolvida pelo administrador.');
+  if (decisao === 'rejeitar' && motivo.trim().length < 5)
+    throw new Error('Escreva o motivo da rejeição para a empresa corrigir o cadastro.');
+  return decisao === 'aprovar'
+    ? { status: 'aprovada', solicitadoEm: base.solicitadoEm, resolvidoEm: agora }
+    : {
+        status: 'rejeitada',
+        solicitadoEm: base.solicitadoEm,
+        resolvidoEm: agora,
+        motivoRejeicao: motivo.trim(),
+      };
+}
+
+function dadosCriticosEmpresa(e?: DadosEmpresa): string {
+  if (!e) return '';
+  return [e.cnpj || '', e.razaoSocial || '', e.registroProfissional || '']
+    .map((v) => v.replace(/\D/g, '') || v.trim().toLowerCase())
+    .join('|');
+}
+
+// Ao salvar o perfil, decide a validação que fica gravada:
+// - empresarial nova (ou pessoal virando empresarial): pendente;
+// - rejeitada que corrigiu o cadastro: volta para a fila (pendente);
+// - aprovada que trocou CNPJ/razão social/registro: revalidar;
+// - nos outros casos, mantém a decisão que já existia.
+export function validacaoAoSalvarPerfil(
+  anterior: { tipoConta?: TipoConta; validacaoEmpresa?: ValidacaoEmpresa; empresa?: DadosEmpresa } | null,
+  novo: { tipoConta?: TipoConta; empresa?: DadosEmpresa },
+  agora = Date.now(),
+): ValidacaoEmpresa | undefined {
+  if (novo.tipoConta !== 'empresarial') return undefined;
+  if (!anterior || anterior.tipoConta !== 'empresarial') return validacaoEmpresaInicial(agora);
+  const atual = anterior.validacaoEmpresa || validacaoEmpresaInicial(agora);
+  if (atual.status === 'rejeitada') return validacaoEmpresaInicial(agora);
+  if (atual.status === 'aprovada' && dadosCriticosEmpresa(anterior.empresa) !== dadosCriticosEmpresa(novo.empresa))
+    return validacaoEmpresaInicial(agora);
+  return atual;
+}

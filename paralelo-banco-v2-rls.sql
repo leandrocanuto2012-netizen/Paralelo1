@@ -130,6 +130,74 @@ alter table public.profiles
 alter table public.profiles
   add column if not exists business_data jsonb;
 
+-- Validação da conta empresarial pelo administrador (Leandro): a
+-- conta abre aguardando ('pendente'); só 'aprovada' usa a rede.
+-- Quem decide é o administrador — a empresa não se aprova sozinha
+-- (trigger + política abaixo). Idempotente.
+alter table public.profiles
+  add column if not exists business_status text not null default 'pendente'
+  check (business_status in ('pendente','aprovada','rejeitada'));
+alter table public.profiles
+  add column if not exists business_validation jsonb;
+
+-- Administradores da rede no banco (só o Leandro). Depois de rodar
+-- este SQL e criar/entrar na conta do banco no app, inclua o seu
+-- usuário aqui pelo SQL Editor (troque o e-mail pelo seu):
+--   insert into public.admins (user_id)
+--   select id from auth.users where email = 'SEU-EMAIL-AQUI'
+--   on conflict (user_id) do nothing;
+create table if not exists public.admins (
+  user_id uuid primary key,
+  created_at timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+-- Sem política para authenticated/anon: ninguém lê nem escreve a
+-- lista de administradores pelo app; só service_role/SQL Editor.
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.admins a where a.user_id = (select auth.uid())
+  );
+$$;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated, service_role;
+
+-- A empresa não se aprova: insert empresarial nasce 'pendente' e
+-- mudar business_status/business_validation só o administrador
+-- (ou service_role, que não tem auth.uid()).
+create or replace function public.guard_business_validation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.uid()) is null or public.is_admin() then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if new.account_type = 'empresarial' and new.business_status <> 'pendente' then
+      raise exception 'validacao: conta empresarial nasce aguardando o administrador';
+    end if;
+  elsif new.business_status is distinct from old.business_status
+     or new.business_validation is distinct from old.business_validation then
+    raise exception 'validacao: só o administrador muda o status da conta empresarial';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_business_validation() from public, anon;
+drop trigger if exists trg_profiles_guard_business on public.profiles;
+create trigger trg_profiles_guard_business
+  before insert or update on public.profiles
+  for each row execute function public.guard_business_validation();
+
 create table if not exists public.memberships (
   community_id uuid not null references public.communities(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -342,6 +410,12 @@ create policy profiles_editar_proprio on public.profiles
   with check ((select auth.uid()) = id);
 create policy profiles_excluir_proprio on public.profiles
   for delete to authenticated using ((select auth.uid()) = id);
+-- Administrador (tabela admins) edita perfil alheio só para validar
+-- a conta empresarial (aprovar/rejeitar na fila do Admin).
+create policy profiles_editar_admin on public.profiles
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
 
 -- posts: logado lê; só o autor escreve/edita/apaga.
 create policy posts_leitura_autenticados on public.posts

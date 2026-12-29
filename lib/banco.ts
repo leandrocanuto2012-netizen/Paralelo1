@@ -7,6 +7,8 @@
 // toda função devolve o erro real do servidor para a tela mostrar.
 
 import type { Momento, Perfil, Post } from './types';
+import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
+import { statusValidacaoEmpresa } from './cadastro';
 
 export interface SessaoBanco {
   accessToken: string;
@@ -188,6 +190,53 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
   }
 }
 
+// Linha empresarial no banco, para a fila de validação do Admin.
+export interface EmpresaBanco {
+  id: string;
+  nome: string;
+  usuario: string | null;
+  empresa: DadosEmpresa | null;
+  validacao: ValidacaoEmpresa;
+  criadoEm: string | null;
+}
+
+function validacaoDeLinha(linha: Record<string, unknown>): ValidacaoEmpresa {
+  const bruta = (linha.business_validation || null) as ValidacaoEmpresa | null;
+  const dados = (linha.business_data || null) as (DadosEmpresa & { validacao?: ValidacaoEmpresa }) | null;
+  const status = (linha.business_status as StatusValidacaoEmpresa) || bruta?.status || dados?.validacao?.status || 'pendente';
+  return {
+    status,
+    solicitadoEm: bruta?.solicitadoEm || dados?.validacao?.solicitadoEm || 0,
+    resolvidoEm: bruta?.resolvidoEm || dados?.validacao?.resolvidoEm,
+    motivoRejeicao: bruta?.motivoRejeicao || dados?.validacao?.motivoRejeicao,
+  };
+}
+
+async function lerPropriaLinha(cfg: { url: string; chave: string }, sessao: SessaoBanco) {
+  try {
+    const resp = await fetch(
+      `${cfg.url}/rest/v1/profiles?id=eq.${sessao.usuarioId}&select=*`,
+      { headers: cabecalhos(cfg.chave, sessao.accessToken) },
+    );
+    if (!resp.ok) return null;
+    const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+    return Array.isArray(linhas) && linhas.length ? linhas[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+// Status de validação da própria conta empresarial no banco: é assim
+// que a aprovação do administrador (em outro aparelho) chega aqui.
+export async function buscarValidacaoEmpresaBanco(): Promise<ValidacaoEmpresa | null> {
+  const cfg = base();
+  const sessao = await sessaoBancoValida();
+  if (!cfg || !sessao) return null;
+  const linha = await lerPropriaLinha(cfg, sessao);
+  if (!linha || linha.account_type !== 'empresarial') return null;
+  return validacaoDeLinha(linha);
+}
+
 // Garante a linha do perfil no banco com id = usuário do Auth.
 // É esse id que liga posts/momentos ao dono (RLS por dono).
 export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
@@ -200,13 +249,31 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     handle: perfil.usuario || null,
     bio: perfil.bio || null,
   };
+  // Decisão do administrador já gravada no banco nunca é rebaixada
+  // por uma sincronização antiga deste aparelho.
+  let validacao = perfil.validacaoEmpresa;
+  if (perfil.tipoConta === 'empresarial') {
+    const linha = await lerPropriaLinha(cfg, sessao);
+    if (linha && linha.account_type === 'empresarial') {
+      const doBanco = validacaoDeLinha(linha);
+      if (doBanco.status !== 'pendente' && (!validacao || validacao.status === 'pendente')) validacao = doBanco;
+    }
+    if (!validacao) validacao = { status: statusValidacaoEmpresa(perfil) || 'pendente', solicitadoEm: Date.now() };
+  }
   // Dados empresariais públicos da conta (contato comercial, endereço,
   // horários, acessibilidade). A declaração de responsabilidade fica só
   // no aparelho: não é dado público nem precisa ir para o banco.
   const empresaPublica = perfil.empresa
-    ? { ...perfil.empresa, declaracaoResponsabilidade: undefined }
+    ? { ...perfil.empresa, declaracaoResponsabilidade: undefined, validacao }
     : null;
   const completo = {
+    ...basico,
+    account_type: perfil.tipoConta || 'pessoal',
+    business_data: empresaPublica,
+    business_status: perfil.tipoConta === 'empresarial' ? validacao?.status || 'pendente' : 'pendente',
+    business_validation: perfil.tipoConta === 'empresarial' ? validacao : null,
+  };
+  const semStatus = {
     ...basico,
     account_type: perfil.tipoConta || 'pessoal',
     business_data: empresaPublica,
@@ -223,10 +290,20 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   try {
     const resp = await enviar(completo);
     if (resp.ok) return true;
-    // Banco ainda sem as colunas account_type/business_data (SQL v2
-    // atualizado não rodado): grava o perfil básico em vez de falhar
-    // tudo. Quando o SQL rodar, a próxima sincronização leva a empresa.
     const texto = await resp.text().catch(() => '');
+    // Só o administrador muda o status no banco (trigger da v2): se a
+    // gravação do status foi recusada, grava o resto sem o status —
+    // a decisão que vale é a que já está no banco.
+    if (/validacao|business_status|business_validation|PGRST204|schema cache/i.test(texto)) {
+      const respSemStatus = await enviar(semStatus);
+      if (respSemStatus.ok) return true;
+      const texto2 = await respSemStatus.text().catch(() => '');
+      if (/account_type|business_data|PGRST204|schema cache/i.test(texto2)) {
+        const respBasico = await enviar(basico);
+        return respBasico.ok;
+      }
+      return false;
+    }
     if (/account_type|business_data|PGRST204|schema cache/i.test(texto)) {
       const respBasico = await enviar(basico);
       return respBasico.ok;
@@ -234,6 +311,111 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     return false;
   } catch {
     return false;
+  }
+}
+
+// Fila do administrador: contas empresariais gravadas no banco.
+// Exige login no banco; sem as colunas da v2, lê o status de dentro
+// de business_data. Erro real volta na mensagem — nada fingido.
+export async function listarEmpresasBanco(): Promise<{ empresas: EmpresaBanco[]; erro: string | null }> {
+  const cfg = base();
+  if (!cfg) return { empresas: [], erro: 'Banco não configurado neste ambiente.' };
+  const sessao = await sessaoBancoValida();
+  if (!sessao)
+    return { empresas: [], erro: 'Entre na conta do banco (Perfil → Banco do ParaLelo) para ver as empresas que aguardam validação.' };
+  const buscar = (select: string) =>
+    fetch(`${cfg.url}/rest/v1/profiles?account_type=eq.empresarial&select=${select}&order=created_at.asc`, {
+      headers: cabecalhos(cfg.chave, sessao.accessToken),
+    });
+  try {
+    let resp = await buscar('id,name,handle,business_data,business_status,business_validation,created_at');
+    if (!resp.ok) {
+      const texto = await resp.text().catch(() => '');
+      if (/business_status|business_validation|account_type|PGRST204|schema cache/i.test(texto)) {
+        resp = await buscar('id,name,handle,business_data,created_at');
+        if (!resp.ok)
+          return { empresas: [], erro: 'O banco ainda não tem as colunas da conta empresarial. Rode o SQL v2 no Supabase do ParaLelo.' };
+      } else {
+        return { empresas: [], erro: `O banco recusou a leitura das empresas (HTTP ${resp.status}).` };
+      }
+    }
+    const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+    if (!Array.isArray(linhas)) return { empresas: [], erro: 'O banco devolveu uma resposta inesperada.' };
+    return {
+      erro: null,
+      empresas: linhas.map((l) => ({
+        id: String(l.id),
+        nome: String(l.name || 'Empresa sem nome'),
+        usuario: (l.handle as string) || null,
+        empresa: (l.business_data as DadosEmpresa) || null,
+        validacao: validacaoDeLinha(l),
+        criadoEm: (l.created_at as string) || null,
+      })),
+    };
+  } catch {
+    return { empresas: [], erro: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+  }
+}
+
+// Decisão do administrador gravada no banco. Só grava de verdade se
+// a RLS reconhecer este usuário como administrador (tabela admins do
+// SQL v2); se recusar, a mensagem diz isso — sem sucesso fingido.
+export async function resolverValidacaoEmpresaBanco(
+  empresa: EmpresaBanco,
+  decisao: 'aprovar' | 'rejeitar',
+  motivo = '',
+): Promise<{ ok: boolean; mensagem: string }> {
+  const cfg = base();
+  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para validar empresas de outros aparelhos.' };
+  if (empresa.validacao.status !== 'pendente')
+    return { ok: false, mensagem: 'Essa conta empresarial já foi resolvida.' };
+  if (decisao === 'rejeitar' && motivo.trim().length < 5)
+    return { ok: false, mensagem: 'Escreva o motivo da rejeição para a empresa corrigir o cadastro.' };
+  const validacao: ValidacaoEmpresa =
+    decisao === 'aprovar'
+      ? { status: 'aprovada', solicitadoEm: empresa.validacao.solicitadoEm || Date.now(), resolvidoEm: Date.now() }
+      : {
+          status: 'rejeitada',
+          solicitadoEm: empresa.validacao.solicitadoEm || Date.now(),
+          resolvidoEm: Date.now(),
+          motivoRejeicao: motivo.trim(),
+        };
+  const corpo = {
+    business_status: validacao.status,
+    business_validation: validacao,
+    business_data: empresa.empresa ? { ...empresa.empresa, validacao } : { validacao },
+  };
+  try {
+    const resp = await fetch(`${cfg.url}/rest/v1/profiles?id=eq.${empresa.id}`, {
+      method: 'PATCH',
+      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
+      body: JSON.stringify(corpo),
+    });
+    if (!resp.ok) {
+      const texto = await resp.text().catch(() => '');
+      if (/business_status|business_validation|PGRST204|schema cache/i.test(texto))
+        return { ok: false, mensagem: 'O banco ainda não tem as colunas de validação. Rode o SQL v2 atualizado no Supabase do ParaLelo.' };
+      return { ok: false, mensagem: `O banco recusou a decisão (HTTP ${resp.status}). Confira se o seu usuário está na tabela admins do SQL v2.` };
+    }
+    const linhas = (await resp.json().catch(() => [])) as unknown[];
+    if (!Array.isArray(linhas) || linhas.length === 0)
+      return {
+        ok: false,
+        mensagem:
+          'O banco não gravou a decisão: este usuário não é reconhecido como administrador no banco. ' +
+          'Rode o SQL v2 e inclua o seu usuário na tabela admins (instrução no próprio SQL).',
+      };
+    return {
+      ok: true,
+      mensagem:
+        decisao === 'aprovar'
+          ? `Empresa ${empresa.nome} aprovada no banco. O uso da rede está liberado para ela.`
+          : `Empresa ${empresa.nome} rejeitada no banco, com o motivo registrado.`,
+    };
+  } catch {
+    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
   }
 }
 

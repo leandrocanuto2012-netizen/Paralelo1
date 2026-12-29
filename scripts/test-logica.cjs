@@ -471,19 +471,24 @@ test('cadastro: pessoal exige todos os campos com formato certo', () => {
   ok(cadastro.validarCadastroPessoal({ ...bom, uf: 'XX' }).uf, 'UF inválida não passa');
 });
 
-test('cadastro: empresarial/clínica exige empresa completa; CNPJ opcional conferido', () => {
+test('cadastro: empresarial/clínica exige empresa completa e exigente; CNPJ obrigatório conferido', () => {
   const boa = {
-    nome: 'Clínica Vida Nova', segmento: 'Clínica', cnpj: '', responsavel: 'Maria da Silva',
+    nome: 'Clínica Vida Nova', razaoSocial: 'Clínica Vida Nova Ltda', segmento: 'Clínica',
+    cnpj: '11.222.333/0001-81', responsavel: 'Maria da Silva', cargoResponsavel: 'sócia-diretora',
+    registroProfissional: 'CRM-PR 12345',
     usuario: 'clinica.vidanova', email: 'contato@vidanova.com.br', whatsapp: '41 98888-0000',
-    endereco: 'Rua das Flores, 123 — Centro', cidade: 'São José dos Pinhais', uf: 'PR',
+    cep: '83005-000', endereco: 'Rua das Flores', numero: '123', bairro: 'Centro',
+    cidade: 'São José dos Pinhais', uf: 'PR',
     descricao: 'Clínica de fisioterapia e reabilitação para todas as idades.',
-    horarios: 'Seg a Sex, 8h às 18h', site: '',
+    especialidades: 'fisioterapia, reabilitação',
+    acessibilidadeLocal: ['Entrada sem degraus / rampa', 'Banheiro acessível'],
+    horarios: 'Seg a Sex, 8h às 18h', site: '', declaracaoResponsabilidade: true,
   };
   eq(Object.keys(cadastro.validarCadastroEmpresarial(boa)).length, 0);
   ok(cadastro.cnpjValido('11.222.333/0001-81'), 'CNPJ válido passa');
   eq(cadastro.cnpjValido('11.222.333/0001-00'), false);
   ok(cadastro.validarCadastroEmpresarial({ ...boa, cnpj: '123' }).cnpj, 'CNPJ errado não passa');
-  eq(Object.keys(cadastro.validarCadastroEmpresarial({ ...boa, cnpj: '11.222.333/0001-81' })).length, 0);
+  ok(cadastro.validarCadastroEmpresarial({ ...boa, cnpj: '' }).cnpj, 'CNPJ vazio não passa');
   const semHorario = cadastro.validarCadastroEmpresarial({ ...boa, horarios: '' });
   ok(semHorario.horarios, 'clínica sem horários não passa');
   ok(cadastro.validarCadastroEmpresarial({ ...boa, site: 'vidanova' }).site, 'site sem https não passa');
@@ -869,6 +874,40 @@ test('login: pessoal só com convite; empresarial/clínica abre sem convite (202
   ok(!auth.podeCriarContaAgora({ totalContas: 1, conviteValido: false }), 'pessoal com conta existente, sem convite não cria');
   ok(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: false, empresarial: true }), 'empresarial sem convite abre');
   ok(auth.podeCriarContaAgora({ totalContas: 2, conviteValido: false, empresarial: true }), 'empresarial sem convite abre mesmo com contas no aparelho');
+});
+test('empresarial: abre aguardando o administrador validar; uso só aprovada (2026-12-28)', () => {
+  const nova = cadastro.validacaoAoSalvarPerfil(null, { tipoConta: 'empresarial' }, 1000);
+  eq(nova.status, 'pendente');
+  ok(!cadastro.empresaPodeUsarRede({ tipoConta: 'empresarial', validacaoEmpresa: nova }), 'pendente não usa a rede');
+  ok(!cadastro.empresaPodeUsarRede({ tipoConta: 'empresarial' }), 'empresarial antiga sem validação também aguarda');
+  ok(cadastro.empresaPodeUsarRede({ tipoConta: 'pessoal' }), 'pessoal usa normal');
+  const aprovada = cadastro.resolverValidacaoEmpresa(nova, 'aprovar', '', 2000);
+  eq(aprovada.status, 'aprovada');
+  ok(cadastro.empresaPodeUsarRede({ tipoConta: 'empresarial', validacaoEmpresa: aprovada }), 'aprovada usa a rede');
+  joga(() => cadastro.resolverValidacaoEmpresa(aprovada, 'aprovar'), 'já resolvida não resolve de novo');
+  joga(() => cadastro.resolverValidacaoEmpresa(nova, 'rejeitar', ''), 'rejeitar exige motivo');
+  const rejeitada = cadastro.resolverValidacaoEmpresa(nova, 'rejeitar', 'CNPJ não confere', 3000);
+  eq(rejeitada.motivoRejeicao, 'CNPJ não confere');
+  ok(!cadastro.empresaPodeUsarRede({ tipoConta: 'empresarial', validacaoEmpresa: rejeitada }), 'rejeitada não usa a rede');
+  const reenviada = cadastro.validacaoAoSalvarPerfil(
+    { tipoConta: 'empresarial', validacaoEmpresa: rejeitada, empresa: { cnpj: '11.222.333/0001-81' } },
+    { tipoConta: 'empresarial', empresa: { cnpj: '11.222.333/0001-81' } },
+    4000,
+  );
+  eq(reenviada.status, 'pendente', 'rejeitada corrigida volta para a fila');
+  const mantida = cadastro.validacaoAoSalvarPerfil(
+    { tipoConta: 'empresarial', validacaoEmpresa: aprovada, empresa: { cnpj: '11.222.333/0001-81', razaoSocial: 'Clinica X Ltda' } },
+    { tipoConta: 'empresarial', empresa: { cnpj: '11.222.333/0001-81', razaoSocial: 'Clinica X Ltda' } },
+    5000,
+  );
+  eq(mantida.status, 'aprovada', 'aprovada editando sem trocar dado crítico mantém');
+  const revalidar = cadastro.validacaoAoSalvarPerfil(
+    { tipoConta: 'empresarial', validacaoEmpresa: aprovada, empresa: { cnpj: '11.222.333/0001-81', razaoSocial: 'Clinica X Ltda' } },
+    { tipoConta: 'empresarial', empresa: { cnpj: '04.252.011/0001-10', razaoSocial: 'Clinica X Ltda' } },
+    6000,
+  );
+  eq(revalidar.status, 'pendente', 'aprovada trocando CNPJ volta para validação');
+  eq(cadastro.validacaoAoSalvarPerfil(null, { tipoConta: 'pessoal' }), undefined, 'pessoal sem validação empresarial');
 });
 test('login: aba inicial — entrar quando já há contas, criar quando não há ou com convite (erro de logon 2026-12-07)', () => {
   eq(auth.abaInicialLogin({ convite: false, contasProntas: false, totalContas: 0 }), 'entrar');

@@ -8,7 +8,7 @@ import type { PontuacaoConvidador } from '../lib/store';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
 import ContaBanco from './ContaBanco';
-import { validarCadastroEmpresarial } from '../lib/cadastro';
+import { statusValidacaoEmpresa, validarCadastroEmpresarial } from '../lib/cadastro';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
   { valor: 'publico', rotulo: 'Público (todo mundo)' },
@@ -259,7 +259,10 @@ export default function Perfil({
           <div style={{ flex: 1 }}>
             <h2 style={{ fontSize: '1.5rem' }}>
               {perfil.nome} {verificado && <span className="selo-verificado">✓ Verificado</span>}{' '}
-              {perfil.tipoConta === 'empresarial' && <span className="selo-verificado">🏥 Conta empresarial</span>}
+              {perfil.tipoConta === 'empresarial' && <span className="selo-verificado">🏥 Conta empresarial</span>}{' '}
+              {statusValidacaoEmpresa(perfil) === 'aprovada' && <span className="selo-verificado">✓ Empresa validada pelo administrador</span>}
+              {statusValidacaoEmpresa(perfil) === 'pendente' && <span className="selo-verificado">⏳ Aguardando validação do administrador</span>}
+              {statusValidacaoEmpresa(perfil) === 'rejeitada' && <span className="selo-verificado">✗ Empresa não aprovada</span>}
             </h2>
             <p style={{ color: 'var(--muted)' }}>{perfil.usuario} · {perfil.cidade}</p>
           </div>
@@ -290,6 +293,15 @@ export default function Perfil({
             <br />Responsável: {perfil.empresa.responsavel}
             {perfil.empresa.cargoResponsavel ? <> ({perfil.empresa.cargoResponsavel})</> : null}
             {perfil.empresa.registroProfissional ? <><br />Responsável técnico: {perfil.empresa.registroProfissional}</> : null}
+            {statusValidacaoEmpresa(perfil) === 'pendente' && (
+              <><br /><strong>⏳ Aguardando validação do administrador:</strong> ele confere a veracidade dos dados (CNPJ, razão social, responsável e registro). O uso da rede só é liberado depois da aprovação.</>
+            )}
+            {statusValidacaoEmpresa(perfil) === 'aprovada' && (
+              <><br /><strong>✓ Validada pelo administrador:</strong> uso da rede liberado.</>
+            )}
+            {statusValidacaoEmpresa(perfil) === 'rejeitada' && (
+              <><br /><strong>✗ Não aprovada pelo administrador.</strong>{perfil.validacaoEmpresa?.motivoRejeicao ? ` Motivo: ${perfil.validacaoEmpresa.motivoRejeicao}` : ''} Corrija o cadastro e salve para reenviar à validação.</>
+            )}
             {Object.keys(errosEmpresa).length > 0 && (
               <><br /><strong>Cadastro empresarial incompleto:</strong> faltam {Object.keys(errosEmpresa).length} item(ns) do cadastro exigente. Complete no cadastro para a conta ficar regular.</>
             )}
