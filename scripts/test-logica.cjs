@@ -276,6 +276,29 @@ test('mentor: sem nome ou sem área não cadastra', () => {
   joga(() => store.definirMentor({ nome: 'Ana', area: ' ' }));
 });
 
+// ---------- Saúde abaixo de Médicos ----------
+test('saude: farmácias/terapias/receituário/dicas começam vazias e guardam só o que a pessoa escreve', () => {
+  let f = store.adicionarRegistroSaude('farmacias', [], { titulo: 'Farmácia do bairro', detalhe: 'Centro', contato: '41 99999-0000' });
+  eq(f.length, 1);
+  eq(f[0].titulo, 'Farmácia do bairro');
+  f = store.removerRegistroSaude(f, f[0].id);
+  eq(f.length, 0);
+  const t = store.adicionarRegistroSaude('terapias', [], { titulo: 'Ana', detalhe: 'Fisioterapia' });
+  eq(t[0].detalhe, 'Fisioterapia');
+  eq(t[0].contato, undefined);
+  const r = store.adicionarRegistroSaude('receituario', [], { titulo: 'Remédio da receita', detalhe: '1 comprimido de manhã' });
+  eq(r.length, 1);
+  const d = store.adicionarRegistroSaude('dicas', [], { titulo: 'Caminhar depois do almoço', detalhe: 'Dra. Carla' });
+  eq(d.length, 1);
+  // Vazio/erro: sem título ou sem detalhe não guarda nada, em nenhuma área.
+  for (const area of ['farmacias', 'terapias', 'receituario', 'dicas']) {
+    joga(() => store.adicionarRegistroSaude(area, [], { titulo: ' ', detalhe: 'x' }));
+    joga(() => store.adicionarRegistroSaude(area, [], { titulo: 'x', detalhe: ' ' }));
+  }
+  // Chaves próprias: apagar dados leva as quatro listas junto.
+  ok(store.CHAVES.farmacias && store.CHAVES.terapias && store.CHAVES.receituario && store.CHAVES.dicas, 'chaves de saúde existem');
+});
+
 // ---------- ParaFala: comandos ----------
 test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o post', () => {
   eq(comandos.interpretarComando('ir para fóruns').acao, 'ir-aba');
@@ -283,6 +306,11 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
   eq(comandos.interpretarComando('ir para amigos').aba, 'amigos');
   eq(comandos.interpretarComando('ir para novidades').aba, 'novidades');
   eq(comandos.interpretarComando('o que mudou').aba, 'novidades');
+  eq(comandos.interpretarComando('ir para farmácias').aba, 'farmacias');
+  eq(comandos.interpretarComando('ir para terapias').aba, 'terapias');
+  eq(comandos.interpretarComando('ir para receituário').aba, 'receituario');
+  eq(comandos.interpretarComando('ir para dicas personalizadas').aba, 'dicas');
+  eq(comandos.interpretarComando('ir para médicos').aba, 'medicos');
   eq(comandos.interpretarComando('ir para metaverso').aba, 'metaverso');
   eq(comandos.interpretarComando('ir para admin').aba, 'admin');
   eq(comandos.interpretarComando('ler a tela').acao, 'ler-tela');
@@ -295,13 +323,17 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
 
 // ---------- ParaTela: descrições ----------
 test('paratela: cada aba tem descrição com título e números reais', () => {
-  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
+  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, farmacias: 2, terapias: 1, receituario: 3, dicas: 1, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
   ok(telas.descricaoDaAba('inicio', d).includes('3 posts'), 'início cita 3 posts');
   ok(telas.descricaoDaAba('amigos', d).includes('1 amigos'), 'amigos cita 1 amigo');
   ok(telas.descricaoDaAba('mentor', d).includes('Seu Antônio'), 'mentor cita o nome');
   ok(telas.descricaoDaAba('metaverso', d).includes('2 conectadas'), 'metaverso cita redes conectadas');
   ok(telas.descricaoDaAba('admin', d).includes('Admin'), 'admin descreve o painel');
   ok(telas.descricaoDaAba('novidades', d).includes('Novidades'), 'novidades descreve a órbita');
+  ok(telas.descricaoDaAba('farmacias', d).includes('2 farmácias'), 'farmácias cita a lista');
+  ok(telas.descricaoDaAba('terapias', d).includes('Terapias'), 'terapias descreve a tela');
+  ok(telas.descricaoDaAba('receituario', d).includes('não substitui'), 'receituário avisa que não substitui o médico');
+  ok(telas.descricaoDaAba('dicas', d).includes('não cria dica médica'), 'dicas avisa que o app não cria dica');
 });
 
 // ---------- Novidades (órbita) ----------

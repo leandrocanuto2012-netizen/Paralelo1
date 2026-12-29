@@ -24,6 +24,7 @@ import type {
   LinkExterno,
   MarcoUsuarios,
   Medico,
+  RegistroSaude,
   Mentor,
   ModoAcesso,
   Momento,
@@ -48,6 +49,7 @@ import {
   adicionarFamiliar,
   adicionarLinkExterno,
   adicionarMedico,
+  adicionarRegistroSaude,
   adicionarOrientacaoMentor,
   adicionarServicoLink,
   agendarEncontroAmigo,
@@ -105,6 +107,7 @@ import {
   removerAmigo,
   removerFamiliar,
   removerMedico,
+  removerRegistroSaude,
   removerOrientacaoMentor,
   resolverDenuncia,
   resolverLaudo,
@@ -115,7 +118,7 @@ import {
   validarDescricaoAcessibilidade,
   TEXTO_MARCO_USUARIOS,
 } from '../lib/store';
-import type { EstadoAmizade, EstadoConvite, PontuacaoConvidador } from '../lib/store';
+import type { AreaSaude, EstadoAmizade, EstadoConvite, PontuacaoConvidador } from '../lib/store';
 import { abaAdminVisivel, criarConta, criarContaAdmin, podeCriarContaAgora, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
 import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../lib/voz';
 import { interpretarComando } from '../lib/comandos';
@@ -170,6 +173,7 @@ import PerfilAba from '../components/Perfil';
 import Amigos from '../components/Amigos';
 import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
+import { DicasPersonalizadas, Farmacias, Receituario, Terapias } from '../components/Saude';
 import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
@@ -177,7 +181,7 @@ import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -234,6 +238,34 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Médicos',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></svg>
+    ),
+  },
+  {
+    id: 'farmacias',
+    nome: 'Farmácias',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m10.5 3.5 10 10a4.24 4.24 0 0 1-6 6l-10-10a4.24 4.24 0 0 1 6-6z" /><path d="m8.5 8.5 7 7" /></svg>
+    ),
+  },
+  {
+    id: 'terapias',
+    nome: 'Terapias',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.5-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.5 12c-2 4.4-9.5 9-9.5 9z" /></svg>
+    ),
+  },
+  {
+    id: 'receituario',
+    nome: 'Receituário',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 2h9l5 5v15H6z" /><path d="M14 2v6h6M9 13h6M9 17h6" /></svg>
+    ),
+  },
+  {
+    id: 'dicas',
+    nome: 'Dicas personalizadas',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z" /></svg>
     ),
   },
   {
@@ -314,6 +346,10 @@ function App() {
   const [amigos, setAmigos] = useState<Amigo[]>([]);
   const [familiares, setFamiliares] = useState<Familiar[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
+  const [farmacias, setFarmacias] = useState<RegistroSaude[]>([]);
+  const [terapias, setTerapias] = useState<RegistroSaude[]>([]);
+  const [receituario, setReceituario] = useState<RegistroSaude[]>([]);
+  const [dicas, setDicas] = useState<RegistroSaude[]>([]);
   const [mentor, setMentor] = useState<Mentor | null>(null);
   const [orientacoesMentor, setOrientacoesMentor] = useState<OrientacaoMentor[]>([]);
   const [contas, setContas] = useState<Conta[]>([]);
@@ -404,6 +440,10 @@ function App() {
     setAmigos(lerJson<Amigo[]>(CHAVES.amigos, []));
     setFamiliares(lerJson<Familiar[]>(CHAVES.familiares, []));
     setMedicos(lerJson<Medico[]>(CHAVES.medicos, []));
+    setFarmacias(lerJson<RegistroSaude[]>(CHAVES.farmacias, []));
+    setTerapias(lerJson<RegistroSaude[]>(CHAVES.terapias, []));
+    setReceituario(lerJson<RegistroSaude[]>(CHAVES.receituario, []));
+    setDicas(lerJson<RegistroSaude[]>(CHAVES.dicas, []));
     setMentor(lerJson<Mentor | null>(CHAVES.mentor, null));
     setOrientacoesMentor(lerJson<OrientacaoMentor[]>(CHAVES.orientacoesMentor, []));
     setContas(lerJson<Conta[]>(CHAVES.contas, []));
@@ -1342,6 +1382,43 @@ function App() {
     [medicos, persistir],
   );
 
+  // Saúde abaixo de Médicos: Farmácias, Terapias, Receituário e Dicas.
+  const listasSaude: Record<AreaSaude, { itens: RegistroSaude[]; aplicar: (novos: RegistroSaude[]) => void; chave: string }> = {
+    farmacias: { itens: farmacias, aplicar: setFarmacias, chave: CHAVES.farmacias },
+    terapias: { itens: terapias, aplicar: setTerapias, chave: CHAVES.terapias },
+    receituario: { itens: receituario, aplicar: setReceituario, chave: CHAVES.receituario },
+    dicas: { itens: dicas, aplicar: setDicas, chave: CHAVES.dicas },
+  };
+
+  const adicionarSaudeAcao = useCallback(
+    (area: AreaSaude) =>
+      (input: { titulo: string; detalhe: string; contato?: string }): string | null => {
+        try {
+          const { itens, aplicar, chave } = listasSaude[area];
+          const novos = adicionarRegistroSaude(area, itens, input);
+          aplicar(novos);
+          persistir(chave, novos);
+          return null;
+        } catch (e) {
+          return e instanceof Error ? e.message : 'Não consegui adicionar.';
+        }
+      },
+    // listasSaude é montado a cada render com os estados atuais.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [farmacias, terapias, receituario, dicas, persistir],
+  );
+
+  const removerSaudeAcao = useCallback(
+    (area: AreaSaude) => (id: string) => {
+      const { itens, aplicar, chave } = listasSaude[area];
+      const novos = removerRegistroSaude(itens, id);
+      aplicar(novos);
+      persistir(chave, novos);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [farmacias, terapias, receituario, dicas, persistir],
+  );
+
   const definirMentorAcao = useCallback(
     (input: { nome: string; area: string }): string | null => {
       try {
@@ -1686,12 +1763,16 @@ function App() {
         amigos: amigos.length,
         familiares: familiares.length,
         medicos: medicos.length,
+        farmacias: farmacias.length,
+        terapias: terapias.length,
+        receituario: receituario.length,
+        dicas: dicas.length,
         mentor: mentor?.nome || null,
         salvos: posts.filter((p) => p.salvo).length,
         comunidades: COMUNIDADES.length,
         redesConectadas: redesDoMetaverso(conexoes).filter((p) => p.conectado).length,
       }),
-    [aba, posts, topicos, amigos, familiares, medicos, mentor, conexoes, externos],
+    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, mentor, conexoes, externos],
   );
 
   // Executa o comando de voz do ParaFala. A resposta falada é a voz de
@@ -1918,6 +1999,14 @@ function App() {
         );
       case 'medicos':
         return <Medicos medicos={medicos} config={config} onAdicionar={adicionarMedicoAcao} onRemover={removerMedicoAcao} />;
+      case 'farmacias':
+        return <Farmacias itens={farmacias} config={config} onAdicionar={adicionarSaudeAcao('farmacias')} onRemover={removerSaudeAcao('farmacias')} />;
+      case 'terapias':
+        return <Terapias itens={terapias} config={config} onAdicionar={adicionarSaudeAcao('terapias')} onRemover={removerSaudeAcao('terapias')} />;
+      case 'receituario':
+        return <Receituario itens={receituario} config={config} onAdicionar={adicionarSaudeAcao('receituario')} onRemover={removerSaudeAcao('receituario')} />;
+      case 'dicas':
+        return <DicasPersonalizadas itens={dicas} config={config} onAdicionar={adicionarSaudeAcao('dicas')} onRemover={removerSaudeAcao('dicas')} />;
       case 'mentor':
         return (
           <MentorAba

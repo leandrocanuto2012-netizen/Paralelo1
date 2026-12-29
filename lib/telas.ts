@@ -11,6 +11,10 @@ export interface DadosTela {
   amigos: number;
   familiares: number;
   medicos: number;
+  farmacias: number;
+  terapias: number;
+  receituario: number;
+  dicas: number;
   mentor: string | null;
   salvos: number;
   comunidades: number;
@@ -35,6 +39,14 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
       return `Você está em Família. Tem ${d.familiares} familiares na lista. Botões: adicionar familiar com nome e parentesco e remover.`;
     case 'medicos':
       return `Você está em Médicos e Profissionais. Tem ${d.medicos} médicos ou profissionais na lista. Botões: adicionar com nome, especialidade e contato, e remover.`;
+    case 'farmacias':
+      return `Você está em Farmácias. Tem ${d.farmacias} farmácias na lista. Botões: adicionar com nome, endereço e telefone, ouvir e remover.`;
+    case 'terapias':
+      return `Você está em Terapias. Tem ${d.terapias} terapias na lista. Botões: adicionar com nome, tipo de terapia e contato, ouvir e remover.`;
+    case 'receituario':
+      return `Você está no Receituário. Tem ${d.receituario} remédios da sua receita guardados. Botões: adicionar copiando a receita, ouvir e remover. Atenção: o receituário não substitui a orientação do médico nem do farmacêutico.`;
+    case 'dicas':
+      return `Você está em Dicas personalizadas. Tem ${d.dicas} dicas guardadas. Botões: adicionar a dica que um profissional deu para você, ouvir e remover. O ParaLelo não cria dica médica.`;
     case 'mentor':
       return d.mentor
         ? `Você está em Mentor. Seu mentor é ${d.mentor}. Botões: guardar orientação, ouvir e remover.`

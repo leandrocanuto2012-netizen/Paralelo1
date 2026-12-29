@@ -133,9 +133,13 @@ export interface ServicoLink {
 
 // Abas do app (ordem do menu): as 7 originais + Amigos, Família,
 // Médicos, Mentor e Metaverso. (Encontros removida em 28/12/2026.)
+// Logo abaixo de Médicos ficam Farmácias, Terapias, Receituário e
+// Dicas personalizadas (pedido do Leandro em 28/12/2026).
 export type AbaId =
   | 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes'
-  | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso'
+  | 'amigos' | 'familia' | 'medicos'
+  | 'farmacias' | 'terapias' | 'receituario' | 'dicas'
+  | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 export const NOMES_ABAS: Record<AbaId, string> = {
@@ -147,6 +151,10 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   amigos: 'Amigos',
   familia: 'Família',
   medicos: 'Médicos',
+  farmacias: 'Farmácias',
+  terapias: 'Terapias',
+  receituario: 'Receituário',
+  dicas: 'Dicas personalizadas',
   mentor: 'Mentor',
   metaverso: 'Metaverso',
   servicos: 'Banco & Gov',
@@ -216,6 +224,18 @@ export interface Medico {
   id: string;
   nome: string;
   especialidade: string; // especialidade médica ou profissão
+  contato?: string; // telefone ou outro contato (texto livre)
+  criadoEm: number;
+}
+
+// Registro de saúde guardado pela própria pessoa (Farmácias, Terapias,
+// Receituário e Dicas personalizadas): começa vazio, nada inventado —
+// só entra o que a pessoa escrever (a farmácia dela, a terapia dela,
+// o remédio da receita dela, a dica que o profissional deu para ela).
+export interface RegistroSaude {
+  id: string;
+  titulo: string; // nome da farmácia/terapia/remédio ou a dica
+  detalhe: string; // endereço, tipo, horário da receita, quem indicou…
   contato?: string; // telefone ou outro contato (texto livre)
   criadoEm: number;
 }

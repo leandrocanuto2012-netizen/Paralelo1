@@ -16,7 +16,7 @@ export type AcaoComando =
   | { acao: 'desconhecido'; texto: string; resposta: string };
 
 export const TEXTO_AJUDA =
-  'Posso te levar para qualquer aba: diga ir para novidades, fóruns, amigos, família, médicos, mentor, metaverso, redes ou perfil. ' +
+  'Posso te levar para qualquer aba: diga ir para novidades, fóruns, amigos, família, médicos, farmácias, terapias, receituário, dicas, mentor, metaverso, redes ou perfil. ' +
   'Diga ler tela para eu descrever a tela, ler post para ouvir o primeiro post do feed, ou parar para eu ficar em silêncio.';
 
 function normalizar(frase: string): string {
@@ -38,6 +38,10 @@ const ABAS_POR_PALAVRA: { palavras: string[]; aba: AbaId }[] = [
   { palavras: ['amigos', 'amigo'], aba: 'amigos' },
   { palavras: ['familia', 'familiares'], aba: 'familia' },
   { palavras: ['medicos', 'medico', 'profissionais', 'profissional', 'doutor', 'doutora'], aba: 'medicos' },
+  { palavras: ['farmacias', 'farmacia'], aba: 'farmacias' },
+  { palavras: ['terapias', 'terapia', 'fisioterapia', 'fisioterapeuta'], aba: 'terapias' },
+  { palavras: ['receituario', 'receita', 'receitas', 'meus remedios'], aba: 'receituario' },
+  { palavras: ['dicas personalizadas', 'dicas', 'dica'], aba: 'dicas' },
   { palavras: ['mentor', 'mentoria'], aba: 'mentor' },
   { palavras: ['metaverso', 'planetas', 'sistema solar'], aba: 'metaverso' },
   { palavras: ['banco', 'gov', 'governo', 'servicos'], aba: 'servicos' },

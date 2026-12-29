@@ -16,6 +16,18 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'saude-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Farmácias, Terapias, Receituário e Dicas',
+    texto:
+      'Logo abaixo de Médicos, chegaram quatro telas novas de saúde. ' +
+      'Em Farmácias e Terapias, você guarda quem acompanha você. ' +
+      'No Receituário, os remédios da sua receita, do jeito que o médico escreveu. ' +
+      'E em Dicas personalizadas, as dicas que os profissionais deram para você. ' +
+      'Tudo começa vazio: só entra o que você escrever.',
+    planeta: 'Saúde',
+  },
+  {
     id: 'novidades-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Chegou a tela de Novidades',

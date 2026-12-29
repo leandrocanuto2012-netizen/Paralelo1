@@ -32,6 +32,7 @@ import {
   Privacidade,
   Reacao,
   RegistroAcesso,
+  RegistroSaude,
   RespostaForum,
   ServicoLink,
   Topico,
@@ -72,6 +73,10 @@ export const CHAVES = {
   filtroFeed: 'paralelo-filtro-feed-v1',
   familiares: 'paralelo-familiares-v1',
   medicos: 'paralelo-medicos-v1',
+  farmacias: 'paralelo-farmacias-v1',
+  terapias: 'paralelo-terapias-v1',
+  receituario: 'paralelo-receituario-v1',
+  dicas: 'paralelo-dicas-v1',
   mentor: 'paralelo-mentor-v1',
   orientacoesMentor: 'paralelo-orientacoes-mentor-v1',
   descricaoAcessibilidade: 'paralelo-descricao-acessibilidade-v1',
@@ -714,6 +719,54 @@ export function adicionarMedico(
 
 export function removerMedico(medicos: Medico[], id: string): Medico[] {
   return medicos.filter((m) => m.id !== id);
+}
+
+// ---------- Saúde abaixo de Médicos: Farmácias, Terapias,
+// Receituário e Dicas personalizadas ----------
+// As quatro listas começam vazias e só guardam o que a própria pessoa
+// escrever. Nada é inventado e nenhuma delas dá orientação médica:
+// o Receituário guarda a receita que o médico já deu e as Dicas
+// guardam a dica que um profissional já deu para aquela pessoa.
+export type AreaSaude = 'farmacias' | 'terapias' | 'receituario' | 'dicas';
+
+const ERROS_SAUDE: Record<AreaSaude, { titulo: string; detalhe: string }> = {
+  farmacias: {
+    titulo: 'Escreva o nome da farmácia.',
+    detalhe: 'Informe o endereço ou o bairro da farmácia.',
+  },
+  terapias: {
+    titulo: 'Escreva o nome da terapia ou do profissional.',
+    detalhe: 'Informe o tipo de terapia (ex.: Fisioterapia, Psicologia).',
+  },
+  receituario: {
+    titulo: 'Escreva o nome do remédio como está na receita.',
+    detalhe: 'Informe como tomar, do jeito que o médico escreveu na receita (ex.: 1 comprimido de manhã).',
+  },
+  dicas: {
+    titulo: 'Escreva a dica que você recebeu.',
+    detalhe: 'Informe quem deu a dica (ex.: Dra. Carla, fisioterapeuta).',
+  },
+};
+
+export function adicionarRegistroSaude(
+  area: AreaSaude,
+  lista: RegistroSaude[],
+  input: { titulo: string; detalhe: string; contato?: string },
+): RegistroSaude[] {
+  if (!input.titulo.trim()) throw new Error(ERROS_SAUDE[area].titulo);
+  if (!input.detalhe.trim()) throw new Error(ERROS_SAUDE[area].detalhe);
+  const registro: RegistroSaude = {
+    id: novoId(),
+    titulo: input.titulo.trim(),
+    detalhe: input.detalhe.trim(),
+    contato: input.contato?.trim() || undefined,
+    criadoEm: Date.now(),
+  };
+  return [...lista, registro];
+}
+
+export function removerRegistroSaude(lista: RegistroSaude[], id: string): RegistroSaude[] {
+  return lista.filter((r) => r.id !== id);
 }
 
 // ---------- Mentor ----------
