@@ -175,13 +175,14 @@ export function precisaTrocarSenhaAdmin(conta: ContaAdmin, agora = Date.now()): 
 }
 
 // ---------- Regras da tela de login (erro de logon, 2026-12-07) ----------
-// Criar conta exige convite válido, EXCETO a primeira conta do aparelho.
-// Sem essa exceção, a primeira conta nunca poderia ser criada (não há
-// conta inicial no app) e o login com usuário+senha ficava impossível:
-// quem tentava entrar caía em "Usuário ou senha incorretos" sem ter
-// como criar a conta. Depois da primeira, o portão de convite vale.
+// Criar conta exige convite válido, SEM exceção (regra do Leandro,
+// 2026-12-28: "sem convite não abre conta"). Antes a primeira conta do
+// aparelho abria sem convite — qualquer aparelho novo entrava. Quem já
+// tem perfil/conta neste aparelho entra normalmente; conta NOVA (pessoal,
+// empresarial ou usuário+senha) só com link de convite válido. Quem já
+// está dentro gera o convite no Passaporte para quem vai entrar.
 export function podeCriarContaAgora(input: { totalContas: number; conviteValido: boolean }): boolean {
-  if (input.totalContas === 0) return true;
+  void input.totalContas;
   return input.conviteValido;
 }
 
@@ -191,13 +192,13 @@ export function podeCriarContaAgora(input: { totalContas: number; conviteValido:
 // 'criar' com o botão "Criar usuário e senha" travado (sem convite),
 // parecendo que o login estava quebrado. Enquanto as contas não
 // carregaram, o padrão seguro é 'entrar' (só 'criar' com convite);
-// depois de carregar, 'entrar' se já há contas, 'criar' se não há.
+// sem convite a aba é sempre 'entrar', tenha contas ou não.
 export function abaInicialLogin(input: {
   convite: boolean;
   contasProntas: boolean;
   totalContas: number;
 }): 'entrar' | 'criar' {
-  if (input.convite) return 'criar';
-  if (!input.contasProntas) return 'entrar';
-  return input.totalContas > 0 ? 'entrar' : 'criar';
+  void input.contasProntas;
+  void input.totalContas;
+  return input.convite ? 'criar' : 'entrar';
 }

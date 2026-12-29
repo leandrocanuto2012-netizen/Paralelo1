@@ -535,7 +535,27 @@ function App() {
     ) {
       return null;
     }
-    return validarConviteLink(convitesLink, conviteToken);
+    const local = validarConviteLink(convitesLink, conviteToken);
+    if (local) return local;
+    // Convite assinado (cv2) válido no servidor: no aparelho do
+    // convidado ele não está na lista local nem decodifica como cv1,
+    // então monta o convite a partir do veredicto do servidor — sem
+    // isto, convite válido de verdade não liberava o cadastro.
+    if (veredictoServidor?.estado === 'valido' && veredictoServidor.expiraEm) {
+      return {
+        id: `servidor-${conviteToken.slice(0, 24)}`,
+        token: conviteToken,
+        apresentacao: veredictoServidor.apresentacao || '',
+        convidadorNome: veredictoServidor.convidadorNome || 'Alguém do ParaLelo',
+        convidadorUsuario: veredictoServidor.convidadorUsuario || '',
+        convidadorFoto: undefined,
+        criadoEm: veredictoServidor.expiraEm - 24 * 60 * 60 * 1000,
+        expiraEm: veredictoServidor.expiraEm,
+        revogado: false,
+        usos: 0,
+      };
+    }
+    return null;
   }, [convitesLink, conviteToken, veredictoServidor]);
   const conviteEstado: EstadoConvite = useMemo(() => {
     if (veredictoServidor) {
@@ -728,12 +748,19 @@ function App() {
 
   const salvarPerfil = useCallback(
     (p: Perfil) => {
+      // Sem convite válido não abre conta: cadastro NOVO (pessoal ou
+      // empresarial/clínica) só salva com link de convite válido.
+      // Editar perfil de quem já está dentro continua normal.
+      if (!perfilExiste && !conviteAtivo) {
+        setTela('criar-perfil');
+        return;
+      }
       setPerfil(p);
       setPerfilExiste(true);
       persistir(CHAVES.perfil, p);
       setTela('login');
     },
-    [persistir],
+    [persistir, perfilExiste, conviteAtivo],
   );
 
   const entrar = useCallback(
@@ -761,11 +788,14 @@ function App() {
       // no servidor (/api/convite-validar) manda sobre a local quando
       // responde: revogado, forjado ou expirado no servidor recusa o
       // cadastro. Sem resposta do servidor, vale a validação local.
-      // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite.
-      // Sem ela, a primeira conta nunca poderia ser criada (não há conta
-      // inicial no app) e o login com usuário+senha ficava impossível.
+      // Sem exceção: nem a primeira conta do aparelho abre sem convite
+      // (regra do Leandro, 2026-12-28). Quem já está dentro gera o
+      // convite no Passaporte; quem já tem conta entra normalmente.
       let conviteValido = Boolean(conviteToken) && podeCriarConta(convitesLink, conviteToken);
-      if (conviteToken && contas.length > 0) {
+      // O servidor valida SEMPRE que há token — inclusive aparelho novo
+      // sem contas (antes ele era pulado e convite revogado/forjado
+      // passava na validação local do primeiro cadastro).
+      if (conviteToken) {
         const veredicto = await validarConviteServidor(conviteToken);
         if (veredicto) {
           if (
@@ -795,7 +825,7 @@ function App() {
         setContas(novas);
         persistir(CHAVES.contas, novas);
         // O cadastro com o link carimba o passaporte de quem convidou.
-        // (Só quando há link: a primeira conta não tem convite. Num link
+        // (Num link
         // autocontido — convidado em outro aparelho — o carimbo fica
         // guardado neste aparelho como "remoto" e chega ao passaporte
         // de quem convidou quando o aceite é registrado no servidor.)
@@ -830,11 +860,18 @@ function App() {
 
   const entrarSemSenha = useCallback(() => {
     if (!autorizado || !consentido) return;
+    // Entrar direto/WhatsApp é para quem JÁ tem perfil guardado neste
+    // aparelho (membro voltando). Aparelho novo sem perfil e sem
+    // convite não entra por aqui — cadastro só com convite válido.
+    if (!perfilExiste) {
+      setTela('criar-perfil');
+      return;
+    }
     persistir(CHAVES.sessao, 'dentro');
     iniciarSessao(usuarioLogado || perfil.usuario);
     setAba(ABA_ABERTURA);
     setTela('app');
-  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario]);
+  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario, perfilExiste]);
 
   const pedirSaida = useCallback(() => setTela('saida'), []);
 
@@ -2344,7 +2381,29 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
-        <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} />
+        {!perfilExiste && !conviteAtivo ? (
+          <div className="tela-centro">
+            <div className="tela-card">
+              <div className="tela-logo">
+                <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
+                <h1 className="tela-titulo">Cadastro só com convite</h1>
+                <p className="tela-sub">O ParaLelo é uma rede fechada, para proteger a comunidade.</p>
+              </div>
+              <div className="aviso" role="alert">
+                <strong>Sem convite válido, não abre conta</strong> — nem pessoal, nem empresarial ou de clínica.
+                {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
+                {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
+                {conviteEstado === 'inexistente' && conviteToken && ' Este link de convite não é válido. Confira o link ou peça um convite novo.'}
+                {!conviteToken && ' Peça um link de convite para alguém que já está no ParaLelo e abra o cadastro por esse link.'}
+              </div>
+              <button type="button" className="btn grande" onClick={() => setTela('login')}>
+                Já tenho conta — entrar
+              </button>
+            </div>
+          </div>
+        ) : (
+          <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} />
+        )}
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );

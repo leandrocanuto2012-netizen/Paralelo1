@@ -18,10 +18,9 @@ interface Props {
   onCriarConta: (usuario: string, senha: string, confirmar: string) => Promise<string | null>;
   onEntrarWhatsApp: () => void;
   onEntrarDireto: () => void;
-  // Convite por link: criar conta nova só com um link válido. Sem ele,
-  // o cadastro é recusado (quem já tem conta entra normalmente).
-  // Exceção: a PRIMEIRA conta deste aparelho não precisa de convite —
-  // sem ela, ninguém conseguiria criar a primeira conta nunca.
+  // Convite por link: criar conta nova só com um link válido, sem
+  // exceção — nem a primeira conta do aparelho. Sem convite o cadastro
+  // é recusado (quem já tem conta/perfil entra normalmente).
   convite: ConviteLink | null;
   conviteEstado: EstadoConvite;
   // As contas chegam depois de hidratar: antes disso contas é [] e a aba
@@ -76,8 +75,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   };
 
   const criar = async () => {
-    // Sem convite, só a primeira conta deste aparelho pode ser criada
-    // (sem ela, ninguém criaria a primeira conta nunca).
+    // Sem convite válido não abre conta, nem a primeira do aparelho.
     if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite) })) {
       setErro('Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.');
       return;
@@ -121,18 +119,13 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             </div>
           </div>
         )}
-        {modo === 'criar' && !convite && contas.length > 0 && (
+        {modo === 'criar' && !convite && (
           <div className="aviso" role="alert">
             <strong>Para criar uma conta, você precisa de um link de convite do ParaLelo.</strong>
             {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
             {' '}Quem já tem conta entra normalmente na aba Entrar.
-          </div>
-        )}
-        {modo === 'criar' && !convite && contas.length === 0 && (
-          <div className="aviso" role="status">
-            <strong>Primeira conta neste aparelho.</strong> Crie seu usuário e senha — depois, novos cadastros só entram com link de convite.
           </div>
         )}
 
