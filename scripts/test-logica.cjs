@@ -24,6 +24,7 @@ const auth = require('/tmp/paralelo-test/auth.js');
 const comandos = require('/tmp/paralelo-test/comandos.js');
 const telas = require('/tmp/paralelo-test/telas.js');
 const novidades = require('/tmp/paralelo-test/novidades.js');
+const cadastro = require('/tmp/paralelo-test/cadastro.js');
 const metaverso = require('/tmp/paralelo-test/metaverso.js');
 const mapas = require('/tmp/paralelo-test/mapas.js');
 const paravivo = require('/tmp/paralelo-test/paravivo.js');
@@ -365,10 +366,21 @@ test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publ
   grupos = store.sairLiveCanal(grupos, canal.id, 'João');
   canalAtual = grupos.find((g) => g.id === canal.id);
   eq(canalAtual.live.presentes.length, 1);
-  grupos = store.encerrarLiveCanal(grupos, canal.id);
+  const pubsAntes = canalAtual.publicacoes.length;
+  grupos = store.encerrarLiveCanal(grupos, canal.id, true);
   canalAtual = grupos.find((g) => g.id === canal.id);
   eq(canalAtual.live.ativa, false);
+  eq(canalAtual.live.salva, true);
+  eq(canalAtual.publicacoes.length, pubsAntes + 1);
+  eq(canalAtual.publicacoes[0].tipo, 'live');
   joga(() => store.enviarChatLive(grupos, canal.id, { autor: 'Leandro', texto: 'oi' }));
+  // Descartar: nova live encerrada sem salvar some com chat e sem publicação.
+  grupos = store.iniciarLiveCanal(grupos, canal.id, { titulo: 'Live descartável', autor: 'Leandro' });
+  grupos = store.enviarChatLive(grupos, canal.id, { autor: 'Leandro', texto: 'teste' });
+  grupos = store.encerrarLiveCanal(grupos, canal.id, false);
+  canalAtual = grupos.find((g) => g.id === canal.id);
+  eq(canalAtual.live, undefined);
+  eq(canalAtual.publicacoes.length, pubsAntes + 1);
   grupos = store.excluirGrupo(grupos, canal.id);
   eq(grupos.length, 1);
   joga(() => store.excluirGrupo(grupos, 'inexistente'));
@@ -391,6 +403,42 @@ test('convenios: começa vazio, cadastra com campos e marca vencido', () => {
   lista = store.removerConvenioParceiro(lista, lista[0].id);
   eq(lista.length, 0);
   ok(store.CHAVES.convenios, 'chave de convênios existe');
+});
+
+// ---------- Cadastro completo e conta empresarial ----------
+test('cadastro: pessoal exige todos os campos com formato certo', () => {
+  const bom = { nome: 'Maria da Silva', usuario: 'maria.silva', email: 'maria@email.com', whatsapp: '41 99999-0000', cidade: 'São José dos Pinhais', uf: 'PR', bio: 'Adoro acessibilidade e música.' };
+  eq(Object.keys(cadastro.validarCadastroPessoal(bom)).length, 0);
+  const vazio = cadastro.validarCadastroPessoal({ nome: '', usuario: '', email: '', whatsapp: '', cidade: '', uf: '', bio: '' });
+  eq(Object.keys(vazio).length, 7);
+  ok(cadastro.validarCadastroPessoal({ ...bom, nome: 'Maria' }).nome, 'nome sem sobrenome não passa');
+  ok(cadastro.validarCadastroPessoal({ ...bom, email: 'maria@' }).email, 'e-mail inválido não passa');
+  ok(cadastro.validarCadastroPessoal({ ...bom, whatsapp: '9999' }).whatsapp, 'whatsapp sem DDD não passa');
+  ok(cadastro.validarCadastroPessoal({ ...bom, uf: 'XX' }).uf, 'UF inválida não passa');
+});
+
+test('cadastro: empresarial/clínica exige empresa completa; CNPJ opcional conferido', () => {
+  const boa = {
+    nome: 'Clínica Vida Nova', segmento: 'Clínica', cnpj: '', responsavel: 'Maria da Silva',
+    usuario: 'clinica.vidanova', email: 'contato@vidanova.com.br', whatsapp: '41 98888-0000',
+    endereco: 'Rua das Flores, 123 — Centro', cidade: 'São José dos Pinhais', uf: 'PR',
+    descricao: 'Clínica de fisioterapia e reabilitação para todas as idades.',
+    horarios: 'Seg a Sex, 8h às 18h', site: '',
+  };
+  eq(Object.keys(cadastro.validarCadastroEmpresarial(boa)).length, 0);
+  ok(cadastro.cnpjValido('11.222.333/0001-81'), 'CNPJ válido passa');
+  eq(cadastro.cnpjValido('11.222.333/0001-00'), false);
+  ok(cadastro.validarCadastroEmpresarial({ ...boa, cnpj: '123' }).cnpj, 'CNPJ errado não passa');
+  eq(Object.keys(cadastro.validarCadastroEmpresarial({ ...boa, cnpj: '11.222.333/0001-81' })).length, 0);
+  const semHorario = cadastro.validarCadastroEmpresarial({ ...boa, horarios: '' });
+  ok(semHorario.horarios, 'clínica sem horários não passa');
+  ok(cadastro.validarCadastroEmpresarial({ ...boa, site: 'vidanova' }).site, 'site sem https não passa');
+});
+
+test('cadastro: senha nova exigente (8+, letras e números)', async () => {
+  eq(auth.validarNovaConta({ usuario: 'maria', senha: 'abc123', confirmar: 'abc123', existentes: [] }) !== null, true);
+  eq(auth.validarNovaConta({ usuario: 'maria', senha: 'abcdefgh', confirmar: 'abcdefgh', existentes: [] }) !== null, true);
+  eq(auth.validarNovaConta({ usuario: 'maria', senha: 'abcd1234', confirmar: 'abcd1234', existentes: [] }), null);
 });
 
 // ---------- ParaFala: comandos ----------

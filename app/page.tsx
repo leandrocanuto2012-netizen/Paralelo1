@@ -70,6 +70,12 @@ import {
   cancelarConviteEnviado,
   cancelarEncontroAmigo,
   confirmarMembroGrupo,
+  iniciarLiveCanal,
+  encerrarLiveCanal,
+  entrarLiveCanal,
+  sairLiveCanal,
+  enviarChatLive,
+  reagirLiveCanal,
   convidarMembroGrupo,
   criarGrupo,
   alterarPapelMembroGrupo,
@@ -991,6 +997,34 @@ function App() {
       aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, input)),
     [grupos, aplicarGrupos],
   );
+  const iniciarLiveAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof iniciarLiveCanal>[2]) =>
+      aplicarGrupos(() => iniciarLiveCanal(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const encerrarLiveAcao = useCallback(
+    (grupoId: string, salvar: boolean) =>
+      aplicarGrupos(() => encerrarLiveCanal(grupos, grupoId, salvar)),
+    [grupos, aplicarGrupos],
+  );
+  const entrarLiveAcao = useCallback(
+    (grupoId: string, nome: string) => aplicarGrupos(() => entrarLiveCanal(grupos, grupoId, nome)),
+    [grupos, aplicarGrupos],
+  );
+  const sairLiveAcao = useCallback(
+    (grupoId: string, nome: string) => aplicarGrupos(() => sairLiveCanal(grupos, grupoId, nome)),
+    [grupos, aplicarGrupos],
+  );
+  const chatLiveAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof enviarChatLive>[2]) =>
+      aplicarGrupos(() => enviarChatLive(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const reagirLiveAcao = useCallback(
+    (grupoId: string, reacao: Parameters<typeof reagirLiveCanal>[2]) =>
+      aplicarGrupos(() => reagirLiveCanal(grupos, grupoId, reacao)),
+    [grupos, aplicarGrupos],
+  );
   const excluirGrupoAcao = useCallback(
     (grupoId: string) => {
       aplicarGrupos(() => excluirGrupo(grupos, grupoId));
@@ -1573,21 +1607,8 @@ function App() {
 
   const irParaAba = useCallback((nova: Aba) => {
     setAba(nova);
-    // Recarregar a página volta para esta aba (sessionStorage: só nesta
-    // sessão do navegador; abertura nova continua no Metaverso).
-    try { sessionStorage.setItem('paralelo-ultima-aba', nova); } catch { /* sem storage, segue */ }
     const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({ top: 0, behavior: reduzMovimento ? 'auto' : 'smooth' });
-  }, []);
-
-  // Recarregou a página já dentro do app: volta à última aba da sessão.
-  useEffect(() => {
-    if (abaParam) return;
-    try {
-      const salva = sessionStorage.getItem('paralelo-ultima-aba') as Aba | null;
-      if (salva && ABAS_VALIDAS.has(salva) && salva !== 'admin') setAba(salva);
-    } catch { /* sem storage, abre no Metaverso */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Celular: o menu inferior rola na horizontal — a aba ativa tem que
@@ -2080,6 +2101,12 @@ function App() {
             onAlterarPapel={alterarPapelAcao}
             onPublicar={publicarGrupoAcao}
             onExcluirGrupo={excluirGrupoAcao}
+            onIniciarLive={iniciarLiveAcao}
+            onEncerrarLive={encerrarLiveAcao}
+            onEntrarLive={entrarLiveAcao}
+            onSairLive={sairLiveAcao}
+            onChatLive={chatLiveAcao}
+            onReagirLive={reagirLiveAcao}
           />
         );
       case 'foruns':

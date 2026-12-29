@@ -669,14 +669,40 @@ function liveAtiva(grupo: GrupoParaLelo) {
   return grupo.live;
 }
 
-export function encerrarLiveCanal(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo[] {
+// Encerrar a live escolhendo: salvar a gravação no canal (vira
+// publicação de live com título, descrição, chat e reações) ou
+// descartar (apaga a live e o chat, sem deixar publicação).
+export function encerrarLiveCanal(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  salvar = true,
+): GrupoParaLelo[] {
   const grupo = acharGrupo(grupos, grupoId);
-  liveAtiva(grupo);
-  return grupos.map((g) =>
-    g.id === grupoId && g.live
-      ? { ...g, live: { ...g.live, ativa: false, encerradaEm: Date.now(), presentes: [] } }
-      : g,
-  );
+  const live = liveAtiva(grupo);
+  return grupos.map((g) => {
+    if (g.id !== grupoId || !g.live) return g;
+    if (!salvar) {
+      const { live: _descartada, ...semLive } = g;
+      return semLive;
+    }
+    const gravacao = {
+      id: novoId(),
+      tipo: 'live' as const,
+      titulo: live.titulo,
+      descricao:
+        `${live.descricao ? `${live.descricao} ` : ''}` +
+        `Gravação da live salva no canal: ${live.chat.length} mensagem(ns) no chat, ` +
+        `reações Amei ${live.reacoes.Amei}, Curti ${live.reacoes.Curti}, Boa ideia ${live.reacoes['Boa ideia']}.`,
+      texto: live.titulo,
+      autor: g.dono,
+      criadoEm: Date.now(),
+    };
+    return {
+      ...g,
+      live: { ...g.live, ativa: false, encerradaEm: Date.now(), presentes: [], salva: true },
+      publicacoes: [gravacao, ...g.publicacoes],
+    };
+  });
 }
 
 export function entrarLiveCanal(

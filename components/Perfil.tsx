@@ -136,7 +136,7 @@ export default function Perfil({
 
   const ouvirPerfil = async () => {
     const texto =
-      `Perfil de ${perfil.nome}, ${perfil.usuario}. ` +
+      `Perfil ${perfil.tipoConta === 'empresarial' ? 'empresarial' : 'pessoal'} de ${perfil.nome}, ${perfil.usuario}. ` +
       `${perfil.bio}. Cidade: ${perfil.cidade}. ` +
       `${posts.length} posts, ${comentarios} comentários, ${memberships.length} comunidades, ${salvos} salvos.`;
     await descrever(texto, config);
@@ -234,12 +234,23 @@ export default function Perfil({
           </div>
           <div style={{ flex: 1 }}>
             <h2 style={{ fontSize: '1.5rem' }}>
-              {perfil.nome} {verificado && <span className="selo-verificado">✓ Verificado</span>}
+              {perfil.nome} {verificado && <span className="selo-verificado">✓ Verificado</span>}{' '}
+              {perfil.tipoConta === 'empresarial' && <span className="selo-verificado">🏥 Conta empresarial</span>}
             </h2>
             <p style={{ color: 'var(--muted)' }}>{perfil.usuario} · {perfil.cidade}</p>
           </div>
         </div>
         <p>{perfil.bio}</p>
+        {perfil.tipoConta === 'empresarial' && perfil.empresa && (
+          <div className="aviso" role="note">
+            <strong>{perfil.empresa.nome}</strong> · {perfil.empresa.segmento}
+            <br />{perfil.empresa.endereco} — {perfil.empresa.cidade}/{perfil.empresa.uf}
+            <br />Horários: {perfil.empresa.horarios}
+            <br />Contato: {perfil.empresa.whatsapp} · {perfil.empresa.email}
+            {perfil.empresa.cnpj ? <><br />CNPJ: {perfil.empresa.cnpj}</> : null}
+            <br />Responsável: {perfil.empresa.responsavel}
+          </div>
+        )}
         {(() => {
           const nivel = nivelRecompensa(carimbos.length, pontuacao.taxa);
           return (

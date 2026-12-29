@@ -52,7 +52,10 @@ export function validarNovaConta(input: {
   if (!/^[a-z0-9._-]+$/.test(usuario)) {
     return 'O usuário só pode ter letras, números, ponto, underline e hífen.';
   }
-  if (input.senha.length < 4) return 'A senha precisa ter pelo menos 4 caracteres.';
+  if (input.senha.length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+  if (!/[a-zA-Z]/.test(input.senha) || !/[0-9]/.test(input.senha)) {
+    return 'A senha precisa misturar letras e números.';
+  }
   if (input.senha !== input.confirmar) return 'As senhas não são iguais. Confira de novo.';
   if (input.existentes.some((c) => c.usuario === usuario)) {
     return 'Esse usuário já existe. Escolha outro ou faça login.';

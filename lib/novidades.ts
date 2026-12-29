@@ -16,6 +16,16 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'conta-empresarial-cadastro-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Conta empresarial e cadastro completo',
+    texto:
+      'Agora, no cadastro, você escolhe conta pessoal ou empresarial, estilo clínica. ' +
+      'O cadastro ficou completo e exigente: campo obrigatório marcado, formato conferido ' +
+      'e erro claro em cada campo. E a live do canal, ao encerrar, você escolhe salvar no canal ou descartar.',
+    planeta: 'Empresa',
+  },
+  {
     id: 'live-canal-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Live dentro do Canal, com chat',

@@ -50,7 +50,7 @@ export interface MembroGrupo {
 // Publicação de comunidade/canal. No canal, o dono/admin transmite
 // mensagem de texto, vídeo ou podcast/áudio; os assinantes veem/ouvem.
 // Publicações antigas só têm texto (tipo ausente = mensagem).
-export type TipoPublicacao = 'mensagem' | 'video' | 'podcast';
+export type TipoPublicacao = 'mensagem' | 'video' | 'podcast' | 'live';
 
 export interface PublicacaoGrupo {
   id: string;
@@ -81,6 +81,7 @@ export interface LiveCanal {
   ativa: boolean;
   iniciadaEm: number;
   encerradaEm?: number;
+  salva?: boolean; // ao encerrar: salvar no canal ou descartar
   presentes: { nome: string; entrouEm: number }[];
   chat: MensagemChatLive[];
   reacoes: Record<Reacao, number>;
@@ -429,6 +430,12 @@ export interface Perfil {
   bio: string;
   cidade: string;
   foto?: string;
+  // Conta pessoal ou empresarial/clínica (escolhida no cadastro).
+  tipoConta?: 'pessoal' | 'empresarial';
+  email?: string;
+  whatsapp?: string;
+  uf?: string;
+  empresa?: import('./cadastro').DadosEmpresa;
   // Assuntos de interesse marcados pela pessoa (nomes de comunidades/
   // assuntos). O feed "Assuntos de interesse" mostra só posts desses.
   interesses: string[];

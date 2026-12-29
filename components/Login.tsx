@@ -170,7 +170,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             placeholder="Sua senha"
             autoComplete={modo === 'entrar' ? 'current-password' : 'new-password'}
           />
-          {modo === 'criar' && <p className="ajuda">Mínimo de 4 caracteres. A senha fica guardada só neste aparelho.</p>}
+          {modo === 'criar' && <p className="ajuda">Mínimo de 8 caracteres, misturando letras e números. A senha fica guardada só neste aparelho.</p>}
         </div>
         {modo === 'criar' && (
           <div className="campo">
