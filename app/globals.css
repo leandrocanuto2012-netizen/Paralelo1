@@ -944,3 +944,21 @@ body.alto-contraste .icone-rede { outline: 2px solid #000; outline-offset: 1px; 
 @media (max-width: 860px) {
   .icone-rede-lista { width: 48px; height: 48px; }
 }
+
+/* ---------- cabecalho: so o icone LC no canto superior esquerdo,
+   painel com a escrita em texto (pedido do Leandro 28/12 noite) ---------- */
+.logo-canto { gap: 12px; text-align: left; }
+.logo-icone {
+  display: block; width: 52px; height: 52px; object-fit: contain; flex: 0 0 auto;
+  background: #fff; border-radius: 14px; padding: 3px;
+}
+.logo-escrita { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.logo-escrita .logo-nome { line-height: 1.05; white-space: nowrap; }
+.logo-escrita .logo-tag { display: block; line-height: 1.15; margin-top: 2px; }
+body.alto-contraste .logo-icone { outline: 2px solid #000; outline-offset: 2px; }
+@media (max-width: 860px) {
+  .logo-canto { gap: 10px; }
+  .logo-icone { width: 46px; height: 46px; border-radius: 12px; }
+  .logo-escrita .logo-nome { font-size: 1.2rem; }
+  .logo-escrita .logo-tag { display: block !important; font-size: 0.68rem; }
+}

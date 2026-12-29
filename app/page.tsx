@@ -2323,7 +2323,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2339,7 +2339,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2355,7 +2355,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2371,7 +2371,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2399,7 +2399,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2425,8 +2425,8 @@ function App() {
     <>
       <header className="header">
         <div className="header-inner">
-          <button type="button" className="logo" onClick={() => irParaAba('inicio')} aria-label="ParaLelo — ir para o Início">
-            <img className="logo-img" src="/logo-paralelo.svg" alt="" width={1200} height={386} />
+          <button type="button" className="logo logo-canto" onClick={() => irParaAba('inicio')} aria-label="ParaLelo — ir para o Início">
+            <img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span>
           </button>
           <span className="header-spacer" />
           <AcessibilidadeBar config={config} onChange={setConfig} />
