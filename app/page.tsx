@@ -199,6 +199,7 @@ import Metaverso from '../components/Metaverso';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
 import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
+import IconeRede from '../components/IconeRede';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
 type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
@@ -1233,7 +1234,7 @@ function App() {
   }, [hidratado, tela, aba, sincronizarConvitesServidor]);
 
   const adicionarExternoAcao = useCallback(
-    (input: { rede: 'Facebook' | 'Instagram' | 'X'; url: string; nota?: string }): string | null => {
+    (input: { rede: LinkExterno['rede']; url: string; nota?: string }): string | null => {
       try {
         const novos = adicionarLinkExterno(externos, input);
         setExternos(novos);
@@ -2466,7 +2467,7 @@ function App() {
             <MinhaAcessibilidade nome={perfil.nome} descricao={descricaoAcessibilidade} compacto onIrPerfil={() => irParaAba('perfil')} />
           </div>
           <div className="sidebar-card" style={{ marginTop: 16 }}>
-            <h3 style={{ fontSize: '1rem', marginBottom: 4 }}>WhatsApp</h3>
+            <h3 className="sidebar-rede-titulo" style={{ fontSize: '1rem', marginBottom: 4 }}><IconeRede rede="whatsapp" className="icone-rede-titulo" /> WhatsApp</h3>
             <p style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>
               {conexoes.whatsapp
                 ? conexoes.whatsapp.confirmado
@@ -2475,7 +2476,7 @@ function App() {
                 : 'Não conectado'}
             </p>
             <button type="button" className="btn secundario btn-block" style={{ marginTop: 12 }} onClick={() => irParaAba('redes')}>
-              Falar com alguém no WhatsApp
+              <IconeRede rede="whatsapp" /> Falar com alguém no WhatsApp
             </button>
           </div>
           <div className="rodape-lateral">{TEXTO_RODAPE}</div>

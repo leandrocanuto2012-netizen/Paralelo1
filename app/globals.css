@@ -918,3 +918,29 @@ body.alto-contraste .logo-img, body.alto-contraste .tela-logo-img {
   .logo-img { width: 142px; height: 46px; border-radius: 10px; }
   .tela-logo-img { width: min(320px, 100%); }
 }
+
+/* ---------- ícones das redes (estilo do logo LC aprovado) ---------- */
+.icone-rede {
+  display: inline-block; width: 24px; height: 24px; flex: 0 0 auto;
+  object-fit: contain; border-radius: 7px; vertical-align: middle;
+  filter: drop-shadow(0 2px 4px rgba(7, 94, 84, 0.22));
+}
+.icone-rede-lista { width: 52px; height: 52px; border-radius: 14px; }
+.icone-rede-titulo { width: 34px; height: 34px; border-radius: 10px; }
+.avatar-rede {
+  background: transparent; overflow: visible; border-radius: 14px;
+}
+.whats-box h3, .sidebar-rede-titulo {
+  display: flex; align-items: center; gap: 10px;
+}
+.planeta-icone {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+.planeta-icone:hover { box-shadow: 0 10px 26px rgba(7, 94, 84, 0.3); }
+.planeta .icone-rede-planeta {
+  width: 100%; height: 100%; border-radius: 28%;
+}
+body.alto-contraste .icone-rede { outline: 2px solid #000; outline-offset: 1px; }
+@media (max-width: 860px) {
+  .icone-rede-lista { width: 48px; height: 48px; }
+}

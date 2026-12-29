@@ -28,6 +28,7 @@ import {
   type RedeOAuth,
 } from '../lib/oauth';
 import { descrever, falar } from '../lib/voz';
+import IconeRede, { chaveIconeRede } from './IconeRede';
 
 interface Props {
   conexoes: Conexoes;
@@ -35,7 +36,7 @@ interface Props {
   config: Acessibilidade;
   oauthConfig: ConfigOAuth;
   onSalvarConexoes: (c: Conexoes) => void;
-  onAdicionarExterno: (input: { rede: 'Facebook' | 'Instagram' | 'X'; url: string; nota?: string }) => string | null;
+  onAdicionarExterno: (input: { rede: LinkExterno['rede']; url: string; nota?: string }) => string | null;
   onRemoverExterno: (id: string) => void;
 }
 
@@ -59,7 +60,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
   const [aviso, setAviso] = useState<string | null>(null);
   const [numero, setNumero] = useState('');
   const [redeForm, setRedeForm] = useState<Record<string, { nome: string; usuario: string; url: string }>>({});
-  const [extRede, setExtRede] = useState<'Facebook' | 'Instagram' | 'X'>('Facebook');
+  const [extRede, setExtRede] = useState<LinkExterno['rede']>('Facebook');
   const [extUrl, setExtUrl] = useState('');
   const [extNota, setExtNota] = useState('');
   // Verificação por código (WhatsApp Business): o código enviado fica
@@ -239,7 +240,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
         {aviso && <div className="sucesso" role="status">{aviso}</div>}
 
         <div className="lista-item">
-          <div className="avatar" style={{ background: '#25D366' }}>W</div>
+          <div className="avatar avatar-rede"><IconeRede rede="whatsapp" className="icone-rede-lista" /></div>
           <div className="lista-item-corpo">
             <div className="lista-item-titulo">WhatsApp</div>
             <div className="lista-item-sub">
@@ -269,7 +270,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
               aria-label="Número do WhatsApp com DDD"
               style={{ flex: 1, minWidth: 200, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 14px' }}
             />
-            <button type="button" className="btn" onClick={conectarWhatsApp}>Conectar WhatsApp</button>
+            <button type="button" className="btn" onClick={conectarWhatsApp}><IconeRede rede="whatsapp" /> Conectar WhatsApp</button>
           </div>
         )}
 
@@ -307,10 +308,10 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
                 )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" className="btn" onClick={confirmarNoWhatsApp}>
-                    Confirmar no WhatsApp
+                    <IconeRede rede="whatsapp" /> Confirmar no WhatsApp
                   </button>
                   <button type="button" className="btn secundario" onClick={jaConfirmeiWhatsApp}>
-                    Já confirmei no WhatsApp
+                    <IconeRede rede="whatsapp" /> Já confirmei no WhatsApp
                   </button>
                 </div>
                 <p className="nota-honesta">
@@ -331,7 +332,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
               <>
                 {!codigoEnviado ? (
                   <button type="button" className="btn secundario" onClick={() => void enviarCodigoBusiness()} disabled={enviandoCodigo}>
-                    {enviandoCodigo ? 'Enviando…' : 'Enviar código no WhatsApp'}
+                    <IconeRede rede="whatsapp" /> {enviandoCodigo ? 'Enviando…' : 'Enviar código no WhatsApp'}
                   </button>
                 ) : (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -362,6 +363,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
           return (
             <div key={r.chave} style={{ borderTop: '1px solid var(--borda)', paddingTop: 14, marginTop: 14 }}>
               <div className="lista-item" style={{ padding: 0, border: 'none' }}>
+                <div className="avatar avatar-rede"><IconeRede rede={r.chave} className="icone-rede-lista" /></div>
                 <div className="lista-item-corpo">
                   <div className="lista-item-titulo">{r.nome}</div>
                   <div className="lista-item-sub">
@@ -383,12 +385,12 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
               <div style={{ marginTop: 12 }}>
                 {estadoBotao === 'pronto' ? (
                   <button type="button" className="btn escuro" onClick={() => void iniciarOAuth(r.chave)}>
-                    {ROTULO_OAUTH[r.chave]}
+                    <IconeRede rede={r.chave} /> {ROTULO_OAUTH[r.chave]}
                   </button>
                 ) : (
                   <>
                     <button type="button" className="btn escuro" disabled aria-disabled="true">
-                      {ROTULO_OAUTH[r.chave]}
+                      <IconeRede rede={r.chave} /> {ROTULO_OAUTH[r.chave]}
                     </button>
                     <p className="nota-honesta">
                       A configurar — o administrador ainda não ligou o login do {r.nome}.
@@ -412,7 +414,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
               )}
               {c?.url && (
                 <p style={{ marginTop: 8 }}>
-                  <a href={c.url} target="_blank" rel="noreferrer">Abrir perfil no {r.nome} ↗</a>
+                  <a href={c.url} target="_blank" rel="noreferrer"><IconeRede rede={r.chave} /> Abrir perfil no {r.nome} ↗</a>
                 </p>
               )}
               {!oauthConectado && (
@@ -426,24 +428,29 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
       </div>
 
       <div className="card">
-        <h2>Broadcast pelo WhatsApp</h2>
+        <h2 className="sidebar-rede-titulo"><IconeRede rede="whatsapp" className="icone-rede-titulo" /> Broadcast pelo WhatsApp</h2>
         <p className="card-sub">Escreva uma mensagem e envie para os seus contatos pelo WhatsApp.</p>
         <div className="campo">
           <label htmlFor="broadcast-msg">Mensagem (até 500 caracteres)</label>
           <textarea id="broadcast-msg" value={mensagem} onChange={(e) => setMensagem(e.target.value)} maxLength={500} placeholder="Olá, pessoal! …" />
           <div className="contador">{mensagem.length}/500</div>
         </div>
-        <button type="button" className="btn" onClick={enviarBroadcast}>Abrir no WhatsApp</button>
+        <button type="button" className="btn" onClick={enviarBroadcast}><IconeRede rede="whatsapp" /> Abrir no WhatsApp</button>
       </div>
 
       <div className="card">
         <h2>De outras redes</h2>
-        <p className="card-sub">Guarde links de posts que você publicou no Facebook, Instagram ou X.</p>
+        <p className="card-sub">Guarde links de posts que você publicou no Facebook, Instagram, YouTube, TikTok, LinkedIn, X ou Telegram.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-          <select value={extRede} onChange={(e) => setExtRede(e.target.value as 'Facebook' | 'Instagram' | 'X')} aria-label="Rede do post" style={{ border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}>
+          <IconeRede rede={chaveIconeRede(extRede)} className="icone-rede-titulo" />
+          <select value={extRede} onChange={(e) => setExtRede(e.target.value as LinkExterno['rede'])} aria-label="Rede do post" style={{ border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}>
             <option>Facebook</option>
             <option>Instagram</option>
+            <option>YouTube</option>
+            <option>TikTok</option>
+            <option>LinkedIn</option>
             <option>X</option>
+            <option>Telegram</option>
           </select>
           <input type="url" value={extUrl} onChange={(e) => setExtUrl(e.target.value)} placeholder="https://… link do post" aria-label="Link do post" style={{ flex: 1, minWidth: 220, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
         </div>
@@ -455,11 +462,12 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
         {externos.length === 0 && <p style={{ color: 'var(--muted)', marginTop: 12 }}>Nenhum link salvo ainda.</p>}
         {externos.map((l) => (
           <div key={l.id} className="lista-item">
+            <div className="avatar avatar-rede"><IconeRede rede={chaveIconeRede(l.rede)} className="icone-rede-lista" /></div>
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">{l.rede}</div>
               <div className="lista-item-sub">{l.nota || l.url}</div>
             </div>
-            <a href={l.url} target="_blank" rel="noreferrer" className="btn secundario pequeno">Abrir post ↗</a>
+            <a href={l.url} target="_blank" rel="noreferrer" className="btn secundario pequeno"><IconeRede rede={chaveIconeRede(l.rede)} /> Abrir post ↗</a>
             <button type="button" className="btn secundario pequeno" onClick={() => void descrever(l.nota || `Post do ${l.rede}.`, config)}>Ouvir</button>
             <button type="button" className="btn perigo pequeno" onClick={() => void onRemoverExterno(l.id)}>Remover</button>
           </div>

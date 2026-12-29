@@ -32,6 +32,7 @@ import {
   FiltroFeed,
   Laudo,
   LinkExterno,
+  RedeExterna,
   Medico,
   Mentor,
   Momento,
@@ -411,7 +412,7 @@ export function adicionarServicoLink(
 
 export function adicionarLinkExterno(
   links: LinkExterno[],
-  input: { rede: 'Facebook' | 'Instagram' | 'X'; url: string; nota?: string },
+  input: { rede: RedeExterna; url: string; nota?: string },
 ): LinkExterno[] {
   if (!/^https:\/\//i.test(input.url.trim())) {
     throw new Error('O endereço precisa começar com https://');

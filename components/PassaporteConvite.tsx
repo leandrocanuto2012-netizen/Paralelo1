@@ -10,6 +10,7 @@ import QRCode from 'qrcode';
 import type { Carimbo, ConviteLink } from '../lib/types';
 import type { PontuacaoConvidador } from '../lib/store';
 import { dadosCartaoConvite, formatarValidadeConvite, nivelRecompensa, urlConvite } from '../lib/store';
+import IconeRede from './IconeRede';
 
 interface Props {
   convite: ConviteLink;
@@ -126,7 +127,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
           Compartilhar convite
         </button>
         <button type="button" className="btn secundario pequeno" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`Venha para o ParaLelo! ${convite.convidadorNome} te convidou: ${convite.apresentacao} — ${link}`)}`, '_blank')}>
-          Mandar no WhatsApp
+          <IconeRede rede="whatsapp" /> Mandar no WhatsApp
         </button>
         <button type="button" className="btn secundario pequeno" onClick={() => void copiarLink()}>
           {copiado ? 'Link copiado ✓' : 'Copiar link'}

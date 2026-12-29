@@ -11,6 +11,7 @@ import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGr
 import { CORES_POST, REACOES } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
+import IconeRede from './IconeRede';
 
 interface Props {
   tipo: TipoGrupo;
@@ -788,7 +789,7 @@ export default function Grupos({
               {m.status === 'convidado' && (
                 <>
                   <button type="button" className="btn secundario pequeno" onClick={() => conviteWhatsApp(aberto, m.contato)}>
-                    Mandar convite no WhatsApp
+                    <IconeRede rede="whatsapp" /> Mandar convite no WhatsApp
                   </button>
                   <button
                     type="button"

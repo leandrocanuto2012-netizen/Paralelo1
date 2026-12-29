@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { Acessibilidade, Topico } from '../lib/types';
 import { COMUNIDADES, tempoRelativo } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
+import IconeRede from './IconeRede';
 
 interface Props {
   topicos: Topico[];
@@ -144,7 +145,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
                 window.open(`https://wa.me/?text=${textoW}`, '_blank');
               }}
             >
-              ↗ WhatsApp
+              <IconeRede rede="whatsapp" /> WhatsApp
             </button>
             <button type="button" className="acao-btn" onClick={() => setAbertos((a) => ({ ...a, [t.id]: !a[t.id] }))}>
               💬 Responder ({t.respostas.length})

@@ -7,6 +7,7 @@ import type { ModoTermo } from '../lib/lgpd';
 import { falar, textoLogin } from '../lib/voz';
 import { useAnuncioAutomatico } from './useAnuncio';
 import TermoLGPD from './TermoLGPD';
+import IconeRede from './IconeRede';
 
 interface Props {
   config: Acessibilidade;
@@ -202,13 +203,13 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         <div className="divisor">ou</div>
 
         <div className="whats-box">
-          <h3>Entrar com WhatsApp</h3>
+          <h3><IconeRede rede="whatsapp" className="icone-rede-titulo" /> Entrar com WhatsApp</h3>
           <p style={{ color: 'var(--muted)', marginBottom: 12 }}>
             Sem senha e sem código: a gente abre o WhatsApp com a mensagem pronta e você confirma por lá.
           </p>
           {!whatsAberto ? (
             <button type="button" className="btn escuro btn-block" onClick={entrarWhatsApp}>
-              Entrar com WhatsApp
+              <IconeRede rede="whatsapp" /> Entrar com WhatsApp
             </button>
           ) : (
             <>

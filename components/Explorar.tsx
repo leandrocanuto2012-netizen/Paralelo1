@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Acessibilidade, Post } from '../lib/types';
 import { COMUNIDADES } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
+import IconeRede from './IconeRede';
 
 interface Props {
   posts: Post[];
@@ -100,7 +101,7 @@ export default function Explorar({ posts, memberships, config, onAlternarMembers
                 {ehInteresse ? '★ Interesse' : '☆ Interesse'}
               </button>
               <button type="button" className="btn secundario pequeno" onClick={() => chamarWhatsApp(c.nome)}>
-                Chamar no WhatsApp
+                <IconeRede rede="whatsapp" /> Chamar no WhatsApp
               </button>
             </div>
           );

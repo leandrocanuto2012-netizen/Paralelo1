@@ -39,7 +39,7 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
     case 'foruns':
       return `Você está em Fóruns. Tem ${d.topicos} tópicos. Botões: criar tópico, responder e ouvir a audiodescrição.`;
     case 'redes':
-      return `Você está em Redes. Aqui ficam o WhatsApp, com broadcast e conexão, e os links do Facebook, Instagram e X. Tem ${d.redesConectadas} redes conectadas.`;
+      return `Você está em Redes. Aqui ficam o WhatsApp, com broadcast e conexão, e os links do Facebook, Instagram, YouTube, TikTok, LinkedIn, X e Telegram. Tem ${d.redesConectadas} redes conectadas.`;
     case 'amigos':
       return `Você está em Amigos. Tem ${d.amigos} amigos na lista. Botões: adicionar amigo pelo nome e remover.`;
     case 'familia':

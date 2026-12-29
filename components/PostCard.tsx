@@ -3,6 +3,7 @@ import type { Acessibilidade, AlvoDenuncia, MotivoDenuncia, Perfil, Post, Reacao
 import { CORES_POST, REACOES, tempoRelativo } from '../lib/types';
 import { descrever, pararFala } from '../lib/voz';
 import Denunciar from './Denunciar';
+import IconeRede from './IconeRede';
 
 interface Props {
   post: Post;
@@ -47,11 +48,12 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
     setOuvindo(false);
   };
 
-  const compartilhar = (rede: 'whatsapp' | 'facebook' | 'x') => {
+  const compartilhar = (rede: 'whatsapp' | 'facebook' | 'x' | 'telegram') => {
     const texto = encodeURIComponent(`${post.texto} — via ParaLelo`);
     if (rede === 'whatsapp') window.open(`https://wa.me/?text=${texto}`, '_blank');
     if (rede === 'facebook') window.open(`https://www.facebook.com/sharer/sharer.php?quote=${texto}`, '_blank');
     if (rede === 'x') window.open(`https://twitter.com/intent/tweet?text=${texto}`, '_blank');
+    if (rede === 'telegram') window.open(`https://t.me/share/url?url=${encodeURIComponent(window.location.href)}&text=${texto}`, '_blank');
   };
 
   const enviarComentario = () => {
@@ -128,13 +130,16 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
           🔊 {ouvindo ? 'Ouvindo…' : 'Ouvir'}
         </button>
         <button type="button" className="acao-btn" onClick={() => compartilhar('whatsapp')}>
-          ↗ WhatsApp
+          <IconeRede rede="whatsapp" /> WhatsApp
         </button>
         <button type="button" className="acao-btn" onClick={() => compartilhar('facebook')}>
-          ↗ Facebook
+          <IconeRede rede="facebook" /> Facebook
         </button>
         <button type="button" className="acao-btn" onClick={() => compartilhar('x')}>
-          ↗ X
+          <IconeRede rede="x" /> X
+        </button>
+        <button type="button" className="acao-btn" onClick={() => compartilhar('telegram')}>
+          <IconeRede rede="telegram" /> Telegram
         </button>
         <button type="button" className="acao-btn" onClick={() => setDenunciarPost((v) => !v)}>
           🚩 Denunciar

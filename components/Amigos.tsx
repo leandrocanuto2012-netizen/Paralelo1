@@ -14,6 +14,7 @@ import { useAnuncioTela } from './useAnuncio';
 import MapaLugar from './MapaLugar';
 import Denunciar from './Denunciar';
 import PassaporteConvite from './PassaporteConvite';
+import IconeRede from './IconeRede';
 
 interface Props {
   amigos: Amigo[];
@@ -316,7 +317,7 @@ export default function Amigos({
               <label htmlFor="convite-lugar">Lugar do encontro (opcional)</label>
               <input id="convite-lugar" type="text" value={encLugar} onChange={(e) => setEncLugar(e.target.value)} placeholder="Ex.: Praça da cidade" />
             </div>
-            <button type="button" className="btn" onClick={enviarConvite}>Mandar convite</button>
+            <button type="button" className="btn" onClick={enviarConvite}><IconeRede rede="whatsapp" /> Mandar convite</button>
           </>
         ) : (
           <p style={{ color: 'var(--muted)' }}>

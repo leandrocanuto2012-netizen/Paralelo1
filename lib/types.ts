@@ -187,9 +187,18 @@ export interface Conexoes {
   x: ConexaoRede | null;
 }
 
+export type RedeExterna =
+  | 'Facebook'
+  | 'Instagram'
+  | 'YouTube'
+  | 'TikTok'
+  | 'LinkedIn'
+  | 'X'
+  | 'Telegram';
+
 export interface LinkExterno {
   id: string;
-  rede: 'Facebook' | 'Instagram' | 'X';
+  rede: RedeExterna;
   url: string;
   nota?: string;
   criadoEm: number;

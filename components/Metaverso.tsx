@@ -19,6 +19,7 @@ import {
 import { visibilidadeEfetiva } from '../lib/store';
 import { descrever } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
+import IconeRede from './IconeRede';
 
 interface Props {
   perfil: Perfil;
@@ -85,8 +86,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
                   <button
                     key={p.chave}
                     type="button"
-                    className={`planeta ${posicaoPlaneta(i)}${p.confirmado ? ' planeta-confirmado' : ''}`}
-                    style={{ background: p.cor }}
+                    className={`planeta planeta-icone ${posicaoPlaneta(i)}${p.confirmado ? ' planeta-confirmado' : ''}`}
                     title={p.nome}
                     aria-label={`${p.nome} — ${p.detalhe}. Toque para abrir.`}
                     onClick={() => abrirRede(p.chave, p.nome)}
@@ -95,7 +95,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
                       className="planeta-conteudo"
                       style={{ animationDuration: `${orbita.duracaoSeg}s`, animationDirection: orbita.reverso ? 'reverse' : 'normal' }}
                     >
-                      {p.letra}
+                      <IconeRede rede={p.chave} className="icone-rede-planeta" />
                     </span>
                   </button>
                 ))}
@@ -115,8 +115,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
                   <button
                     key={p.chave}
                     type="button"
-                    className={`planeta planeta-apagado ${posicaoPlaneta(i)}`}
-                    style={{ background: p.cor }}
+                    className={`planeta planeta-icone planeta-apagado ${posicaoPlaneta(i)}`}
                     title={p.nome}
                     aria-label={`${p.nome} — ${p.detalhe}. Toque para conectar.`}
                     onClick={() => abrirRede(p.chave, p.nome)}
@@ -125,7 +124,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
                       className="planeta-conteudo"
                       style={{ animationDuration: `${ORBITA_DESCONECTADAS.duracaoSeg}s`, animationDirection: 'reverse' }}
                     >
-                      {p.letra}
+                      <IconeRede rede={p.chave} className="icone-rede-planeta" />
                     </span>
                   </button>
                 ))}
@@ -153,7 +152,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
         )}
         {conectados.map((p) => (
           <div key={p.chave} className="lista-item">
-            <div className={`avatar${p.confirmado ? ' avatar-confirmado' : ''}`} style={{ background: p.cor }}>{p.letra}</div>
+            <div className={`avatar avatar-rede${p.confirmado ? ' avatar-confirmado' : ''}`}><IconeRede rede={p.chave} className="icone-rede-lista" /></div>
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">
                 {p.nome} {p.confirmado && <span className="selo-verificado">✓ Confirmado</span>}
@@ -161,7 +160,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
               <div className="lista-item-sub">{p.detalhe}</div>
             </div>
             <button type="button" className="btn pequeno" onClick={() => abrirRede(p.chave, p.nome)}>
-              Abrir {p.nome} ↗
+              <IconeRede rede={p.chave} /> Abrir {p.nome} ↗
             </button>
           </div>
         ))}
@@ -174,13 +173,13 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
             </p>
             {desconectados.map((p) => (
               <div key={p.chave} className="lista-item">
-                <div className="avatar planeta-apagado" style={{ background: p.cor }}>{p.letra}</div>
+                <div className="avatar avatar-rede planeta-apagado"><IconeRede rede={p.chave} className="icone-rede-lista" /></div>
                 <div className="lista-item-corpo">
                   <div className="lista-item-titulo">{p.nome}</div>
                   <div className="lista-item-sub">{p.detalhe}</div>
                 </div>
                 <button type="button" className="btn secundario pequeno" onClick={() => abrirRede(p.chave, p.nome)}>
-                  Conectar
+                  <IconeRede rede={p.chave} /> Conectar
                 </button>
               </div>
             ))}
