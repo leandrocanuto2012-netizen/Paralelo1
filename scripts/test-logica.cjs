@@ -908,7 +908,7 @@ test('admin: aba escondida do usuário convencional, visível para o admin e no 
 test('abertura: app abre direto no Metaverso; rodapé presente', () => {
   eq(tipos.ABA_ABERTURA, 'metaverso');
   ok(tipos.TEXTO_RODAPE.includes('Parceria Meta Muse'), 'rodapé cita a parceria');
-  ok(tipos.TEXTO_RODAPE.includes('LC Advisor'), 'rodapé cita LC Advisor');
+  ok(tipos.TEXTO_RODAPE.includes('LC Advisory'), 'rodapé cita LC Advisory');
 });
 test('metaverso: centro fica colorido só quando conectado; órbitas em vários sentidos', () => {
   eq(metaverso.centroFicaColorido(true, false), true);

@@ -253,7 +253,7 @@ export const NOMES_ABAS: Record<AbaId, string> = {
 export const ABA_ABERTURA: AbaId = 'metaverso';
 
 // Rodapé do app, em todas as telas.
-export const TEXTO_RODAPE = 'Parceria Meta Muse · Produzido por LC Advisor — Leandro';
+export const TEXTO_RODAPE = 'Parceria Meta Muse · Produzido por LC Advisory — Leandro';
 
 // ---------- contatos e listas de pessoas (tudo começa vazio) ----------
 
