@@ -21,7 +21,9 @@ import {
   EventoConvite,
   Familiar,
   GrupoParaLelo,
+  LiveCanal,
   MembroGrupo,
+  PublicacaoGrupo,
   PapelMembro,
   PrivacidadeGrupo,
   TipoGrupo,
@@ -433,6 +435,100 @@ export function alternarMembership(memberships: string[], comunidade: string): s
 // ---------- Comunidades e Canais criados pela pessoa ----------
 // Começam vazios. Comunidade: todos os membros participam. Canal:
 // transmissão — só dono/admin publica, os demais são assinantes.
+
+// Grupo guardado no aparelho em versão antiga pode vir sem membros,
+// publicações ou pedaços da live: completa com vazio honesto para a
+// tela do canal/comunidade não quebrar ao abrir (28/12/2026).
+export function normalizarGrupos(bruto: unknown): GrupoParaLelo[] {
+  if (!Array.isArray(bruto)) return [];
+  const texto = (v: unknown, padrao = ''): string => (typeof v === 'string' ? v : padrao);
+  const numero = (v: unknown, padrao = 0): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : padrao;
+  const papeis: PapelMembro[] = ['dono', 'admin', 'membro', 'assinante'];
+  return bruto
+    .filter((g): g is Record<string, unknown> => Boolean(g) && typeof g === 'object')
+    .map((g) => {
+      const tipo: TipoGrupo = g.tipo === 'canal' ? 'canal' : 'comunidade';
+      const dono = texto(g.dono, 'Dono').trim() || 'Dono';
+      let membros: MembroGrupo[] = (Array.isArray(g.membros) ? g.membros : [])
+        .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+        .map((m) => ({
+          id: texto(m.id) || novoId(),
+          nome: texto(m.nome, 'Sem nome').trim() || 'Sem nome',
+          contato: texto(m.contato) || undefined,
+          papel: papeis.includes(m.papel as PapelMembro) ? (m.papel as PapelMembro) : tipo === 'canal' ? 'assinante' : 'membro',
+          status: m.status === 'convidado' ? ('convidado' as const) : ('ativo' as const),
+          criadoEm: numero(m.criadoEm, Date.now()),
+        }));
+      if (!membros.some((m) => m.papel === 'dono')) {
+        membros = [
+          { id: novoId(), nome: dono, papel: 'dono', status: 'ativo', criadoEm: Date.now() },
+          ...membros,
+        ];
+      }
+      const publicacoes: PublicacaoGrupo[] = (Array.isArray(g.publicacoes) ? g.publicacoes : [])
+        .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
+        .map((p) => ({
+          id: texto(p.id) || novoId(),
+          tipo: (['mensagem', 'video', 'podcast', 'live'].includes(texto(p.tipo))
+            ? texto(p.tipo)
+            : 'mensagem') as TipoPublicacao,
+          titulo: texto(p.titulo) || undefined,
+          descricao: texto(p.descricao) || undefined,
+          url: texto(p.url) || undefined,
+          texto: texto(p.texto) || texto(p.titulo),
+          autor: texto(p.autor, dono),
+          criadoEm: numero(p.criadoEm, Date.now()),
+        }));
+      let live: LiveCanal | undefined;
+      if (g.live && typeof g.live === 'object') {
+        const l = g.live as Record<string, unknown>;
+        const reacoesBrutas =
+          l.reacoes && typeof l.reacoes === 'object' ? (l.reacoes as Record<string, unknown>) : {};
+        live = {
+          id: texto(l.id) || novoId(),
+          titulo: texto(l.titulo, `Live no canal ${texto(g.nome, 'ParaLelo')}`),
+          descricao: texto(l.descricao),
+          ativa: l.ativa === true,
+          iniciadaEm: numero(l.iniciadaEm, Date.now()),
+          encerradaEm: typeof l.encerradaEm === 'number' ? l.encerradaEm : undefined,
+          salva: typeof l.salva === 'boolean' ? l.salva : undefined,
+          presentes: (Array.isArray(l.presentes) ? l.presentes : [])
+            .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
+            .map((p) => ({ nome: texto(p.nome, 'Sem nome'), entrouEm: numero(p.entrouEm, Date.now()) })),
+          chat: (Array.isArray(l.chat) ? l.chat : [])
+            .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+            .map((m) => ({
+              id: texto(m.id) || novoId(),
+              autor: texto(m.autor, 'Sem nome'),
+              texto: texto(m.texto),
+              criadoEm: numero(m.criadoEm, Date.now()),
+            })),
+          reacoes: {
+            Amei: numero(reacoesBrutas.Amei),
+            Curti: numero(reacoesBrutas.Curti),
+            'Boa ideia': numero(reacoesBrutas['Boa ideia']),
+          },
+        };
+      }
+      return {
+        id: texto(g.id) || novoId(),
+        tipo,
+        nome: texto(g.nome, tipo === 'canal' ? 'Canal sem nome' : 'Comunidade sem nome'),
+        descricao: texto(g.descricao),
+        emoji: texto(g.emoji, tipo === 'canal' ? '📣' : '👥'),
+        cor: (texto(g.cor, 'verde') || 'verde') as GrupoParaLelo['cor'],
+        privacidade: g.privacidade === 'privada' ? ('privada' as const) : ('publica' as const),
+        regras: texto(g.regras),
+        dono,
+        membros,
+        publicacoes,
+        ...(live ? { live } : {}),
+        criadoEm: numero(g.criadoEm, Date.now()),
+      };
+    });
+}
+
 export function criarGrupo(
   grupos: GrupoParaLelo[],
   input: {
@@ -641,9 +737,11 @@ export function iniciarLiveCanal(
   grupoId: string,
   input: { titulo: string; descricao?: string; autor: string },
 ): GrupoParaLelo[] {
+  grupos = normalizarGrupos(grupos);
   const grupo = acharGrupo(grupos, grupoId);
   if (grupo.tipo !== 'canal') throw new Error('Live é dentro do canal.');
-  if (!input.titulo.trim()) throw new Error('Escreva o título da live.');
+  // Título vazio não trava: um toque abre a live com título padrão.
+  const titulo = input.titulo.trim() || `Live no canal ${grupo.nome}`;
   const autor = grupo.membros.find(
     (m) => m.nome.trim().toLowerCase() === input.autor.trim().toLowerCase(),
   );
@@ -653,7 +751,7 @@ export function iniciarLiveCanal(
   if (grupo.live?.ativa) throw new Error('Já tem uma live aberta neste canal. Encerre antes de começar outra.');
   const live = {
     id: novoId(),
-    titulo: input.titulo.trim(),
+    titulo,
     descricao: input.descricao?.trim() || '',
     ativa: true,
     iniciadaEm: Date.now(),

@@ -6,7 +6,7 @@
 // pelo WhatsApp); excluir da comunidade/canal remove o membro.
 // Vozes nunca misturadas: leitura da tela/itens = voz de descrição do
 // aparelho (descrever); confirmação curta = voz de conversa (falar).
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGrupo, TipoGrupo, TipoPublicacao, Reacao } from '../lib/types';
 import { CORES_POST, REACOES } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
@@ -97,8 +97,29 @@ export default function Grupos({
   const [liveDescricao, setLiveDescricao] = useState('');
   const [chatTexto, setChatTexto] = useState('');
   const [cameraLigada, setCameraLigada] = useState(false);
+  // Erro da live fica junto do botão da live (não no topo da tela,
+  // onde no celular parecia que o botão não fez nada).
+  const [erroLive, setErroLive] = useState<{ grupoId: string; msg: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const abertoRef = useRef<HTMLDivElement | null>(null);
+  const liveRef = useRef<HTMLDivElement | null>(null);
+  const liveTituloRef = useRef<HTMLInputElement | null>(null);
+  // Para onde rolar quando o detalhe abrir: o canal ou direto a live.
+  const rolarParaRef = useRef<'grupo' | 'live' | null>(null);
+
+  // O detalhe é desenhado embaixo do formulário + lista: sem rolar,
+  // no celular nada muda na parte visível e parece que não abriu.
+  useEffect(() => {
+    if (!abertoId || !rolarParaRef.current) return;
+    const alvo = rolarParaRef.current === 'live' ? liveRef.current : abertoRef.current;
+    rolarParaRef.current = null;
+    if (!alvo) return;
+    const reduzido =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    alvo.scrollIntoView({ behavior: reduzido ? 'auto' : 'smooth', block: 'start' });
+  }, [abertoId]);
 
   useAnuncioTela(descricao, config);
 
@@ -193,6 +214,41 @@ export default function Grupos({
   };
 
   const corDoGrupo = (g: GrupoParaLelo) => CORES_POST.find((c) => c.id === g.cor) || CORES_POST[0];
+
+  const abrirGrupo = (grupoId: string, paraLive = false) => {
+    rolarParaRef.current = paraLive ? 'live' : 'grupo';
+    if (abertoId === grupoId) {
+      // Já aberto: rola direto (o efeito só roda quando o id muda).
+      const alvo = paraLive ? liveRef.current : abertoRef.current;
+      rolarParaRef.current = null;
+      alvo?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    setAbertoId(grupoId);
+  };
+
+  // Um toque abre a live: título vazio usa o padrão da store
+  // ("Live no canal …"). Erro aparece junto do botão, com foco no
+  // campo do título quando ele está na tela.
+  const iniciarLive = (grupo: GrupoParaLelo) => {
+    const msg = onIniciarLive(grupo.id, {
+      titulo: abertoId === grupo.id ? liveTitulo : '',
+      descricao: abertoId === grupo.id ? liveDescricao : '',
+      autor: dono,
+    });
+    if (msg) {
+      setErroLive({ grupoId: grupo.id, msg });
+      abrirGrupo(grupo.id, true);
+      window.setTimeout(() => liveTituloRef.current?.focus(), 350);
+      return;
+    }
+    setErroLive(null);
+    setErro(null);
+    setLiveTitulo('');
+    setLiveDescricao('');
+    abrirGrupo(grupo.id, true);
+    void falar('Live aberta no canal! Chat e presença funcionando.', config);
+  };
 
   // Prévia da câmera NESTE aparelho (não transmite): serve para testar
   // enquadramento enquanto o serviço de transmissão não é conectado.
@@ -315,10 +371,33 @@ export default function Grupos({
                 type="button"
                 className="btn pequeno"
                 aria-expanded={abertoId === g.id}
-                onClick={() => setAbertoId(abertoId === g.id ? null : g.id)}
+                onClick={() => (abertoId === g.id ? setAbertoId(null) : abrirGrupo(g.id))}
               >
                 {abertoId === g.id ? 'Fechar' : 'Abrir'}
               </button>
+              {canal &&
+                (g.live?.ativa ? (
+                  <button
+                    type="button"
+                    className="btn pequeno"
+                    style={{ minHeight: 52 }}
+                    onClick={() => abrirGrupo(g.id, true)}
+                  >
+                    🔴 Ver live ao vivo
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn pequeno"
+                    style={{ minHeight: 52 }}
+                    onClick={() => iniciarLive(g)}
+                  >
+                    🔴 Iniciar live
+                  </button>
+                ))}
+              {canal && erroLive?.grupoId === g.id && abertoId !== g.id && (
+                <div className="erro" role="alert">{erroLive.msg}</div>
+              )}
               <button
                 type="button"
                 className="btn secundario pequeno"
@@ -337,7 +416,7 @@ export default function Grupos({
       </div>
 
       {aberto && (
-        <div className="card">
+        <div className="card" ref={abertoRef} style={{ scrollMarginTop: 16 }}>
           <h2>{aberto.emoji} {aberto.nome}</h2>
           <p className="card-sub">
             {aberto.descricao}
@@ -350,8 +429,11 @@ export default function Grupos({
           )}
 
           {canal && (
-            <div className="card" style={{ marginBottom: 16 }}>
+            <div className="card" ref={liveRef} style={{ marginBottom: 16, scrollMarginTop: 16 }}>
               <h3 style={{ margin: '4px 0 10px' }}>🔴 Live do canal</h3>
+              {erroLive?.grupoId === aberto.id && (
+                <div className="erro" role="alert">{erroLive.msg}</div>
+              )}
               {!aberto.live?.ativa ? (
                 <>
                   <p className="card-sub">
@@ -364,8 +446,8 @@ export default function Grupos({
                     o vídeo ainda não está sendo transmitido para os assinantes.
                   </div>
                   <div className="campo">
-                    <label htmlFor="live-titulo">Título da live</label>
-                    <input id="live-titulo" type="text" value={liveTitulo} onChange={(e) => setLiveTitulo(e.target.value)} placeholder="Ex.: Conversa ao vivo com o bairro" />
+                    <label htmlFor="live-titulo">Título da live (opcional — vazio abre com “Live no canal {aberto.nome}”)</label>
+                    <input id="live-titulo" ref={liveTituloRef} type="text" value={liveTitulo} onChange={(e) => setLiveTitulo(e.target.value)} placeholder="Ex.: Conversa ao vivo com o bairro" />
                   </div>
                   <div className="campo">
                     <label htmlFor="live-descricao">Descrição da live</label>
@@ -375,16 +457,7 @@ export default function Grupos({
                     type="button"
                     className="btn"
                     style={{ minHeight: 56 }}
-                    onClick={() => {
-                      const msg = onIniciarLive(aberto.id, { titulo: liveTitulo, descricao: liveDescricao, autor: dono });
-                      if (msg) setErro(msg);
-                      else {
-                        setErro(null);
-                        setLiveTitulo('');
-                        setLiveDescricao('');
-                        void falar('Live aberta no canal! Chat e presença funcionando.', config);
-                      }
-                    }}
+                    onClick={() => iniciarLive(aberto)}
                   >
                     🔴 Iniciar live
                   </button>
@@ -446,7 +519,7 @@ export default function Grupos({
                       className="btn pequeno"
                       onClick={() => {
                         const msg = onEntrarLive(aberto.id, dono);
-                        if (msg) setErro(msg);
+                        if (msg) setErroLive({ grupoId: aberto.id, msg });
                       }}
                     >
                       Entrar na live
@@ -456,7 +529,7 @@ export default function Grupos({
                       className="btn secundario pequeno"
                       onClick={() => {
                         const msg = onSairLive(aberto.id, dono);
-                        if (msg) setErro(msg);
+                        if (msg) setErroLive({ grupoId: aberto.id, msg });
                       }}
                     >
                       Sair da live
@@ -471,7 +544,7 @@ export default function Grupos({
                         style={{ minHeight: 52, flex: '1 1 100px' }}
                         onClick={() => {
                           const msg = onReagirLive(aberto.id, r);
-                          if (msg) setErro(msg);
+                          if (msg) setErroLive({ grupoId: aberto.id, msg });
                         }}
                       >
                         {r} ({aberto.live?.reacoes[r] || 0})
@@ -505,8 +578,8 @@ export default function Grupos({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           const msg = onChatLive(aberto.id, { autor: dono, texto: chatTexto });
-                          if (msg) setErro(msg);
-                          else { setErro(null); setChatTexto(''); }
+                          if (msg) setErroLive({ grupoId: aberto.id, msg });
+                          else { setErroLive(null); setChatTexto(''); }
                         }
                       }}
                     />
@@ -516,8 +589,8 @@ export default function Grupos({
                     className="btn"
                     onClick={() => {
                       const msg = onChatLive(aberto.id, { autor: dono, texto: chatTexto });
-                      if (msg) setErro(msg);
-                      else { setErro(null); setChatTexto(''); }
+                      if (msg) setErroLive({ grupoId: aberto.id, msg });
+                      else { setErroLive(null); setChatTexto(''); }
                     }}
                   >
                     Enviar no chat
@@ -530,7 +603,7 @@ export default function Grupos({
                       onClick={() => {
                         desligarCamera();
                         const msg = onEncerrarLive(aberto.id, true);
-                        if (msg) setErro(msg);
+                        if (msg) setErroLive({ grupoId: aberto.id, msg });
                         else void falar('Live encerrada e salva no canal.', config);
                       }}
                     >
@@ -543,7 +616,7 @@ export default function Grupos({
                       onClick={() => {
                         desligarCamera();
                         const msg = onEncerrarLive(aberto.id, false);
-                        if (msg) setErro(msg);
+                        if (msg) setErroLive({ grupoId: aberto.id, msg });
                         else void falar('Live encerrada e descartada.', config);
                       }}
                     >

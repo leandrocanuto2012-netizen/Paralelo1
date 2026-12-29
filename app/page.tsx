@@ -109,6 +109,7 @@ import {
   mencionaPerseguicao,
   membershipsPadrao,
   momentosAtivos,
+  normalizarGrupos,
   novosMarcos,
   perfilPadrao,
   podeCriarConta,
@@ -475,7 +476,9 @@ function App() {
     );
     setMomentos(lerJson<Momento[]>(CHAVES.momentos, []));
     setMemberships(lerJson<string[]>(CHAVES.memberships, membershipsPadrao()));
-    setGrupos(lerJson<GrupoParaLelo[]>(CHAVES.grupos, []));
+    // Grupo guardado em versão antiga pode vir sem membros/publicações/
+    // live: normaliza para o canal abrir sem quebrar.
+    setGrupos(normalizarGrupos(lerJson<unknown>(CHAVES.grupos, [])));
     setTopicos(lerJson<Topico[]>(CHAVES.topicos, []));
     setConexoes(lerJson<Conexoes>(CHAVES.conexoes, conexoesPadrao()));
     setExternos(lerJson<LinkExterno[]>(CHAVES.externos, []));

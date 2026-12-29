@@ -381,6 +381,35 @@ test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publ
   canalAtual = grupos.find((g) => g.id === canal.id);
   eq(canalAtual.live, undefined);
   eq(canalAtual.publicacoes.length, pubsAntes + 1);
+  // Um toque abre: título vazio usa o título padrão do canal.
+  grupos = store.iniciarLiveCanal(grupos, canal.id, { titulo: '   ', autor: 'Leandro' });
+  canalAtual = grupos.find((g) => g.id === canal.id);
+  eq(canalAtual.live.ativa, true);
+  eq(canalAtual.live.titulo, 'Live no canal Avisos');
+  grupos = store.reagirLiveCanal(grupos, canal.id, 'Curti');
+  grupos = store.encerrarLiveCanal(grupos, canal.id, false);
+  // Grupo antigo guardado sem membros/publicações/live completa sem quebrar.
+  const antigos = store.normalizarGrupos([
+    { id: 'velho-1', tipo: 'canal', nome: 'Canal Velho', dono: 'Leandro' },
+    { id: 'velho-2', tipo: 'canal', nome: 'Canal Quebrado', dono: 'Leandro', membros: 'não-lista', publicacoes: null, live: { ativa: true } },
+    'lixo',
+    null,
+  ]);
+  eq(antigos.length, 2);
+  eq(antigos[0].membros.length, 1);
+  eq(antigos[0].membros[0].papel, 'dono');
+  eq(antigos[0].publicacoes.length, 0);
+  eq(antigos[1].live.chat.length, 0);
+  eq(antigos[1].live.presentes.length, 0);
+  eq(antigos[1].live.reacoes.Amei, 0);
+  eq(store.normalizarGrupos('não-lista').length, 0);
+  // E a live abre mesmo vindo do registro antigo normalizado.
+  const reabertos = store.iniciarLiveCanal(
+    store.normalizarGrupos([{ id: 'velho-3', tipo: 'canal', nome: 'Antigo', dono: 'Leandro' }]),
+    'velho-3',
+    { titulo: '', autor: 'Leandro' },
+  );
+  eq(reabertos[0].live.titulo, 'Live no canal Antigo');
   grupos = store.excluirGrupo(grupos, canal.id);
   eq(grupos.length, 1);
   joga(() => store.excluirGrupo(grupos, 'inexistente'));
