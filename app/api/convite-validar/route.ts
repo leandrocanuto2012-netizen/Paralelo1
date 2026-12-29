@@ -1,8 +1,7 @@
 // Valida um link de convite no servidor.
 // cv2: confere a assinatura HMAC (CONVITE_SECRET), a validade (24h) e
 // a revogação (tabela convites_revogados). Token forjado → 'forjado'.
-// cv1 (links antigos): confere validade + revogação, mas a autenticidade
-// NÃO pode ser provada (sem assinatura) — devolve assinado:false.
+// cv1 (sem assinatura): recusado como 'forjado' — não abre conta.
 // Sem CONVITE_SECRET, um cv2 não pode ser verificado → 501
 // 'nao-configurado' (o app usa a validação local nesse caso).
 

@@ -40,6 +40,23 @@ export const VOZ_KOKORO_NOME: Record<VozKokoro, string> = {
   pf_dora: 'Dora',
 };
 
+// HONESTO: os áudios pré-gerados do Alex/Dora (public/audio/) ainda
+// NÃO estão no repositório (0/38, aguardando liberação). Enquanto
+// isso, quem fala é a voz do aparelho — e a tela diz isso, em vez de
+// exibir "Voz Alex/Dora" caindo na voz do aparelho. Só virar true
+// quando os arquivos existirem de verdade no repo/deploy.
+export const AUDIOS_ALEX_DORA_PUBLICADOS = false;
+
+export function rotuloVozAtual(config: Acessibilidade): string {
+  if (config.vozEngine === 'kokoro' && AUDIOS_ALEX_DORA_PUBLICADOS) {
+    return config.vozKokoro === 'pm_alex' ? 'Voz Alex' : 'Voz Dora';
+  }
+  if (config.vozEngine === 'kokoro') {
+    return 'Voz do aparelho (Alex/Dora ainda não publicados)';
+  }
+  return 'Voz do aparelho';
+}
+
 const PASTA_VOZ: Record<VozKokoro, string> = {
   pm_alex: 'alex',
   pf_dora: 'dora',
@@ -132,6 +149,7 @@ const MAPA_AUDIO = construirMapaAudio();
 
 // Arquivo de áudio pré-gerado para um texto fixo, ou null (conteúdo dinâmico).
 export function audioParaTexto(texto: string, voz: VozKokoro): string | null {
+  if (!AUDIOS_ALEX_DORA_PUBLICADOS) return null;
   const entrada = MAPA_AUDIO.get(texto);
   if (!entrada) return null;
   return voz === 'pm_alex' ? entrada.alex : entrada.dora;
@@ -140,7 +158,8 @@ export function audioParaTexto(texto: string, voz: VozKokoro): string | null {
 // Áudio da intro da leitura do termo (voz de conversa — o Alex
 // apresentando o termo). As 8 seções do termo são lidas pela voz
 // robótica de descrição (ver falarTermoCompleto), não por áudio Kokoro.
-export function audioIntroTermo(voz: VozKokoro): string {
+export function audioIntroTermo(voz: VozKokoro): string | null {
+  if (!AUDIOS_ALEX_DORA_PUBLICADOS) return null;
   return `/audio/${PASTA_VOZ[voz]}/termo-leitura-intro${EXT_AUDIO}`;
 }
 
@@ -211,12 +230,13 @@ async function tocarArquivo(caminho: string, aguardarFim: boolean): Promise<bool
     audioAtual = audio;
     await audio.play();
     if (aguardarFim) {
-      await new Promise<void>((resolve) => {
-        const fim = () => resolve();
-        audio.onended = fim;
-        // Segurança: nunca trava a tela por causa da voz.
-        setTimeout(fim, 180000);
+      const terminou = await new Promise<boolean>((resolve) => {
+        audio.onended = () => resolve(true);
+        audio.onerror = () => resolve(false);
+        // Timeout NÃO confirma que ouviu até o fim.
+        setTimeout(() => resolve(false), 180000);
       });
+      return terminou;
     }
     return true;
   } catch {
@@ -247,8 +267,8 @@ function falarAparelho(
       fala.voice = preferida || escolherVozAparelho();
       if (aguardarFim) {
         fala.onend = () => resolve(true);
-        fala.onerror = () => resolve(true);
-        setTimeout(() => resolve(true), 180000);
+        fala.onerror = () => resolve(false);
+        setTimeout(() => resolve(false), 180000);
       }
       synth.speak(fala);
       if (!aguardarFim) resolve(true);
@@ -281,8 +301,8 @@ function falarDescricaoAparelho(texto: string, aguardarFim = false): Promise<boo
       fala.voice = vozes[0] || null; // voz padrão do aparelho
       if (aguardarFim) {
         fala.onend = () => resolve(true);
-        fala.onerror = () => resolve(true);
-        setTimeout(() => resolve(true), 180000);
+        fala.onerror = () => resolve(false);
+        setTimeout(() => resolve(false), 180000);
       }
       synth.speak(fala);
       if (!aguardarFim) resolve(true);
@@ -323,7 +343,10 @@ export function textoSecoesTermo(): string {
 const audiosPreCarregados = new Set<string>();
 
 export function precarregarAudios(voz: VozKokoro): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !AUDIOS_ALEX_DORA_PUBLICADOS) {
+    try { window.speechSynthesis?.getVoices(); } catch { /* ignora */ }
+    return;
+  }
   try {
     window.speechSynthesis?.getVoices();
   } catch {
@@ -404,8 +427,9 @@ export async function falarTermoCompleto(
   config: Acessibilidade,
 ): Promise<'descricao' | 'nenhum'> {
   if (!config.vozAtiva) return 'nenhum';
-  if (config.vozEngine === 'kokoro') {
-    await tocarArquivo(audioIntroTermo(config.vozKokoro), true);
+  const intro = config.vozEngine === 'kokoro' ? audioIntroTermo(config.vozKokoro) : null;
+  if (intro) {
+    await tocarArquivo(intro, true);
   }
   return (await falarDescricaoAparelho(textoSecoesTermo(), true))
     ? 'descricao'

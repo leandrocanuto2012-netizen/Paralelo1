@@ -15,7 +15,8 @@ interface Props {
   // 'momento' = o botão publica em Momentos. 'post' = o botão devolve
   // o vídeo para o formulário do post (a pessoa publica como post).
   modo: 'momento' | 'post';
-  aoGravar: (videoDataUrl: string, duracaoSegundos: number) => void;
+  // Devolve erro (string) quando NÃO gravou — aí nada é dado como publicado.
+  aoGravar: (videoDataUrl: string, duracaoSegundos: number) => string | null | void;
   onFalar?: (texto: string) => void;
 }
 
@@ -43,6 +44,16 @@ export default function ParaVivo({ modo, aoGravar, onFalar }: Props) {
   }
 
   useEffect(() => pararCamera, []);
+
+  // Prévia DURANTE a gravação: o <video> só nasce quando o estado vira
+  // 'gravando', então a câmera é ligada nele aqui (antes o stream era
+  // atribuído a um elemento que ainda não existia = tela preta).
+  useEffect(() => {
+    if (estado === 'gravando' && streamRef.current && videoRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => undefined);
+    }
+  }, [estado]);
 
   async function comecar() {
     setErro(null);
@@ -109,7 +120,13 @@ export default function ParaVivo({ modo, aoGravar, onFalar }: Props) {
 
   function confirmar() {
     if (!previa) return;
-    aoGravar(previa, duracaoPrevia);
+    const erroGravacao = aoGravar(previa, duracaoPrevia);
+    if (typeof erroGravacao === 'string' && erroGravacao) {
+      // Não gravou: mantém a prévia e diz o erro — nada de "publicado".
+      setErro(erroGravacao);
+      return;
+    }
+    setErro(null);
     setPublicado(true);
     setPrevia(null);
     setEstado('parado');
@@ -135,7 +152,7 @@ export default function ParaVivo({ modo, aoGravar, onFalar }: Props) {
           <button type="button" className="botao" onClick={comecar}>▶ Gravar vídeo (até 30s)</button>
           {publicado && (
             <p role="status">
-              {modo === 'momento' ? 'Vídeo publicado em Momentos!' : 'Vídeo pronto para o post!'}
+              {modo === 'momento' ? 'Vídeo guardado em Momentos neste aparelho.' : 'Vídeo pronto para o post!'}
             </p>
           )}
         </div>

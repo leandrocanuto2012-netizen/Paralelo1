@@ -4,11 +4,11 @@
 //   WHATSAPP_BUSINESS_ACCESS_TOKEN   — token de acesso (nunca no repo)
 //   WHATSAPP_BUSINESS_TEMPLATE       — nome do modelo de mensagem
 //                                      (opcional; padrão 'codigo_verificacao')
-// Sem elas, tudo devolve 'nao-configurado' e a interface usa a
-// confirmação gratuita pelo wa.me. O código gerado aqui é devolvido
-// ao app (que o guarda só na memória) para conferir o que a pessoa
-// digitou — não é um serviço de OTP endurecido, e isso está escrito
-// na interface.
+// Sem elas, tudo devolve 'nao-configurado' e NADA é marcado como
+// confirmado. O código NUNCA é devolvido ao cliente (grave da
+// auditoria 2026-12-29): o servidor devolve só um desafio assinado
+// (HMAC de número+código+validade, segredo WHATSAPP_OTP_SECRET ou
+// CONVITE_SECRET) e confere o código digitado no servidor.
 
 export interface ConfigWhatsAppBusiness {
   phoneNumberId: string;
@@ -55,7 +55,7 @@ export async function enviarCodigoWhatsApp(
   if (digitos.length < 10) {
     return { ok: false, erro: 'envio-falhou', detalhe: 'Número inválido.' };
   }
-  const codigo = String(Math.floor(100000 + Math.random() * 900000));
+  const codigo = gerarCodigoWhatsAppSeguro();
   const url = `https://graph.facebook.com/v19.0/${encodeURIComponent(config.phoneNumberId)}/messages`;
   const corpo = {
     messaging_product: 'whatsapp',
@@ -84,4 +84,59 @@ export async function enviarCodigoWhatsApp(
   } catch {
     return { ok: false, erro: 'envio-falhou', detalhe: 'Não foi possível falar com a API do WhatsApp.' };
   }
+}
+
+// ---------- Desafio assinado (código nunca vai ao cliente) ----------
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+
+export const VALIDADE_CODIGO_WHATSAPP_MS = 10 * 60 * 1000;
+
+export function numeroWhatsAppValido(numero: string): string | null {
+  const digitos = (numero || '').replace(/\D/g, '');
+  // Brasil: DDI 55 opcional + DDD (11-99) + 8/9 dígitos.
+  const semDdi = digitos.startsWith('55') && digitos.length >= 12 ? digitos.slice(2) : digitos;
+  if (semDdi.length < 10 || semDdi.length > 11) return null;
+  const ddd = Number(semDdi.slice(0, 2));
+  if (ddd < 11 || ddd > 99) return null;
+  return digitos.startsWith('55') ? digitos : `55${semDdi}`;
+}
+
+function hmacDesafio(segredo: string, numero: string, codigo: string, expiraEm: number): string {
+  return createHmac('sha256', segredo).update(`whatsapp:${numero}:${codigo}:${expiraEm}`).digest('base64url');
+}
+
+export function gerarDesafioWhatsApp(numero: string, codigo: string, segredo: string, agora: number = Date.now()): { desafio: string; expiraEm: number } {
+  const expiraEm = agora + VALIDADE_CODIGO_WHATSAPP_MS;
+  const carga = Buffer.from(JSON.stringify({ n: numero, e: expiraEm }), 'utf8').toString('base64url');
+  return { desafio: `wa1.${carga}.${hmacDesafio(segredo, numero, codigo, expiraEm)}`, expiraEm };
+}
+
+export function conferirDesafioWhatsApp(
+  desafio: string,
+  numero: string,
+  codigoDigitado: string,
+  segredo: string,
+  agora: number = Date.now(),
+): { ok: boolean; erro?: 'formato' | 'expirado' | 'numero' | 'codigo' } {
+  const partes = (desafio || '').split('.');
+  if (partes.length !== 3 || partes[0] !== 'wa1') return { ok: false, erro: 'formato' };
+  let dados: { n?: unknown; e?: unknown };
+  try {
+    dados = JSON.parse(Buffer.from(partes[1], 'base64url').toString('utf8'));
+  } catch {
+    return { ok: false, erro: 'formato' };
+  }
+  if (typeof dados.n !== 'string' || typeof dados.e !== 'number') return { ok: false, erro: 'formato' };
+  if (agora >= dados.e) return { ok: false, erro: 'expirado' };
+  if (dados.n !== numero) return { ok: false, erro: 'numero' };
+  const codigo = (codigoDigitado || '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(codigo)) return { ok: false, erro: 'codigo' };
+  const esperado = Buffer.from(hmacDesafio(segredo, numero, codigo, dados.e));
+  const recebido = Buffer.from(partes[2]);
+  if (esperado.length !== recebido.length || !timingSafeEqual(esperado, recebido)) return { ok: false, erro: 'codigo' };
+  return { ok: true };
+}
+
+export function gerarCodigoWhatsAppSeguro(): string {
+  return String(randomInt(100000, 1000000));
 }

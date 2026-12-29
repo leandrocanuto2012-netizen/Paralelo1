@@ -3,9 +3,10 @@
 // O que endurece aqui (2026-12-07):
 //  - Token assinado cv2: carga + HMAC-SHA256 com CONVITE_SECRET (só no
 //    servidor, variável de ambiente no Render). Sem o segredo, ninguém
-//    forja um cv2 — a assinatura não bate. Tokens cv1 antigos continuam
-//    valendo até expirar (24h), mas NÃO são assinados: a rota devolve
-//    assinado:false e o app mostra "link simples".
+//    forja um cv2 — a assinatura não bate. Tokens cv1 (sem assinatura)
+//    NÃO valem mais para abrir conta (2026-12-29, grave da auditoria:
+//    cv1 forjado era aceito ao vivo): devolve 'forjado' (ou 'expirado').
+//    Quem tem link cv1 precisa pedir um convite novo assinado.
 //  - Revogação de verdade: a tabela convites_revogados no Supabase
 //    (paralelo-convites.sql). Um link revogado é recusado na validação
 //    em qualquer aparelho — não só na lista local de quem criou.
@@ -213,6 +214,34 @@ async function restInsert(
   }
 }
 
+// ---------- Autenticação no banco (Supabase Auth) ----------
+// Criar convite (e verificar WhatsApp) exige sessão REAL do banco:
+// o cliente manda o access token da conta do banco e o servidor
+// confere em /auth/v1/user. Sem token, token inválido ou banco não
+// configurado, recusa — rota pública gerando convite assinado era o
+// grave da auditoria (2026-12-29).
+export interface UsuarioBanco { id: string; email: string }
+export async function autenticarUsuarioBanco(
+  cabecalhoAutorizacao: string | null,
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<{ usuario: UsuarioBanco | null; erro: 'sem-sessao' | 'sessao-invalida' | 'nao-configurado' | null }> {
+  if (!supabase) return { usuario: null, erro: 'nao-configurado' };
+  const m = /^Bearer\s+(.+)$/i.exec((cabecalhoAutorizacao || '').trim());
+  if (!m) return { usuario: null, erro: 'sem-sessao' };
+  try {
+    const resp = await buscar(`${supabase.url}/auth/v1/user`, {
+      headers: { apikey: supabase.chave, Authorization: `Bearer ${m[1].trim()}` },
+    });
+    if (!resp.ok) return { usuario: null, erro: 'sessao-invalida' };
+    const dados = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!dados || typeof dados.id !== 'string' || !dados.id) return { usuario: null, erro: 'sessao-invalida' };
+    return { usuario: { id: dados.id, email: typeof dados.email === 'string' ? dados.email : '' }, erro: null };
+  } catch {
+    return { usuario: null, erro: 'sessao-invalida' };
+  }
+}
+
 // ---------- Validação no servidor ----------
 
 export interface OpcoesValidacao {
@@ -223,9 +252,7 @@ export interface OpcoesValidacao {
 }
 
 // Verifica um token no servidor: assinatura (cv2), validade (24h) e
-// revogação (tabela). cv1: decodifica e confere validade + revogação,
-// mas a autenticidade NÃO pode ser provada (sem assinatura) — o
-// resultado vem com assinado:false e o app mostra "link simples".
+// revogação (tabela). cv1 sem assinatura é recusado ('forjado').
 export async function validarConviteNoServidor(
   token: string,
   opts: OpcoesValidacao,
@@ -265,16 +292,13 @@ export async function validarConviteNoServidor(
   }
 
   if (token.startsWith('cv1.')) {
+    // cv1 não tem assinatura: qualquer um monta um. Não abre conta,
+    // mesmo bem formado e dentro do prazo. Só o estado é informado.
     const dados = decodificarTokenConvite(token);
-    if (!dados) return { estado: 'inexistente', assinado: false, revogacaoVerificada: false };
-    if (agora >= dados.expiraEm) {
-      return { estado: 'expirado', assinado: false, convidadorNome: dados.convidadorNome, convidadorUsuario: dados.convidadorUsuario, apresentacao: dados.apresentacao, expiraEm: dados.expiraEm, revogacaoVerificada: false };
+    if (dados && agora >= dados.expiraEm) {
+      return { estado: 'expirado', assinado: false, expiraEm: dados.expiraEm, revogacaoVerificada: false };
     }
-    const revogado = await revogadoNoServidor(hashTokenConvite(token));
-    if (revogado === true) {
-      return { estado: 'revogado', assinado: false, convidadorNome: dados.convidadorNome, convidadorUsuario: dados.convidadorUsuario, apresentacao: dados.apresentacao, expiraEm: dados.expiraEm, revogacaoVerificada: true };
-    }
-    return { estado: 'valido', assinado: false, convidadorNome: dados.convidadorNome, convidadorUsuario: dados.convidadorUsuario, apresentacao: dados.apresentacao, expiraEm: dados.expiraEm, revogacaoVerificada: revogado !== null };
+    return { estado: 'forjado', assinado: false, revogacaoVerificada: false };
   }
 
   // Links antigos (cv_ + aleatório) só existem na lista local de quem

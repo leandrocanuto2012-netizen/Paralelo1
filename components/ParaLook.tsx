@@ -28,6 +28,7 @@ export default function ParaLook({ config }: Props) {
   const streamRef = useRef<MediaStream | null>(null);
   const inputArquivoRef = useRef<HTMLInputElement>(null);
   const fecharRef = useRef<HTMLButtonElement>(null);
+  const geracaoCameraRef = useRef(0);
 
   const pararCamera = () => {
     try {
@@ -68,11 +69,17 @@ export default function ParaLook({ config }: Props) {
 
   const abrirCamera = async () => {
     setCameraErro(null);
+    const geracao = geracaoCameraRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
         audio: false,
       });
+      // Fechou enquanto a câmera abria: desliga na hora, não fica ligada.
+      if (geracao !== geracaoCameraRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -81,6 +88,10 @@ export default function ParaLook({ config }: Props) {
     } catch {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        if (geracao !== geracaoCameraRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -101,7 +112,9 @@ export default function ParaLook({ config }: Props) {
   };
 
   const fechar = () => {
+    geracaoCameraRef.current += 1;
     pararCamera();
+    if (videoRef.current) videoRef.current.srcObject = null;
     setAberto(false);
   };
 

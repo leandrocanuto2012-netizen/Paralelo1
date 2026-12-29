@@ -37,6 +37,9 @@ const voz = require('/tmp/paralelo-test/voz.js');
 const conviteServidor = require('/tmp/paralelo-test/convite-servidor.js');
 const convitesCliente = require('/tmp/paralelo-test/convites-cliente.js');
 const liveTransmissao = require('/tmp/paralelo-test/live-transmissao.js');
+const permissoes = require('/tmp/paralelo-test/permissoes.js');
+const direct = require('/tmp/paralelo-test/direct.js');
+const voltaLogin = require('/tmp/paralelo-test/volta-login.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -45,10 +48,23 @@ let falhados = 0;
 const falhas = [];
 const pendentes = [];
 function test(nome, fn) {
+  // Assíncronos rodam em fila, um de cada vez: vários mexem nos
+  // mesmos globals (fetch/window/localStorage) e em paralelo um
+  // restaurava o fetch do outro no meio do teste.
+  if (fn.constructor && fn.constructor.name === 'AsyncFunction') {
+    pendentes.push(async () => {
+      try { await fn(); passados++; }
+      catch (e) { falhados++; falhas.push(`${nome}: ${e.message}`); }
+    });
+    return;
+  }
   try {
     const r = fn();
     if (r && typeof r.then === 'function') {
-      pendentes.push(r.then(() => { passados++; }).catch((e) => { falhados++; falhas.push(`${nome}: ${e.message}`); }));
+      pendentes.push(async () => {
+        try { await r; passados++; }
+        catch (e) { falhados++; falhas.push(`${nome}: ${e.message}`); }
+      });
       return;
     }
     passados++;
@@ -993,8 +1009,16 @@ test('laudo: pendente não dá selo; aprovado dá Verificado; só eu e o admin v
 
 // ---------- v3: convites por link + passaporte + carimbos ----------
 const AGORA_CONVITE = Date.parse('2026-12-05T12:00:00-03:00');
+let seqLinkTeste = 0;
 function linkTeste(agora) {
-  return store.criarConviteLink([], { apresentacao: 'Oi, vem!', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, agora);
+  seqLinkTeste++;
+  return store.registrarConviteLinkAssinado([], {
+    token: `cv2.carga-teste-${seqLinkTeste}.assinatura-teste`,
+    expiraEm: agora + store.DURACAO_CONVITE_MS,
+    apresentacao: 'Oi, vem!',
+    convidadorNome: 'Leandro',
+    convidadorUsuario: '@leandro',
+  }, agora);
 }
 test('convite: link válido dentro de 24h e expirado depois', () => {
   const [c] = linkTeste(AGORA_CONVITE);
@@ -1021,7 +1045,7 @@ test('convite: cartão traz nome/apresentação e o valor do QR; revogar invalid
   const revogados = store.revogarConviteLink([c], c.id);
   eq(store.estadoConviteLink(revogados, c.token, AGORA_CONVITE), 'revogado');
   eq(store.podeCriarConta(revogados, c.token, AGORA_CONVITE), false);
-  joga(() => store.criarConviteLink([], { apresentacao: 'oi', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, AGORA_CONVITE));
+  joga(() => store.registrarConviteLinkAssinado([], { token: 'cv1.qualquer', expiraEm: AGORA_CONVITE + 1000, apresentacao: 'Oi, vem!', convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, AGORA_CONVITE), 'cv1 não registra como convite válido');
 });
 test('convite: cadastro com o link carimba o passaporte; expirado/revogado não carimba', () => {
   const [c] = linkTeste(AGORA_CONVITE);
@@ -1050,46 +1074,15 @@ test('convite: estado de cada link (enviado/aceito/recusado/expirado)', () => {
 });
 
 // ---------- convite autocontido entre aparelhos + saudação sem nome (2026-12-07) ----------
-test('convite: link autocontido vale no aparelho do convidado (lista vazia)', () => {
-  const [c] = linkTeste(AGORA_CONVITE);
-  ok(c.token.startsWith('cv1.'), 'token novo é autocontido');
-  const dados = store.decodificarTokenConvite(c.token);
-  eq(dados.convidadorNome, 'Leandro');
-  eq(dados.convidadorUsuario, '@leandro');
-  eq(dados.expiraEm, c.expiraEm);
-  eq(dados.apresentacao, 'Oi, vem!');
-  // Aparelho vazio: sem a lista local de quem convidou.
-  eq(store.estadoConviteLink([], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'valido');
-  ok(store.podeCriarConta([], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'convidado em aparelho vazio cria a conta');
-  const visto = store.validarConviteLink([], c.token, AGORA_CONVITE + 60 * 60 * 1000);
-  eq(visto.convidadorNome, 'Leandro');
-  eq(visto.apresentacao, 'Oi, vem!');
-  eq(visto.expiraEm, c.expiraEm);
-  // Token adulterado ou lixo não vale.
-  eq(store.decodificarTokenConvite('cv1.!!!nao-e-base64!!!'), null);
-  eq(store.decodificarTokenConvite('cv_aleatorio-antigo'), null);
-  eq(store.estadoConviteLink([], 'cv1.!!!nao-e-base64!!!', AGORA_CONVITE), 'inexistente');
-  ok(!store.podeCriarConta([], 'cv1.!!!nao-e-base64!!!', AGORA_CONVITE), 'token adulterado não cria conta');
-});
-test('convite: token autocontido expirado é recusado no aparelho do convidado', () => {
-  const [c] = linkTeste(AGORA_CONVITE);
-  eq(store.estadoConviteLink([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
-  ok(!store.podeCriarConta([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não cria conta');
-  eq(store.validarConviteLink([], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), null);
-  joga(() => store.registrarUsoConvite([], [], c.token, 'Maria', AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não carimba');
-});
-test('convite: cadastro pelo link em outro aparelho registra o carimbo remoto sem contar na pontuação de quem recebeu', () => {
-  const [c] = linkTeste(AGORA_CONVITE);
-  const uso = store.registrarUsoConvite([], [], c.token, 'Maria', AGORA_CONVITE + 1000);
-  eq(uso.carimbos.length, 1);
-  eq(uso.carimbos[0].remoto, true);
-  eq(uso.carimbos[0].convidadorNome, 'Leandro');
-  eq(uso.convites.length, 0);
-  const p = store.pontuacaoConvidador([], uso.carimbos, AGORA_CONVITE);
-  eq(p.carimbos, 0);
-  eq(p.taxa, null);
-  const repetido = store.registrarUsoConvite([], uso.carimbos, c.token, 'Maria', AGORA_CONVITE + 2000);
-  eq(repetido.carimbos.length, 1);
+test('convite: cv1 sem assinatura NÃO vale no aparelho do convidado (grave 2026-12-29)', () => {
+  const forjado = store.gerarTokenConvite({ convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: AGORA_CONVITE + store.DURACAO_CONVITE_MS, apresentacao: 'Oi, vem!' });
+  ok(forjado.startsWith('cv1.'), 'token forjado é cv1');
+  eq(store.estadoConviteLink([], forjado, AGORA_CONVITE + 1000), 'inexistente');
+  ok(!store.podeCriarConta([], forjado, AGORA_CONVITE + 1000), 'cv1 forjado não cria conta');
+  eq(store.validarConviteLink([], forjado, AGORA_CONVITE + 1000), null);
+  joga(() => store.registrarUsoConvite([], [], forjado, 'Maria', AGORA_CONVITE + 1000), 'cv1 não carimba');
+  const expirado = store.gerarTokenConvite({ convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: AGORA_CONVITE - 1000, apresentacao: 'Oi' });
+  eq(store.estadoConviteLink([], expirado, AGORA_CONVITE), 'expirado');
 });
 test('saudação: nenhuma tela saúda com o nome; a saudação do Alex continua', () => {
   const ler = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -1110,7 +1103,7 @@ test('saudação: nenhuma tela saúda com o nome; a saudação do Alex continua'
 function cenarioPontuacao(totalLinks, linksUsados) {
   let convites = [];
   for (let i = 0; i < totalLinks; i++) {
-    convites = store.criarConviteLink(convites, { apresentacao: `Convite ${i + 1}`, convidadorNome: 'Leandro', convidadorUsuario: '@leandro' }, AGORA_CONVITE);
+    convites = [...linkTeste(AGORA_CONVITE), ...convites];
   }
   let carimbos = [];
   for (let i = 0; i < linksUsados; i++) {
@@ -1173,9 +1166,11 @@ test('whatsapp: salvo é diferente de confirmado; link wa.me leva o código', ()
   ok(decodeURIComponent(link).includes(codigo), 'mensagem leva o código');
   const comCodigo = conexoes.iniciarConfirmacaoWhatsApp(salvo);
   ok(/^\d{6}$/.test(comCodigo.codigo), 'código guardado no registro');
-  const confirmado = conexoes.confirmarWhatsApp(comCodigo, 'wa-me', AGORA_CONVITE);
+  joga(() => conexoes.confirmarWhatsApp(comCodigo, 'wa-me', AGORA_CONVITE), 'wa.me manual não confirma');
+  eq(conexoes.estadoWhatsApp({ ...salvo, confirmado: true, confirmadoPor: 'wa-me' }), 'salvo');
+  const confirmado = conexoes.confirmarWhatsApp(comCodigo, 'business', AGORA_CONVITE);
   eq(confirmado.confirmado, true);
-  eq(confirmado.confirmadoPor, 'wa-me');
+  eq(confirmado.confirmadoPor, 'business');
   eq(confirmado.confirmadoEm, AGORA_CONVITE);
   eq(confirmado.codigo, undefined);
   eq(conexoes.estadoWhatsApp(confirmado), 'confirmado');
@@ -1195,7 +1190,7 @@ test('metaverso: whatsapp salvo orbita sem confirmação; facebook salvo à mão
   ok(!face.conectado, 'facebook salvo à mão não orbita');
   ok(face.detalhe.includes('Salvo'), 'detalhe diz Salvo, não Conectado');
   const redes2 = metaverso.redesDoMetaverso({
-    whatsapp: { numeroMascarado: '**** 5913', confirmado: true, confirmadoPor: 'wa-me' },
+    whatsapp: { numeroMascarado: '**** 5913', confirmado: true, confirmadoPor: 'business' },
     facebook: { nome: 'Leandro', usuario: '@leandro', origem: 'oauth', confirmado: true },
     instagram: null,
     x: null,
@@ -1355,35 +1350,40 @@ test('convite assinado: sem segredo não verifica (nao-configurado)', async () =
   eq(r.estado, 'nao-configurado');
 });
 
-test('convite cv1: válido no servidor mas sem assinatura; revogado é recusado', async () => {
-  const [c] = linkTeste(AGORA_CONVITE);
-  const buscarLivre = buscarFalso([]);
-  const r = await conviteServidor.validarConviteNoServidor(c.token, {
-    segredo: SEGREDO_TESTE,
-    supabase: SUPABASE_TESTE,
-    agora: AGORA_CONVITE + 60 * 60 * 1000,
-    buscar: buscarLivre,
+test('convite cv1: forjado no servidor, não abre conta (grave 2026-12-29)', async () => {
+  const forjado = store.gerarTokenConvite({ convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: AGORA_CONVITE + store.DURACAO_CONVITE_MS, apresentacao: 'Oi, vem!' });
+  const r = await conviteServidor.validarConviteNoServidor(forjado, {
+    segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CONVITE + 1000, buscar: buscarFalso([]),
   });
-  eq(r.estado, 'valido');
-  ok(!r.assinado, 'cv1 nunca é assinado — a autenticidade não pode ser provada');
-  // Revogado na tabela: o servidor recusa mesmo dentro das 24h.
-  const hash = conviteServidor.hashTokenConvite(c.token);
-  const buscarRevogado = buscarFalso([{ token_hash: hash }]);
-  const r2 = await conviteServidor.validarConviteNoServidor(c.token, {
-    segredo: SEGREDO_TESTE,
-    supabase: SUPABASE_TESTE,
-    agora: AGORA_CONVITE + 60 * 60 * 1000,
-    buscar: buscarRevogado,
+  eq(r.estado, 'forjado');
+  ok(!r.assinado, 'cv1 nunca é assinado');
+  const expirado = store.gerarTokenConvite({ convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: AGORA_CONVITE - 1000, apresentacao: 'Oi' });
+  const r2 = await conviteServidor.validarConviteNoServidor(expirado, {
+    segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CONVITE, buscar: buscarFalso([]),
   });
-  eq(r2.estado, 'revogado');
-  // Sem Supabase, a revogação não é verificada (e o resultado diz isso).
-  const r3 = await conviteServidor.validarConviteNoServidor(c.token, {
-    segredo: SEGREDO_TESTE,
-    supabase: null,
-    agora: AGORA_CONVITE + 60 * 60 * 1000,
-  });
-  eq(r3.estado, 'valido');
-  ok(!r3.revogacaoVerificada, 'sem Supabase, revogação não verificada');
+  eq(r2.estado, 'expirado');
+});
+test('convite: criar exige sessão do banco conferida no servidor', async () => {
+  const sem = await conviteServidor.autenticarUsuarioBanco(null, SUPABASE_TESTE, buscarFalso([]));
+  eq(sem.usuario, null); eq(sem.erro, 'sem-sessao');
+  const buscarUser = async (url) => url.includes('/auth/v1/user')
+    ? { ok: true, status: 200, json: async () => ({ id: 'u1', email: 'leandro@exemplo.com' }) }
+    : { ok: false, status: 404, json: async () => ({}) };
+  const com = await conviteServidor.autenticarUsuarioBanco('Bearer token-valido', SUPABASE_TESTE, buscarUser);
+  eq(com.usuario.id, 'u1');
+  const invalida = await conviteServidor.autenticarUsuarioBanco('Bearer lixo', SUPABASE_TESTE, async () => ({ ok: false, status: 401, json: async () => ({}) }));
+  eq(invalida.usuario, null); eq(invalida.erro, 'sessao-invalida');
+});
+test('whatsapp: desafio assinado confere no servidor sem expor código', () => {
+  eq(whatsappBusiness.numeroWhatsAppValido('41984865913'), '5541984865913');
+  eq(whatsappBusiness.numeroWhatsAppValido('1234'), null);
+  eq(whatsappBusiness.numeroWhatsAppValido('00984865913'), null);
+  const { desafio } = whatsappBusiness.gerarDesafioWhatsApp('5541984865913', '123456', 'segredo-teste', AGORA_CONVITE);
+  ok(!desafio.includes('123456'), 'desafio não contém o código');
+  ok(whatsappBusiness.conferirDesafioWhatsApp(desafio, '5541984865913', '123456', 'segredo-teste', AGORA_CONVITE + 1000).ok, 'código certo confere');
+  eq(whatsappBusiness.conferirDesafioWhatsApp(desafio, '5541984865913', '000000', 'segredo-teste', AGORA_CONVITE + 1000).ok, false);
+  eq(whatsappBusiness.conferirDesafioWhatsApp(desafio, '5541999999999', '123456', 'segredo-teste', AGORA_CONVITE + 1000).erro, 'numero');
+  eq(whatsappBusiness.conferirDesafioWhatsApp(desafio, '5541984865913', '123456', 'segredo-teste', AGORA_CONVITE + 11 * 60 * 1000).erro, 'expirado');
 });
 
 test('convite: hash do token é SHA-256 hex (igual ao do Node)', () => {
@@ -1546,9 +1546,344 @@ test('meeting: aceitar convite recebido com encontro confirma; cancelar enviado 
   eq(store.listarEncontros([], enviados).length, 0, 'cancelar o convite tira o encontro');
 });
 
+// ---------- Graves 3-5: feed banco x local, quota, denúncia ----------
+test('feed: post próprio não duplica ao reabrir (bancoId e antigo sem bancoId)', () => {
+  const local = { id: 'l1', bancoId: 'uuid-1', autorId: 'eu', autor: 'Leandro', texto: 'Oi', cor: 'verde', comunidade: null, criadoEm: 1000, reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  const remoto = { ...local, id: 'banco-uuid-1' };
+  eq(store.mesclarPostsBanco([local], [remoto]).length, 1, 'mesmo bancoId não duplica');
+  const antigo = { ...local, bancoId: undefined };
+  eq(store.mesclarPostsBanco([antigo], [remoto]).length, 1, 'antigo sem bancoId casa por autor+texto+janela');
+  const outro = { ...remoto, bancoId: 'uuid-2', id: 'banco-uuid-2', texto: 'Outro post', autor: 'Maria', autorId: 'maria' };
+  eq(store.mesclarPostsBanco([local], [outro]).length, 2, 'post de outra pessoa entra');
+});
+test('feed: excluir post do banco de outro autor recusa; do dono libera', () => {
+  const alheio = { id: 'banco-1', bancoId: '1', autorId: 'maria', autor: 'Maria', texto: 'x', cor: 'verde', comunidade: null, criadoEm: 1, reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  joga(() => store.excluirPost([alheio], 'banco-1', 'eu'), 'outro autor não exclui');
+  eq(store.excluirPost([alheio], 'banco-1', 'maria').length, 0, 'dono exclui');
+});
+test('persistência: quota cheia devolve false, não sucesso falso', () => {
+  const original = global.localStorage.setItem;
+  global.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  global.window = { localStorage: global.localStorage };
+  try {
+    eq(store.gravarJson('chave-teste-quota', { a: 1 }), false, 'quota cheia = false');
+  } finally {
+    global.localStorage.setItem = original;
+    delete global.window;
+  }
+});
+test('foto: tipo inválido e gigante recusam; png pequeno passa', () => {
+  ok(store.validarFoto('data:text/html;base64,PHNjcmlwdD4='), 'html não é foto');
+  ok(store.validarFoto('data:image/svg+xml;base64,PHN2Zz4='), 'svg não entra como foto');
+  ok(store.validarFoto('data:image/png;base64,' + 'A'.repeat(2_100_000)), 'gigante recusa');
+  eq(store.validarFoto('data:image/png;base64,iVBORw0KGgo='), null, 'png pequeno passa');
+  joga(() => store.criarPost([], { texto: 'oi', cor: 'verde', comunidade: null, foto: 'data:text/html;base64,PHNjcmlwdD4=', fotoDescricao: 'foto descrita' }), 'post com arquivo que não é foto recusa');
+  joga(() => store.criarMomento([], { foto: 'data:image/png;base64,' + 'A'.repeat(2_100_000), fotoDescricao: 'foto descrita' }), 'momento com foto gigante recusa');
+});
+test('denúncia: duplicada pendente recusa; post só-foto denuncia com descrição', () => {
+  let d = store.criarDenuncia([], { alvoTipo: 'post', alvoId: 'p1', alvoTexto: 'Post com foto (sem texto)', motivo: 'spam' });
+  eq(d.length, 1, 'só-foto entra com texto identificado');
+  joga(() => store.criarDenuncia(d, { alvoTipo: 'post', alvoId: 'p1', alvoTexto: 'Post com foto (sem texto)', motivo: 'spam' }), 'duplicada recusa');
+  const resolvida = store.resolverDenuncia(d, d[0].id, 'apagar');
+  eq(resolvida[0].status, 'resolvida-apagar');
+  const posts = [{ id: 'p1', texto: '', cor: 'verde', comunidade: null, criadoEm: 1, reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [{ id: 'c1', texto: 'ofensa', criadoEm: 2 }] }];
+  eq(store.excluirComentario(posts, 'p1', 'c1')[0].comentarios.length, 0, 'apagar comentário apaga de verdade');
+});
+
+
+test('voz: Alex/Dora sem áudio publicado não são exibidos como voz real', () => {
+  eq(voz.AUDIOS_ALEX_DORA_PUBLICADOS, false, 'áudios ainda não publicados');
+  eq(voz.audioParaTexto(voz.textoBoasVindas(new Date(2026, 11, 5, 9)), 'pm_alex'), null, 'sem arquivo, sem fingir Alex');
+  const cfg = { vozEngine: 'kokoro', vozKokoro: 'pm_alex' };
+  ok(voz.rotuloVozAtual(cfg).includes('Voz do aparelho'), 'rótulo honesto: voz do aparelho');
+  ok(!/^Voz Alex$/.test(voz.rotuloVozAtual(cfg)), 'não exibe Voz Alex como real');
+});
+test('ferramentas: estados honestos no código (mic consentido, câmera fecha, termo confirma)', () => {
+  const bv = fs.readFileSync(path.join(__dirname, '..', 'components', 'BoasVindas.tsx'), 'utf8');
+  ok(bv.includes('pedirMicrofone') && bv.includes('Falar minha escolha'), 'microfone só após toque/consentimento');
+  const pl = fs.readFileSync(path.join(__dirname, '..', 'components', 'ParaLook.tsx'), 'utf8');
+  ok(pl.includes('geracaoCameraRef'), 'fechar durante abertura desliga câmera');
+  const pv = fs.readFileSync(path.join(__dirname, '..', 'components', 'ParaVivo.tsx'), 'utf8');
+  ok(pv.includes("estado === 'gravando'") && pv.includes('erroGravacao'), 'prévia gravando + publicado só com confirmação');
+  const termo = fs.readFileSync(path.join(__dirname, '..', 'components', 'TermoLGPD.tsx'), 'utf8');
+  ok(termo.includes('Vi o termo em Libras') && termo.includes('Li o termo'), 'Libras/ler confirmam consumo');
+});
+
+
+test('permissões: primeira abertura oferece; depois de feita/pulada não repete', () => {
+  eq(permissoes.deveOferecerPermissoes(null), true, 'sem registro oferece');
+  eq(permissoes.deveOferecerPermissoes(undefined), true, 'vazio oferece');
+  eq(permissoes.deveOferecerPermissoes({}), true, 'registro quebrado oferece');
+  const feita = permissoes.registroPermissoes(permissoes.resultadoInicial(), false, 123);
+  eq(permissoes.deveOferecerPermissoes(feita), false, 'feita não repete');
+  const pulada = permissoes.registroPermissoes(null, true, 124);
+  eq(pulada.pulou, true, 'pular registra sem travar');
+  eq(permissoes.deveOferecerPermissoes(pulada), false, 'pulada não repete toda abertura');
+  eq(permissoes.CHAVE_PERMISSOES_CONFIG, 'paralelo-permissoes-config-v1');
+});
+test('permissões: conceder marca concedida e para o stream de teste', async () => {
+  let paradas = 0;
+  const stream = () => ({ getTracks: () => [{ stop: () => { paradas++; } }, { stop: () => { paradas++; } }] });
+  const amb = {
+    getUserMedia: async () => stream(),
+    getDisplayMedia: async () => stream(),
+    selecionarContatos: async () => [{ name: ['Teste'] }],
+    notificacaoAtual: () => 'default',
+    pedirNotificacao: async () => 'granted',
+  };
+  const r = await permissoes.pedirTodasPermissoes(amb);
+  eq(r.microfone, 'concedida'); eq(r.camera, 'concedida'); eq(r.video, 'concedida');
+  eq(r.tela, 'concedida'); eq(r.contatos, 'concedida'); eq(r.notificacoes, 'concedida');
+  eq(paradas, 8, 'streams de mic/câmera/vídeo/tela parados na hora');
+});
+test('permissões: negar marca negada sem sucesso falso; inexistente é não suportada', async () => {
+  const negando = {
+    getUserMedia: async () => { throw new Error('NotAllowedError'); },
+    getDisplayMedia: async () => { throw new Error('NotAllowedError'); },
+    selecionarContatos: async () => { throw new Error('AbortError'); },
+    notificacaoAtual: () => 'denied',
+  };
+  const r = await permissoes.pedirTodasPermissoes(negando);
+  eq(r.microfone, 'negada'); eq(r.camera, 'negada'); eq(r.video, 'negada');
+  eq(r.tela, 'negada'); eq(r.contatos, 'negada'); eq(r.notificacoes, 'negada');
+  const vazio = await permissoes.pedirTodasPermissoes({});
+  eq(vazio.microfone, 'nao-suportada'); eq(vazio.tela, 'nao-suportada');
+  eq(vazio.contatos, 'nao-suportada'); eq(vazio.notificacoes, 'nao-suportada');
+  eq(permissoes.rotuloStatusPermissao('nao-suportada'), 'Não existe neste aparelho/navegador');
+});
+test('permissões: tela chama de verdade, consentimento antes, refazer no Perfil', () => {
+  const comp = fs.readFileSync(path.join(__dirname, '..', 'components', 'ConfigurarPermissoes.tsx'), 'utf8');
+  ok(comp.includes('Permitir e configurar') && comp.includes('Agora não'), 'consentimento e pular');
+  ok(comp.includes('pedirTodasPermissoes(ambienteDoNavegador()'), 'chama o navegador de verdade');
+  const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'permissoes.ts'), 'utf8');
+  ok(lib.includes('getDisplayMedia') && lib.includes('selecionarContatos'), 'tela e contatos quando existem');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes("setTela('permissoes')") && page.includes('deveOferecerPermissoes'), 'oferece na abertura uma vez');
+  const perfil = fs.readFileSync(path.join(__dirname, '..', 'components', 'Perfil.tsx'), 'utf8');
+  ok(perfil.includes('Configurar permissões') && perfil.includes('modo="refazer"'), 'refazer em Perfil/Acessibilidade');
+});
+
+
+// Banco simulado do Direct: executa as mesmas regras do SQL/RLS
+// (participante, par único, bloqueio nos dois sentidos).
+function bancoDirectSimulado(meuId, estado) {
+  return {
+    meuId,
+    listarConversasBrutas: async () => estado.conversas.slice(),
+    buscarPessoas: async (ids) => ids.map((id) => ({ id, nome: 'Pessoa ' + id, usuario: '@' + id })),
+    ultimasMensagens: async (ids) => estado.mensagens.filter((m) => ids.includes(m.conversa_id)),
+    listarMensagens: async (cid) => estado.mensagens.filter((m) => m.conversa_id === cid)
+      .map((m) => ({ id: m.id, conversaId: cid, autorId: m.autor_id, texto: m.texto, criadoEm: Date.parse(m.created_at), lidaEm: null })),
+    buscarConversaDoPar: async (a, b) => {
+      const c = estado.conversas.find((x) => x.participante_a === a && x.participante_b === b);
+      return c ? c.id : null;
+    },
+    criarConversa: async (a, b, criadaPor) => {
+      if (estado.bloqueios.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) return null;
+      if (estado.conversas.some((x) => x.participante_a === a && x.participante_b === b)) return null;
+      const id = 'conv-' + (estado.conversas.length + 1);
+      estado.conversas.push({ id, participante_a: a, participante_b: b, updated_at: new Date().toISOString() });
+      return id;
+    },
+    enviarMensagem: async (cid, autorId, texto) => {
+      const c = estado.conversas.find((x) => x.id === cid);
+      if (!c || ![c.participante_a, c.participante_b].includes(autorId)) return null;
+      if (estado.bloqueios.some(([x, y]) =>
+        (x === c.participante_a && y === c.participante_b) || (x === c.participante_b && y === c.participante_a))) return null;
+      if (estado.falharEnvio) return null;
+      const m = { id: 'msg-' + (estado.mensagens.length + 1), conversa_id: cid, autor_id: autorId, texto, created_at: new Date().toISOString() };
+      estado.mensagens.push(m);
+      return { id: m.id, conversaId: cid, autorId, texto, criadoEm: Date.parse(m.created_at), lidaEm: null };
+    },
+    bloqueiosMeus: async () => estado.bloqueios.filter(([x]) => x === meuId).map(([, y]) => y),
+    bloquear: async (id) => { estado.bloqueios.push([meuId, id]); return true; },
+    desbloquear: async (id) => {
+      estado.bloqueios = estado.bloqueios.filter(([x, y]) => !(x === meuId && y === id));
+      return true;
+    },
+  };
+}
+test('direct: enviar grava e volta do banco; lista mostra última mensagem real', async () => {
+  const estado = { conversas: [], mensagens: [], bloqueios: [] };
+  const eu = bancoDirectSimulado('aaa', estado);
+  const inicio = await direct.iniciarConversaDirect(eu, 'bbb');
+  ok(inicio.conversaId, 'conversa criada no banco');
+  const deNovo = await direct.iniciarConversaDirect(eu, 'bbb');
+  eq(deNovo.conversaId, inicio.conversaId, 'duplicada abre a existente');
+  eq(estado.conversas.length, 1, 'par único, sem duplicar');
+  let lista = await direct.listarConversasDirect(eu);
+  eq(lista.length, 1); eq(lista[0].ultimaMensagem, null, 'vazia honesta');
+  const envio = await direct.enviarMensagemDirect(eu, lista[0], 'Olá, tudo bem?');
+  ok(envio.mensagem && envio.mensagem.id, 'enviada só com confirmação');
+  lista = await direct.listarConversasDirect(eu);
+  eq(lista[0].ultimaMensagem, 'Olá, tudo bem?', 'última mensagem real do banco');
+  const outro = bancoDirectSimulado('bbb', estado);
+  const listaOutro = await direct.listarConversasDirect(outro);
+  eq(listaOutro.length, 1, 'outra pessoa vê a conversa');
+  eq(listaOutro[0].outraPessoa.id, 'aaa');
+});
+test('direct: falhar não marca enviado; vazio e não participante recusam', async () => {
+  const estado = { conversas: [], mensagens: [], bloqueios: [], falharEnvio: true };
+  const eu = bancoDirectSimulado('aaa', estado);
+  await direct.iniciarConversaDirect(eu, 'bbb');
+  const lista = await direct.listarConversasDirect(eu);
+  const envio = await direct.enviarMensagemDirect(eu, lista[0], 'oi');
+  ok(envio.erro && envio.erro.includes('NÃO foi enviada'), 'falha honesta, sem enviado falso');
+  eq(estado.mensagens.length, 0, 'nada gravado na falha');
+  const vazio = await direct.enviarMensagemDirect(eu, lista[0], '   ');
+  ok(vazio.erro, 'mensagem vazia recusa');
+  const estranho = bancoDirectSimulado('zzz', estado);
+  eq((await direct.listarConversasDirect(estranho)).length, 0, 'não participante não lê');
+  const envioEstranho = await direct.enviarMensagemDirect(estranho, lista[0], 'invadi');
+  ok(envioEstranho.erro, 'não participante não manda');
+});
+test('direct: bloqueado não manda nem recebe; denúncia de mensagem registra', async () => {
+  const estado = { conversas: [], mensagens: [], bloqueios: [['bbb', 'aaa']] };
+  const eu = bancoDirectSimulado('aaa', estado);
+  const inicio = await direct.iniciarConversaDirect(eu, 'bbb');
+  ok(inicio.erro, 'bloqueado pelo outro não abre conversa');
+  estado.bloqueios = [];
+  await direct.iniciarConversaDirect(eu, 'bbb');
+  let lista = await direct.listarConversasDirect(eu);
+  await eu.bloquear('bbb');
+  const envio = await direct.enviarMensagemDirect(eu, lista[0], 'oi');
+  ok(envio.erro && envio.erro.includes('bloqueou'), 'eu bloqueei: não mando');
+  const outro = bancoDirectSimulado('bbb', estado);
+  const listaOutro = await direct.listarConversasDirect(outro);
+  const envioOutro = await direct.enviarMensagemDirect(outro, listaOutro[0], 'oi');
+  ok(envioOutro.erro, 'bloqueado não manda para mim');
+  const d = store.criarDenuncia([], {
+    alvoTipo: 'direct-mensagem', alvoId: 'msg-1',
+    alvoTexto: 'Mensagem no Direct: ofensa', motivo: 'ofensa',
+  });
+  eq(d.length, 1, 'denúncia de mensagem do Direct registra');
+  joga(() => store.criarDenuncia(d, {
+    alvoTipo: 'direct-mensagem', alvoId: 'msg-1',
+    alvoTexto: 'Mensagem no Direct: ofensa', motivo: 'ofensa',
+  }), 'denúncia duplicada recusa');
+});
+test('direct: SQL com RLS de participante/bloqueio e entrada na navegação', () => {
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-direct.sql'), 'utf8');
+  ok(sql.includes('direct_conversas') && sql.includes('direct_mensagens') && sql.includes('direct_bloqueios'), 'tabelas do Direct');
+  ok(sql.includes('enable row level security') && sql.includes('direct_bloqueio_entre'), 'RLS + bloqueio no banco');
+  ok(sql.includes('unique (participante_a, participante_b)'), 'par único sem duplicar');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes("id: 'direct'") && page.includes("case 'direct':"), 'Direct visível na navegação');
+  const comp = fs.readFileSync(path.join(__dirname, '..', 'components', 'Direct.tsx'), 'utf8');
+  ok(comp.includes('conta do banco') && comp.includes('Denunciar mensagem'), 'sem banco avisa; denúncia na mensagem');
+});
+
+
+// ---------- Volta do login social/link (Google etc.) ----------
+// Teste real do Leandro (29/12 noite): Google autentica, usuário
+// aparece no Supabase, app voltava calado ao login. Banco simulado
+// executando capturarSessaoBancoDaUrl + resolverVoltaLoginBanco.
+function prepararBancoVolta(cenario) {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = {
+    localStorage: global.localStorage,
+    location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' },
+    history: { replaceState: (_a, _b, url) => { global.window.location.pathname = url; } },
+  };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const banco = require('/tmp/paralelo-test/banco.js');
+  global.fetch = async (url, init = {}) => {
+    const auth = (init.headers && init.headers.Authorization) || '';
+    const token = auth.replace('Bearer ', '');
+    const json = (dados, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => dados,
+      text: async () => JSON.stringify(dados),
+    });
+    if (url.includes('/auth/v1/user')) {
+      if (token === 'token-invalido') return json({ message: 'invalid' }, 401);
+      return json({ id: 'uid-' + token, email: token + '@exemplo.com' });
+    }
+    if (url.includes('/rpc/is_admin')) return json(token === 'admin');
+    if (url.includes('/rest/v1/profiles')) {
+      if (cenario.erroPerfil) return json({ message: 'rls' }, 403);
+      if (token === 'existente') return json([{ id: 'uid-existente', name: 'Maria', handle: 'maria', account_type: 'pessoal' }]);
+      if (token === 'empresa') return json([{ id: 'uid-empresa', name: 'Clínica Boa', handle: 'clinica', account_type: 'empresarial', business_status: 'pendente', business_data: null }]);
+      if (token === 'empresa-ok') return json([{ id: 'uid-empresa-ok', name: 'Clínica Boa', handle: 'clinica', account_type: 'empresarial', business_status: 'aprovada', business_data: null }]);
+      return json([]);
+    }
+    return json({}, 404);
+  };
+  return banco;
+}
+function voltarComToken(banco, token) {
+  global.localStorage.clear();
+  global.window.location.hash = `#access_token=${token}&refresh_token=r-${token}&expires_in=3600&token_type=bearer`;
+  global.window.location.search = '';
+  return banco.capturarSessaoBancoDaUrl();
+}
+const contextoVolta = { perfilLocalExiste: false, perfilLocalEmail: null, empresaLocalBloqueada: false, conviteValido: false };
+test('volta social: admin, existente, nova sem convite, empresarial e erro (sequencial, globals do navegador)', async () => {
+  let banco = prepararBancoVolta({});
+  let volta = voltarComToken(banco, 'admin');
+  eq(volta.entrou, true);
+  let r = await banco.resolverVoltaLoginBanco(volta, contextoVolta);
+  eq(r.destino, 'admin'); ok(r.aviso.includes('Administrador validado'), 'aviso de admin');
+  eq(r.sessao.email, 'admin@exemplo.com');
+
+  // volta social: conta existente no banco entra sem convite de novo
+  banco = prepararBancoVolta({});
+  r = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'existente'), contextoVolta);
+  eq(r.destino, 'app'); eq(r.perfilBanco.nome, 'Maria');
+  const okEmpresa = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'empresa-ok'), contextoVolta);
+  eq(okEmpresa.destino, 'app', 'empresarial aprovada entra');
+
+  // volta social: conta nova sem convite ouve o motivo, sem silêncio
+  banco = prepararBancoVolta({});
+  r = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'novo'), contextoVolta);
+  eq(r.destino, 'login');
+  ok(r.aviso.includes('não tem perfil') && r.aviso.includes('só abre com convite'), 'motivo na tela');
+  ok(r.aviso.includes('não é administrador'), 'separado não-admin declarado');
+  eq(r.limparSessao, true, 'sessão não fica fingindo entrada');
+  const comConvite = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'novo'), { ...contextoVolta, conviteValido: true });
+  eq(comConvite.destino, 'criar-perfil', 'com convite válido completa cadastro');
+
+  // volta social: empresarial pendente vai para aguardando validação
+  banco = prepararBancoVolta({});
+  r = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'empresa'), contextoVolta);
+  eq(r.destino, 'aguardando-validacao');
+  ok(r.aviso.includes('aguardando o administrador'), 'aviso de aguardando');
+
+  // volta social: erro do provedor e sessão não confirmada têm aviso
+  banco = prepararBancoVolta({});
+  global.window.location.hash = '#error=access_denied&error_description=User+cancelled';
+  global.window.location.search = '';
+  volta = banco.capturarSessaoBancoDaUrl();
+  eq(volta.entrou, false); ok(volta.erro.includes('cancelada'), 'erro resumido');
+  r = await banco.resolverVoltaLoginBanco(volta, contextoVolta);
+  eq(r.destino, 'login'); ok(!r.aviso.includes('access_denied'), 'sem código cru na tela');
+  global.window.location.hash = '';
+  global.window.location.search = '?error=unsupported_provider&error_description=Provider+is+not+enabled';
+  const voltaQuery = banco.capturarSessaoBancoDaUrl();
+  ok(voltaQuery.erro && voltaQuery.erro.includes('não está ligado'), 'erro na query não é silêncio');
+  const invalida = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'token-invalido'), contextoVolta);
+  eq(invalida.destino, 'login');
+  ok(invalida.aviso.includes('não foi confirmada'), 'sessão não confirmada avisa');
+  const erroPerfil = await banco.resolverVoltaLoginBanco(
+    voltarComToken(prepararBancoVolta({ erroPerfil: true }), 'existente'),
+    contextoVolta,
+  );
+  eq(erroPerfil.destino, 'login');
+  ok(erroPerfil.aviso.includes('não consegui conferir o seu perfil'), 'erro do banco não vira falta de convite');
+});
+test('volta social: decisão pura e aviso visível na tela de login', () => {
+  eq(voltaLogin.decidirVoltaLogin({ sessaoConfirmada: true, ehAdmin: false, perfilBanco: null, perfilLocalCompativel: true, empresaLocalBloqueada: false, conviteValido: false }).destino, 'app', 'perfil local do mesmo e-mail entra');
+  eq(voltaLogin.decidirVoltaLogin({ sessaoConfirmada: true, ehAdmin: false, perfilBanco: null, perfilLocalCompativel: false, empresaLocalBloqueada: true, conviteValido: false }).destino, 'login', 'perfil local de outra pessoa não abre');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok((page.match(/\{avisoVoltaLogin\}/g) || []).length >= 6, 'aviso desenhado nas telas de entrada e no app');
+  ok(page.includes('resolverVoltaLoginBanco(volta'), 'volta resolve de ponta a ponta');
+});
+
 // ---------- Resultado ----------
 (async () => {
-  await Promise.all(pendentes);
+  for (const pendente of pendentes) await pendente();
   console.log(`\nTestes de lógica do ParaLelo: ${passados} passaram, ${falhados} falharam (total ${passados + falhados}).`);
   if (falhas.length) {
     console.log('Falhas:');

@@ -16,6 +16,8 @@ const ROTULO_ALVO: Record<AlvoDenuncia, string> = {
   post: 'este post',
   comentario: 'este comentário',
   usuario: 'esta pessoa',
+  'direct-mensagem': 'esta mensagem do Direct',
+  'direct-conversa': 'esta conversa do Direct',
 };
 
 export default function Denunciar({ alvoTipo, alvoTexto, onEnviar, onCancelar }: Props) {

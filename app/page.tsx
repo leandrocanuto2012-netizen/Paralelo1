@@ -83,7 +83,6 @@ import {
   removerMembroGrupo,
   conexoesPadrao,
   criarAlertaAdmin,
-  criarConviteLink,
   criarDenuncia,
   criarMomento,
   criarPost,
@@ -107,11 +106,11 @@ import {
   marcarAlertasLidos,
   mencionaPerseguicao,
   membershipsPadrao,
+  mesclarPostsBanco,
   momentosAtivos,
   normalizarGrupos,
   novosMarcos,
   perfilPadrao,
-  podeCriarConta,
   pontuacaoConvidador,
   postsPadrao,
   privacidadePadrao,
@@ -131,7 +130,6 @@ import {
   responderTopico,
   revogarConviteLink,
   temLaudoAprovado,
-  validarConviteLink,
   validarDescricaoAcessibilidade,
   TEXTO_MARCO_USUARIOS,
 } from '../lib/store';
@@ -166,6 +164,12 @@ import {
   bloquearUsuarioBanco,
   capturarSessaoBancoDaUrl,
   buscarPostsBanco,
+  comentarPostBanco,
+  excluirComentarioBanco,
+  excluirMensagemDirectBanco,
+  excluirPostBanco,
+  lerSessaoBanco,
+  reagirPostBanco,
   buscarValidacaoEmpresaBanco,
   desbloquearUsuarioBanco,
   entrarAdminBanco,
@@ -179,11 +183,12 @@ import {
   registrarDenunciaBanco,
   resolverDenunciaBanco,
   resolverValidacaoEmpresaBanco,
+  resolverVoltaLoginBanco,
+  sairBanco,
   sincronizarPerfilBanco,
   trocarSenhaAdminBanco,
-  verificarAdminBanco,
 } from '../lib/banco';
-import type { EmpresaBanco } from '../lib/banco';
+import type { EmpresaBanco, PerfilBanco } from '../lib/banco';
 import {
   empresaPodeUsarRede,
   resolverValidacaoEmpresa,
@@ -202,6 +207,8 @@ import {
 import type { ResultadoValidacaoConvite } from '../lib/convite-servidor';
 import AcessibilidadeBar from '../components/AcessibilidadeBar';
 import BoasVindas from '../components/BoasVindas';
+import ConfigurarPermissoes from '../components/ConfigurarPermissoes';
+import { deveOferecerPermissoes, registroPermissoes, type ResultadoPermissoes } from '../lib/permissoes';
 import Autorizacao from '../components/Autorizacao';
 import Login from '../components/Login';
 import CriarPerfil from '../components/CriarPerfil';
@@ -216,6 +223,7 @@ import Servicos from '../components/Servicos';
 import Salvos from '../components/Salvos';
 import PerfilAba from '../components/Perfil';
 import Amigos from '../components/Amigos';
+import Direct from '../components/Direct';
 import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
 import { DicasPersonalizadas, Farmacias, Receituario, Terapias } from '../components/Saude';
@@ -228,8 +236,8 @@ import ContaBanco from '../components/ContaBanco';
 import Ferramentas from '../components/Ferramentas';
 import IconeRede from '../components/IconeRede';
 
-type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'aguardando-validacao' | 'app' | 'saida';
-type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Tela = 'bemvindo' | 'permissoes' | 'autorizacao' | 'login' | 'criar-perfil' | 'aguardando-validacao' | 'app' | 'saida';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'direct' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -286,6 +294,13 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Amigos',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5a6.5 6.5 0 0 1 4 5.5" /></svg>
+    ),
+  },
+  {
+    id: 'direct',
+    nome: 'Direct',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" /></svg>
     ),
   },
   {
@@ -402,6 +417,9 @@ function App() {
   // Abertura do app: depois de entrar, abre direto no Metaverso.
   const [aba, setAba] = useState<Aba>(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : ABA_ABERTURA);
   const [hidratado, setHidratado] = useState(false);
+  // Para onde voltar depois da tela de permissões (quem já usa o app
+  // vê a configuração uma vez na abertura e segue para onde iria).
+  const [voltarAposPermissoes, setVoltarAposPermissoes] = useState<Tela | null>(null);
 
   const [perfil, setPerfil] = useState<Perfil>(perfilPadrao());
   const [perfilExiste, setPerfilExiste] = useState(false);
@@ -451,6 +469,7 @@ function App() {
   const [usuarioLogado, setUsuarioLogado] = useState<string | null>(null);
   // Aviso de comemoração a cada 100 usuários (mostra uma vez por marca).
   const [anuncioMarco, setAnuncioMarco] = useState<string | null>(null);
+  const [avisoErro, setAvisoErro] = useState<string | null>(null);
   // Minha acessibilidade + laudo + foto colorida do sol (Metaverso).
   const [descricaoAcessibilidade, setDescricaoAcessibilidade] = useState<DescricaoAcessibilidade>(descricaoAcessibilidadePadrao());
   const [laudo, setLaudo] = useState<Laudo | null>(null);
@@ -471,6 +490,8 @@ function App() {
   // Retorno do login OAuth (aviso que aparece no topo do app).
   const [avisoLoginRede, setAvisoLoginRede] = useState<string | null>(null);
   const oauthProcessado = useRef(false);
+  const voltaLoginProcessada = useRef(false);
+  const destinoAposAutorizacao = useRef<Tela | null>(null);
   // Config do OAuth (IDs públicos — NEXT_PUBLIC_*; sem chaves, "a configurar").
   const oauthConfig: ConfigOAuth = useMemo(
     () =>
@@ -559,16 +580,12 @@ function App() {
   // confirma. Sem resposta do servidor, vale a validação local.
   const conviteAtivo = useMemo(() => {
     if (!conviteToken) return null;
-    if (
-      veredictoServidor &&
-      (veredictoServidor.estado === 'revogado' ||
-        veredictoServidor.estado === 'forjado' ||
-        veredictoServidor.estado === 'expirado')
-    ) {
+    // Só convite ASSINADO e válido no servidor libera conta pessoal.
+    // Token sem assinatura (cv1) ou sem veredicto do servidor não
+    // libera — validação local de token forjável era o grave.
+    if (!(veredictoServidor?.estado === 'valido' && veredictoServidor.assinado)) {
       return null;
     }
-    const local = validarConviteLink(convitesLink, conviteToken);
-    if (local) return local;
     // Convite assinado (cv2) válido no servidor: no aparelho do
     // convidado ele não está na lista local nem decodifica como cv1,
     // então monta o convite a partir do veredicto do servidor — sem
@@ -643,19 +660,19 @@ function App() {
       setTela('bemvindo');
       return;
     }
-    if (!autorizacaoValida(autorizacao)) {
-      setTela('autorizacao');
+    let destino: Tela;
+    if (!autorizacaoValida(autorizacao)) destino = 'autorizacao';
+    else if (!perfilExiste) destino = 'criar-perfil';
+    else if (sessao === 'dentro' && empresaBloqueada) destino = 'aguardando-validacao';
+    else destino = sessao === 'dentro' ? 'app' : 'login';
+    // Permissões do aparelho: oferecer uma vez na abertura (quem já
+    // usa o app também), sem travar — negar/pular segue para o destino.
+    if (deveOferecerPermissoes(lerJson<unknown>(CHAVES.permissoesConfig, null))) {
+      setVoltarAposPermissoes(destino);
+      setTela('permissoes');
       return;
     }
-    if (!perfilExiste) {
-      setTela('criar-perfil');
-      return;
-    }
-    if (sessao === 'dentro' && empresaBloqueada) {
-      setTela('aguardando-validacao');
-      return;
-    }
-    setTela(sessao === 'dentro' ? 'app' : 'login');
+    setTela(destino);
   }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada]);
 
   // Aplica as preferências de acessibilidade no documento.
@@ -688,17 +705,19 @@ function App() {
     void buscarPostsBanco()
       .then((remotos) => {
         if (!remotos.length) return;
-        setPosts((locais) => {
-          const ids = new Set(locais.map((p) => p.id));
-          const novos = remotos.filter((p) => !ids.has(p.id));
-          return novos.length ? [...novos, ...locais] : locais;
-        });
+        setPosts((locais) => mesclarPostsBanco(locais, remotos));
       })
       .catch(() => undefined);
   }, []);
 
-  const persistir = useCallback((chave: string, valor: unknown) => {
-    gravarJson(chave, valor);
+  // Persistir DIZ se gravou: quota cheia vira aviso na tela, nunca
+  // comemoração de salvamento que some no recarregar.
+  const persistir = useCallback((chave: string, valor: unknown): boolean => {
+    const gravou = gravarJson(chave, valor);
+    if (!gravou) {
+      setAvisoErro('Não consegui guardar neste aparelho (armazenamento cheio). Apague fotos/vídeos antigos e tente de novo — nada foi dado como salvo.');
+    }
+    return gravou;
   }, []);
 
   // ---------- espelho opcional (nunca bloqueia, nunca quebra) ----------
@@ -770,9 +789,23 @@ function App() {
       // só começa depois da autorização, na próxima tela.
       const novo = aplicarModo(modo, config);
       setConfig(novo);
-      setTela('autorizacao');
+      // Primeira abertura: depois do modo, configurar as permissões
+      // do aparelho (com consentimento) e só então a autorização.
+      setVoltarAposPermissoes('autorizacao');
+      setTela('permissoes');
     },
     [config],
+  );
+
+  const concluirPermissoes = useCallback(
+    (resultado: ResultadoPermissoes | null, pulou: boolean) => {
+      // Guarda neste aparelho que já foi oferecida/feita (ou pulada),
+      // para não pedir em toda abertura. Refazer: Perfil → Acessibilidade.
+      persistir(CHAVES.permissoesConfig, registroPermissoes(resultado, pulou));
+      setTela(voltarAposPermissoes || 'autorizacao');
+      setVoltarAposPermissoes(null);
+    },
+    [persistir, voltarAposPermissoes],
   );
 
   const autorizar = useCallback(async () => {
@@ -784,8 +817,15 @@ function App() {
     persistir(CHAVES.acessibilidade, config);
     // Transição com a voz do Alex, e aí entra no app.
     await falarAteFim(TEXTO_TRANSICAO_METAVERSO, config);
-    setTela(perfilExiste ? 'login' : 'criar-perfil');
-  }, [config, perfilExiste, persistir]);
+    const pendente = destinoAposAutorizacao.current;
+    destinoAposAutorizacao.current = null;
+    if (pendente && podeEntrar(consentimento)) {
+      persistir(CHAVES.sessao, 'dentro');
+      setTela(pendente);
+    } else {
+      setTela(perfilExiste ? 'login' : 'criar-perfil');
+    }
+  }, [config, perfilExiste, persistir, consentimento]);
 
   const salvarPerfil = useCallback(
     (p: Perfil) => {
@@ -822,9 +862,17 @@ function App() {
       // banco neste aparelho (sem conta no banco, fica só local e a
       // tela de aguardando orienta a criar/entrar no banco).
       void sincronizarPerfilBanco(novo).catch(() => undefined);
-      setTela('login');
+      // Editar perfil JÁ DENTRO do app não joga para o login: continua
+      // dentro. Só cadastro novo (fora do app) vai para o login.
+      if (tela === 'app') {
+        setTela('app');
+      } else if (empresaPodeUsarRede(novo)) {
+        setTela('login');
+      } else {
+        setTela('login');
+      }
     },
-    [persistir, perfilExiste, conviteAtivo, perfil, alertasAdmin],
+    [persistir, perfilExiste, conviteAtivo, perfil, alertasAdmin, tela],
   );
 
   const entrar = useCallback(
@@ -878,7 +926,7 @@ function App() {
       // Sem exceção: nem a primeira conta do aparelho abre sem convite
       // (regra do Leandro, 2026-12-28). Quem já está dentro gera o
       // convite no Passaporte; quem já tem conta entra normalmente.
-      let conviteValido = Boolean(conviteToken) && podeCriarConta(convitesLink, conviteToken);
+      let conviteValido = false;
       // O servidor valida SEMPRE que há token — inclusive aparelho novo
       // sem contas (antes ele era pulado e convite revogado/forjado
       // passava na validação local do primeiro cadastro).
@@ -891,11 +939,11 @@ function App() {
             veredicto.estado === 'expirado'
           ) {
             conviteValido = false;
-          } else if (veredicto.estado === 'valido') {
+          } else if (veredicto.estado === 'valido' && veredicto.assinado) {
             conviteValido = true;
           }
-          // 'inexistente' (link antigo, só na lista local) e
-          // 'nao-configurado' mantêm o veredicto local.
+          // Qualquer outro estado (incl. sem assinatura ou servidor
+          // não configurado) NÃO libera conta pessoal.
         }
       }
       const empresarial = perfilExiste && perfil.tipoConta === 'empresarial';
@@ -905,6 +953,9 @@ function App() {
         }
         if (veredictoServidor?.estado === 'forjado') {
           return 'Este convite não é válido. Peça um convite novo para alguém que já está no ParaLelo.';
+        }
+        if (conviteToken) {
+          return 'Este convite não foi validado no servidor do ParaLelo, então não abre conta pessoal. Peça um convite novo assinado para alguém que já está dentro.';
         }
         return 'Conta pessoal só abre com link de convite válido do ParaLelo. Empresa ou clínica pode criar a conta empresarial sem convite.';
       }
@@ -955,11 +1006,22 @@ function App() {
       setTela('criar-perfil');
       return;
     }
+    // Perfil guardado no aparelho NÃO entra direto sem senha: é
+    // preciso ter conta criada e já ter entrado com ela neste
+    // aparelho (usuarioLogado conhecido). Sem isso, login com senha.
+    const jaEntrouComConta = Boolean(
+      usuarioLogado && contas.some((c) => c.usuario === usuarioLogado),
+    );
+    if (!jaEntrouComConta) {
+      setAvisoErro('Para entrar, digite seu usuário e senha. Perfil guardado no aparelho, sozinho, não abre a conta.');
+      setTela('login');
+      return;
+    }
     persistir(CHAVES.sessao, 'dentro');
     iniciarSessao(usuarioLogado || perfil.usuario);
     setAba(ABA_ABERTURA);
     setTela(empresaBloqueada ? 'aguardando-validacao' : 'app');
-  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario, perfilExiste, empresaBloqueada]);
+  }, [persistir, consentido, autorizado, iniciarSessao, usuarioLogado, perfil.usuario, perfilExiste, empresaBloqueada, contas]);
 
   const pedirSaida = useCallback(() => setTela('saida'), []);
 
@@ -995,10 +1057,24 @@ function App() {
     (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }): string | null => {
       try {
         const novos = criarPost(posts, { ...input, autor: perfil.nome });
+        if (!persistir(CHAVES.posts, novos)) {
+          return 'Não consegui guardar o post neste aparelho (armazenamento cheio). Ele NÃO foi publicado — apague fotos/vídeos antigos e tente de novo.';
+        }
         setPosts(novos);
-        persistir(CHAVES.posts, novos);
         const post = novos[0];
-        void publicarPostBanco(post, perfil).then((gravou) => { if (!gravou) espelhar('posts', payloadPost(post, null)); }).catch(() => undefined);
+        void publicarPostBanco(post, perfil).then((gravado) => {
+          if (gravado) {
+            // Liga a cópia local ao registro do banco: ao reabrir não
+            // duplica, e excluir/reagir/comentar mexem no banco.
+            setPosts((atuais) => {
+              const ligados = atuais.map((p) => (p.id === post.id ? { ...p, bancoId: gravado.bancoId, autorId: gravado.autorId } : p));
+              gravarJson(CHAVES.posts, ligados);
+              return ligados;
+            });
+          } else {
+            setAvisoErro('Post guardado só neste aparelho — o banco não confirmou (sem login no banco ou sem conexão). Ele ainda não aparece para outras pessoas.');
+          }
+        }).catch(() => undefined);
         alertarPerseguicao(post.texto);
         return null;
       } catch (e) {
@@ -1012,8 +1088,10 @@ function App() {
     (input: { texto?: string; foto?: string; fotoDescricao?: string }): string | null => {
       try {
         const novos = criarMomento(momentos, input);
+        if (!persistir(CHAVES.momentos, novos)) {
+          return 'Não consegui guardar o momento neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
+        }
         setMomentos(novos);
-        persistir(CHAVES.momentos, novos);
         void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
         return null;
       } catch (e) {
@@ -1025,14 +1103,19 @@ function App() {
 
   // Publica o vídeo gravado no ParaVivo: ele aparece em Momentos.
   const publicarParaVivoAcao = useCallback(
-    (video: string, duracaoSegundos: number) => {
+    (video: string, duracaoSegundos: number): string | null => {
       try {
         const novos = publicarParaVivo(momentos, { video, duracaoSegundos });
+        if (!persistir(CHAVES.momentos, novos)) {
+          return 'Não consegui guardar o vídeo neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
+        }
         setMomentos(novos);
-        persistir(CHAVES.momentos, novos);
-        void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
-      } catch {
-        // O componente ParaVivo já valida antes; aqui só não quebra.
+        void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
+          if (!gravou) setAvisoErro('Vídeo guardado só neste aparelho — o banco não confirmou o momento.');
+        }).catch(() => undefined);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui guardar o vídeo.';
       }
     },
     [momentos, persistir, espelhar],
@@ -1040,7 +1123,18 @@ function App() {
 
   const reagir = useCallback(
     (postId: string, reacao: Reacao) => {
+      const post = posts.find((p) => p.id === postId);
+      if (!post) return;
       const novos = alternarReacao(posts, postId, reacao);
+      const minhaNova = novos.find((p) => p.id === postId)?.minhaReacao ?? null;
+      if (post.bancoId) {
+        // Post do banco: reação só vale quando o banco confirma.
+        void reagirPostBanco(post.bancoId, minhaNova).then((ok) => {
+          if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
+          else setAvisoErro('A reação NÃO foi gravada no banco (sem login no banco ou sem conexão). Nada mudou.');
+        }).catch(() => setAvisoErro('A reação NÃO foi gravada no banco. Nada mudou.'));
+        return;
+      }
       setPosts(novos);
       persistir(CHAVES.posts, novos);
     },
@@ -1049,13 +1143,29 @@ function App() {
 
   const comentar = useCallback(
     (postId: string, texto: string) => {
+      const post = posts.find((p) => p.id === postId);
+      if (!post || !texto.trim()) return;
+      if (post.bancoId) {
+        void comentarPostBanco(post.bancoId, texto).then((gravado) => {
+          if (!gravado) {
+            setAvisoErro('O comentário NÃO foi gravado no banco (sem login no banco ou sem conexão). Ele não foi publicado.');
+            return;
+          }
+          const novos = posts.map((p) => p.id === postId
+            ? { ...p, comentarios: [...p.comentarios, { id: `banco-${gravado.bancoId}`, bancoId: gravado.bancoId, autorId: gravado.autorId, autor: perfil.nome, texto: texto.trim(), criadoEm: Date.now() }] }
+            : p);
+          setPosts(novos);
+          persistir(CHAVES.posts, novos);
+          alertarPerseguicao(texto);
+        }).catch(() => setAvisoErro('O comentário NÃO foi gravado no banco. Ele não foi publicado.'));
+        return;
+      }
       const novos = adicionarComentario(posts, postId, texto);
       setPosts(novos);
       persistir(CHAVES.posts, novos);
-      espelhar('comments', { content: texto.trim() });
       alertarPerseguicao(texto);
     },
-    [posts, persistir, espelhar, alertarPerseguicao],
+    [posts, perfil.nome, persistir, alertarPerseguicao],
   );
 
   const salvar = useCallback(
@@ -1069,7 +1179,25 @@ function App() {
 
   const excluir = useCallback(
     (postId: string) => {
-      const novos = excluirPost(posts, postId);
+      const post = posts.find((p) => p.id === postId);
+      if (!post) return;
+      const meuId = lerSessaoBanco()?.usuarioId ?? null;
+      let novos: typeof posts;
+      try {
+        novos = excluirPost(posts, postId, meuId);
+      } catch (e) {
+        setAvisoErro(e instanceof Error ? e.message : 'Não consegui excluir.');
+        return;
+      }
+      if (post.bancoId) {
+        // Excluir de verdade: primeiro o banco confirma, depois sai
+        // da tela. Sem confirmação, fica — nada de ressuscitar.
+        void excluirPostBanco(post.bancoId).then((ok) => {
+          if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
+          else setAvisoErro('O post NÃO foi excluído no banco (sem login do dono ou sem conexão). Ele continua publicado.');
+        }).catch(() => setAvisoErro('O post NÃO foi excluído no banco. Ele continua publicado.'));
+        return;
+      }
       setPosts(novos);
       persistir(CHAVES.posts, novos);
     },
@@ -1259,41 +1387,32 @@ function App() {
       if (texto.length < 3) return 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).';
       if (texto.length > 200) return 'A apresentação pode ter no máximo 200 caracteres.';
       if (!perfil.nome.trim()) return 'Não consegui identificar quem está convidando.';
-      try {
-        const assinado = await criarConviteAssinado({
-          apresentacao: texto,
-          convidadorNome: perfil.nome,
-          convidadorUsuario: perfil.usuario,
-        });
-        if (!('erro' in assinado)) {
-          const novos = registrarConviteLinkAssinado(convitesLink, {
-            token: assinado.token,
-            expiraEm: assinado.expiraEm,
-            apresentacao: texto,
-            convidadorNome: perfil.nome,
-            convidadorUsuario: perfil.usuario,
-            convidadorFoto: perfil.foto,
-          });
-          setConvitesLink(novos);
-          persistir(CHAVES.convitesLink, novos);
-          return null;
-        }
-      } catch {
-        /* cai para o link simples local */
+      // Só convite assinado, com sessão do banco e registro no banco.
+      // Sem isso, erro honesto — nenhum link simples é criado.
+      const assinado = await criarConviteAssinado({
+        apresentacao: texto,
+        convidadorNome: perfil.nome,
+        convidadorUsuario: perfil.usuario,
+      }).catch(() => ({ erro: 'sem-resposta', mensagem: undefined }));
+      if ('erro' in assinado) {
+        return (
+          assinado.mensagem ||
+          (assinado.erro === 'sem-sessao-banco'
+            ? 'Para criar convite, entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) e tente de novo.'
+            : 'Não consegui criar o convite assinado agora. Nenhum convite foi criado; tente de novo.')
+        );
       }
-      try {
-        const novos = criarConviteLink(convitesLink, {
-          apresentacao: texto,
-          convidadorNome: perfil.nome,
-          convidadorUsuario: perfil.usuario,
-          convidadorFoto: perfil.foto,
-        });
-        setConvitesLink(novos);
-        persistir(CHAVES.convitesLink, novos);
-        return null;
-      } catch (e) {
-        return e instanceof Error ? e.message : 'Não consegui criar o convite.';
-      }
+      const novos = registrarConviteLinkAssinado(convitesLink, {
+        token: assinado.token,
+        expiraEm: assinado.expiraEm,
+        apresentacao: texto,
+        convidadorNome: perfil.nome,
+        convidadorUsuario: perfil.usuario,
+        convidadorFoto: perfil.foto,
+      });
+      setConvitesLink(novos);
+      persistir(CHAVES.convitesLink, novos);
+      return null;
     },
     [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir],
   );
@@ -1873,8 +1992,10 @@ function App() {
         // registro deste aparelho e nada é fingido.
         void registrarDenunciaBanco(novas[0]).catch(() => undefined);
         void registrarAlertaBanco(novosAlertas[0]).catch(() => undefined);
-      } catch {
-        // Denúncia inválida: o componente mostra o erro; aqui não quebra.
+      } catch (e) {
+        // Denúncia recusada (duplicada/inválida) aparece para a pessoa —
+        // nunca some em silêncio.
+        setAvisoErro(e instanceof Error ? e.message : 'Não consegui registrar a denúncia.');
       }
     },
     [denuncias, alertasAdmin, persistir],
@@ -1891,14 +2012,31 @@ function App() {
         void resolverDenunciaBanco(id, resolucao).catch(() => undefined);
         if (resolucao === 'apagar') {
           if (denuncia.alvoTipo === 'post') {
-            const novosPosts = excluirPost(posts, denuncia.alvoId);
+            const alvo = posts.find((p) => p.id === denuncia.alvoId);
+            const novosPosts = posts.filter((p) => p.id !== denuncia.alvoId);
             setPosts(novosPosts);
             persistir(CHAVES.posts, novosPosts);
+            if (alvo?.bancoId) {
+              void excluirPostBanco(alvo.bancoId).then((ok) => {
+                if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas o post NÃO foi apagado no banco (RLS/login de admin). Ele pode voltar ao reabrir — rode o SQL v2 e entre como admin do banco.');
+              }).catch(() => undefined);
+            }
           } else if (denuncia.alvoTipo === 'comentario') {
             const [postId, comentarioId] = denuncia.alvoId.split(':');
+            const postAlvo = posts.find((p) => p.id === postId);
+            const comentarioAlvo = postAlvo?.comentarios.find((c) => c.id === comentarioId);
             const novosPosts = excluirComentario(posts, postId, comentarioId);
             setPosts(novosPosts);
             persistir(CHAVES.posts, novosPosts);
+            if (comentarioAlvo?.bancoId) {
+              void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
+                if (!ok) setAvisoErro('Comentário apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+              }).catch(() => undefined);
+            }
+          } else if (denuncia.alvoTipo === 'direct-mensagem') {
+            void excluirMensagemDirectBanco(denuncia.alvoId).then((ok) => {
+              if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas a mensagem do Direct NÃO foi apagada no banco (RLS/login de admin ou SQL do Direct não rodado). Ela pode continuar na conversa.');
+            }).catch(() => undefined);
           } else if (denuncia.alvoTipo === 'usuario') {
             const novosAmigos = amigos.filter((a) => a.id !== denuncia.alvoId);
             setAmigos(novosAmigos);
@@ -1923,18 +2061,30 @@ function App() {
 
   const apagarPostAdminAcao = useCallback(
     (postId: string) => {
-      const novos = excluirPost(posts, postId);
+      const alvo = posts.find((p) => p.id === postId);
+      const novos = posts.filter((p) => p.id !== postId);
       setPosts(novos);
       persistir(CHAVES.posts, novos);
+      if (alvo?.bancoId) {
+        void excluirPostBanco(alvo.bancoId).then((ok) => {
+          if (!ok) setAvisoErro('Post apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+        }).catch(() => undefined);
+      }
     },
     [posts, persistir],
   );
 
   const apagarComentarioAdminAcao = useCallback(
     (postId: string, comentarioId: string) => {
+      const comentarioAlvo = posts.find((p) => p.id === postId)?.comentarios.find((c) => c.id === comentarioId);
       const novos = excluirComentario(posts, postId, comentarioId);
       setPosts(novos);
       persistir(CHAVES.posts, novos);
+      if (comentarioAlvo?.bancoId) {
+        void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
+          if (!ok) setAvisoErro('Comentário apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+        }).catch(() => undefined);
+      }
     },
     [posts, persistir],
   );
@@ -2086,37 +2236,130 @@ function App() {
     [empresaBloqueada, registrarAcessoAcao, carregarFilasAdminBanco],
   );
 
-  // Volta do login social/link por e-mail: captura a sessão do banco
-  // da URL. Sessão do banco já aberta (ex.: Perfil → Banco): se o
-  // banco reconhecer como administrador, o Admin já abre validado.
+  // Volta do login social/link por e-mail (Google, Facebook/Instagram,
+  // X, magic link) e sessão do banco já aberta: resolve de ponta a
+  // ponta no banco (sessão + is_admin + perfil) e aplica o destino.
+  // Antes só administrador era tratado e o aviso só aparecia dentro
+  // do app: conta comum/nova voltava calada para o login (teste real
+  // do Leandro com Google, 29/12 noite). Agora nenhum caminho é
+  // silencioso — ver lib/volta-login.ts.
   useEffect(() => {
-    if (!hidratado || adminAutenticado) return;
+    if (!hidratado || adminAutenticado || voltaLoginProcessada.current) return;
+    // Com link de convite na URL, espera o veredicto do servidor
+    // antes de decidir: convite válido não pode ser recusado por
+    // pressa da volta social.
+    if (conviteToken && !veredictoServidor) return;
+    voltaLoginProcessada.current = true;
     const volta = capturarSessaoBancoDaUrl();
-    if (volta.erro) setAvisoLoginRede(volta.erro);
     let vivo = true;
-    verificarAdminBanco()
-      .then((r) => {
-        if (vivo && r.admin) {
-          setAdminEmail(r.admin.email);
+    resolverVoltaLoginBanco(volta, {
+      perfilLocalExiste: perfilExiste,
+      perfilLocalEmail: perfil.email || null,
+      empresaLocalBloqueada: empresaBloqueada,
+      conviteValido: Boolean(conviteAtivo),
+    })
+      .then(async (r) => {
+        if (!vivo) return;
+        // Abertura comum, sem volta social: só administrador
+        // reconhecido abre direto (comportamento anterior). Sessão
+        // do banco esquecida no aparelho não abre a rede sozinha.
+        if (!volta.entrou && !volta.erro && r.destino !== 'admin') return;
+        setAvisoLoginRede(r.aviso);
+        if (r.limparSessao) await sairBanco().catch(() => undefined);
+        // Perfil que veio do banco vira o perfil deste aparelho
+        // (conta existente em aparelho novo entra como ela mesma,
+        // não como perfil padrão/seed).
+        const aplicarPerfilBanco = (pb: PerfilBanco) => {
+          const novo: Perfil = {
+            ...perfilPadrao(),
+            ...(perfilExiste && perfil.email?.trim().toLowerCase() === pb.email.trim().toLowerCase() ? perfil : {}),
+            nome: pb.nome || perfil.nome,
+            usuario: pb.usuario || perfil.usuario,
+            email: pb.email,
+            tipoConta: pb.tipoConta,
+            empresa: pb.empresa || perfil.empresa,
+            validacaoEmpresa: pb.validacao || perfil.validacaoEmpresa,
+          };
+          setPerfil(novo);
+          setPerfilExiste(true);
+          persistir(CHAVES.perfil, novo);
+          return novo;
+        };
+        if (r.destino === 'admin' && r.sessao) {
+          setAdminEmail(r.sessao.email);
           setAdminAutenticado(true);
+          setAdminViaPerfil(true);
+          persistir(CHAVES.sessao, 'dentro');
+          iniciarSessao(perfil.usuario || r.sessao.email);
+          setAba('admin');
+          setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);
-          // Voltou do link do e-mail / login social: abre a área
-          // Admin direto. Antes a sessão era capturada e ele ficava
-          // parado na tela de login, como se não tivesse entrado.
-          if (volta.entrou) {
-            setAdminViaPerfil(true);
-            persistir(CHAVES.sessao, 'dentro');
-            setAba('admin');
-            setTela('app');
-            setAvisoLoginRede('Administrador validado no banco. Área Admin aberta. ✓');
-          }
-        } else if (vivo && volta.entrou && r.erro) {
-          setAvisoLoginRede(r.erro);
+          return;
         }
+        if (r.destino === 'app' || r.destino === 'aguardando-validacao') {
+          const pb = r.perfilBanco ? aplicarPerfilBanco(r.perfilBanco) : perfil;
+          // LGPD não é pulada pelo login social: sem autorização/
+          // consentimento, a conta reconhecida espera nessas telas
+          // com o aviso visível, e entra ao concluir.
+          if (!autorizado) {
+            destinoAposAutorizacao.current = r.destino;
+            setTela('autorizacao');
+            return;
+          }
+          if (!consentido) {
+            destinoAposAutorizacao.current = r.destino;
+            setAvisoLoginRede(`${r.aviso} Concorde com o Termo de Uso e Privacidade abaixo para concluir a entrada.`);
+            setTela('login');
+            return;
+          }
+          persistir(CHAVES.sessao, 'dentro');
+          iniciarSessao(pb.usuario || r.sessao?.email || perfil.usuario);
+          if (r.destino === 'app') setAba(ABA_ABERTURA);
+          setTela(r.destino);
+          return;
+        }
+        if (r.destino === 'criar-perfil') {
+          setTela('criar-perfil');
+          return;
+        }
+        setTela('login');
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (vivo) {
+          setAvisoLoginRede(
+            'O login voltou do provedor, mas não consegui concluir a entrada no banco do ParaLelo. Tente de novo ou entre com e-mail e senha.',
+          );
+          setTela('login');
+        }
+      });
     return () => { vivo = false; };
-  }, [hidratado, adminAutenticado, carregarFilasAdminBanco, persistir]);
+  }, [
+    hidratado,
+    adminAutenticado,
+    conviteToken,
+    veredictoServidor,
+    conviteAtivo,
+    perfilExiste,
+    perfil,
+    empresaBloqueada,
+    autorizado,
+    consentido,
+    carregarFilasAdminBanco,
+    persistir,
+    iniciarSessao,
+  ]);
+
+  // Consentimento dado depois da volta social: conclui a entrada
+  // que ficou pendente, sem pedir o login de novo.
+  useEffect(() => {
+    if (!consentido || !autorizado) return;
+    const pendente = destinoAposAutorizacao.current;
+    if (!pendente || tela !== 'login') return;
+    destinoAposAutorizacao.current = null;
+    persistir(CHAVES.sessao, 'dentro');
+    iniciarSessao(perfil.usuario);
+    setTela(pendente);
+  }, [consentido, autorizado, tela, persistir, iniciarSessao, perfil.usuario]);
 
   const sairAdminAcao = useCallback(() => {
     setAdminAutenticado(false);
@@ -2368,6 +2611,14 @@ function App() {
             onRemoverExterno={removerExterno}
           />
         );
+      case 'direct':
+        return (
+          <Direct
+            config={config}
+            onDenunciar={denunciarAcao}
+            onIrPerfil={() => irParaAba('perfil')}
+          />
+        );
       case 'amigos':
         return (
           <Amigos
@@ -2551,6 +2802,18 @@ function App() {
     empresasBanco, erroEmpresasBanco, resolverValidacaoEmpresaAcao, atualizarEmpresasBancoAcao, resolverValidacaoBancoAcao,
   ]);
 
+  // Aviso da volta do login social/link: aparece também no login,
+  // cadastro e autorização — antes só era desenhado dentro do app,
+  // então quem caía no login não via motivo nenhum.
+  const avisoVoltaLogin = avisoLoginRede ? (
+    <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
+      <strong>{avisoLoginRede}</strong>
+      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoLoginRede(null)}>
+        Fechar
+      </button>
+    </div>
+  ) : null;
+
   // ---------- telas de primeiro acesso ----------
   if (tela === 'bemvindo') {
     return (
@@ -2562,7 +2825,25 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
+        {avisoVoltaLogin}
         <BoasVindas config={config} onEscolher={escolherModo} />
+        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+      </>
+    );
+  }
+
+  if (tela === 'permissoes') {
+    return (
+      <>
+        <header className="header">
+          <div className="header-inner">
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
+            <span className="header-spacer" />
+            <AcessibilidadeBar config={config} onChange={setConfig} compacto />
+          </div>
+        </header>
+        {avisoVoltaLogin}
+        <ConfigurarPermissoes config={config} onConcluir={concluirPermissoes} />
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
     );
@@ -2578,6 +2859,7 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
+        {avisoVoltaLogin}
         {!perfilExiste && !conviteAtivo && !cadastroEmpresarial ? (
           <div className="tela-centro">
             <div className="tela-card">
@@ -2623,6 +2905,7 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
+        {avisoVoltaLogin}
         <Autorizacao config={config} onAutorizar={autorizar} />
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
@@ -2639,6 +2922,7 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
+        {avisoVoltaLogin}
         <Login
           config={config}
           contas={contas}
@@ -2672,6 +2956,7 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
+        {avisoVoltaLogin}
         <div className="tela-centro">
           <div className="tela-card">
             <div className="tela-logo">
@@ -2772,10 +3057,12 @@ function App() {
 
       <Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />
 
-      {avisoLoginRede && (
-        <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
-          <strong>{avisoLoginRede}</strong>
-          <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoLoginRede(null)}>
+      {avisoVoltaLogin}
+
+      {avisoErro && (
+        <div className="card" role="alert" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center', borderColor: '#c0392b' }}>
+          <strong>{avisoErro}</strong>
+          <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoErro(null)}>
             Fechar
           </button>
         </div>

@@ -12,7 +12,9 @@ export type EstadoWhatsApp = 'sem-numero' | 'salvo' | 'confirmado';
 
 export function estadoWhatsApp(conexao: Conexoes['whatsapp']): EstadoWhatsApp {
   if (!conexao) return 'sem-numero';
-  return conexao.confirmado ? 'confirmado' : 'salvo';
+  // Só código conferido no servidor (business) é confirmado. Registro
+  // antigo 'wa-me' era sucesso falso e volta a ser só salvo.
+  return conexao.confirmado && conexao.confirmadoPor === 'business' ? 'confirmado' : 'salvo';
 }
 
 // Código curto de confirmação (6 dígitos), gerado pelo app.
@@ -50,14 +52,17 @@ export function iniciarConfirmacaoWhatsApp(
   return { ...conexao, codigo: gerarCodigoConfirmacao() };
 }
 
-// "Já confirmei no WhatsApp": marca como confirmado. Honestidade: isto
-// confirma que a pessoa abriu o WhatsApp com a mensagem — NÃO é uma
-// prova criptográfica de que o número é dela.
+// Marca confirmado SÓ pelo código conferido no servidor (business).
+// Abrir o wa.me à mão é manual e NÃO confirma — chamar com 'wa-me'
+// é erro, para nenhum caminho voltar a marcar sucesso falso.
 export function confirmarWhatsApp(
   conexao: NonNullable<Conexoes['whatsapp']>,
   metodo: 'wa-me' | 'business',
   agora: number = Date.now(),
 ): NonNullable<Conexoes['whatsapp']> {
+  if (metodo !== 'business') {
+    throw new Error('Abrir o WhatsApp à mão não confirma o número. Confirme pelo código verificado no servidor.');
+  }
   const { codigo: _codigo, ...resto } = conexao;
   void _codigo;
   return { ...resto, confirmado: true, confirmadoPor: metodo, confirmadoEm: agora };

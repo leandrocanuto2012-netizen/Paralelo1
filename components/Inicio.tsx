@@ -3,7 +3,7 @@ import type { Acessibilidade, AlvoDenuncia, CorPost, DescricaoAcessibilidade, Mo
 import { COMUNIDADES, CORES_POST } from '../lib/types';
 import ParaVivo from './ParaVivo';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
-import { filtrarPosts, momentosAtivos } from '../lib/store';
+import { filtrarPosts, momentosAtivos, validarFoto } from '../lib/store';
 import { validarVideo } from '../lib/paravivo';
 import type { FiltroFeed, Amigo } from '../lib/types';
 import PostCard from './PostCard';
@@ -27,7 +27,7 @@ interface Props {
   amigos: Amigo[];
   onAlternarFeedAmigos: () => void;
   // Publicar o vídeo gravado no ParaVivo (vai para Momentos).
-  onPublicarParaVivo: (video: string, duracaoSegundos: number) => void;
+  onPublicarParaVivo: (video: string, duracaoSegundos: number) => string | null;
   // Selo Verificado do autor (laudo aprovado) e a descrição de
   // acessibilidade (cartão compacto no Início, quando preenchida).
   verificado?: boolean;
@@ -96,6 +96,8 @@ export default function Inicio({
     if (!arquivo) return;
     try {
       const dataUrl = await lerArquivoComoDataUrl(arquivo);
+      const erroFoto = validarFoto(dataUrl);
+      if (erroFoto) { setErro(erroFoto); return; }
       if (onde === 'post') setFoto(dataUrl);
       else setMomentoFoto(dataUrl);
     } catch {

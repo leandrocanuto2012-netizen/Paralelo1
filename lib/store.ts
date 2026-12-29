@@ -65,6 +65,7 @@ export const CHAVES = {
   usuarioLogado: 'paralelo-usuario-v1',
   acessibilidade: 'paralelo-acessibilidade-v1',
   boasVindasVista: 'paralelo-boas-vindas-v1',
+  permissoesConfig: 'paralelo-permissoes-config-v1',
   supabaseMap: 'paralelo-supabase-map-v1',
   lgpdConsentimento: 'paralelo-lgpd-consentimento-v1',
   lgpdRegistro: 'paralelo-lgpd-registro-v1',
@@ -112,16 +113,20 @@ function ler(chave: string): string | null {
   return memoria.has(chave) ? memoria.get(chave)! : null;
 }
 
-function gravar(chave: string, valor: string): void {
+// Grava e DIZ se gravou. Quota cheia NÃO é sucesso: devolve false e
+// quem chama avisa a pessoa em vez de comemorar um salvamento que
+// some no recarregar (sucesso falso é defeito prioritário).
+export function gravar(chave: string, valor: string): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(chave, valor);
-      return;
+      return true;
     }
   } catch {
-    /* ignora */
+    return false;
   }
   memoria.set(chave, valor);
+  return true;
 }
 
 export function lerJson<T>(chave: string, padrao: T): T {
@@ -134,8 +139,12 @@ export function lerJson<T>(chave: string, padrao: T): T {
   }
 }
 
-export function gravarJson(chave: string, valor: unknown): void {
-  gravar(chave, JSON.stringify(valor));
+export function gravarJson(chave: string, valor: unknown): boolean {
+  try {
+    return gravar(chave, JSON.stringify(valor));
+  } catch {
+    return false;
+  }
 }
 
 // Apaga TODOS os dados do ParaLelo guardados neste navegador (LGPD:
@@ -226,6 +235,10 @@ export function validarPost(input: {
 }): string | null {
   if (!input.texto.trim() && !input.foto && !input.video) return 'Escreva algo ou escolha uma foto.';
   if (input.texto.length > 500) return 'O texto pode ter no máximo 500 caracteres.';
+  if (input.foto) {
+    const erroFoto = validarFoto(input.foto);
+    if (erroFoto) return erroFoto;
+  }
   if (input.foto && (!input.fotoDescricao || input.fotoDescricao.trim().length < 3)) {
     return 'A foto precisa de uma descrição com pelo menos 3 caracteres (acessibilidade).';
   }
@@ -248,6 +261,21 @@ export function validarServicoLink(input: { nome: string; url: string }): string
 export function validarTopico(input: { titulo: string; texto: string }): string | null {
   if (!input.titulo.trim()) return 'O tópico precisa de um título.';
   if (!input.texto.trim()) return 'Escreva o conteúdo do tópico.';
+  return null;
+}
+
+// Foto guardada no aparelho: só imagem de verdade (png/jpg/webp/gif
+// em base64) e até 2 MB — sem isso, foto gigante estoura a quota e
+// o post some no recarregar, ou arquivo que não é foto entra como foto.
+export const TAMANHO_MAX_FOTO_BYTES = 2_000_000;
+export function validarFoto(foto: string | undefined): string | null {
+  if (!foto) return null;
+  if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(foto)) {
+    return 'Esse arquivo não é uma foto válida (use PNG, JPG, WEBP ou GIF).';
+  }
+  if (foto.length > TAMANHO_MAX_FOTO_BYTES) {
+    return 'Foto muito grande para guardar no aparelho (máximo 2 MB). Escolha uma foto menor.';
+  }
   return null;
 }
 
@@ -330,8 +358,33 @@ export function alternarSalvar(posts: Post[], postId: string): Post[] {
   return posts.map((p) => (p.id === postId ? { ...p, salvo: !p.salvo } : p));
 }
 
-export function excluirPost(posts: Post[], postId: string): Post[] {
+export function excluirPost(posts: Post[], postId: string, meuAutorId?: string | null): Post[] {
+  const post = posts.find((p) => p.id === postId);
+  // Post do banco de outro autor não se exclui daqui: sem conferir o
+  // dono, o botão Excluir apagava (localmente) post de outra pessoa.
+  if (post?.bancoId && post.autorId && meuAutorId !== post.autorId) {
+    throw new Error('Esse post é de outra pessoa — só o autor pode excluir.');
+  }
   return posts.filter((p) => p.id !== postId);
+}
+
+// Junta o feed do banco com o local sem duplicar o próprio post:
+// casa por bancoId e, para posts antigos ainda sem bancoId gravado,
+// por autor+texto+descrição em janela de 10 minutos. O local fica
+// (reações/salvo deste aparelho); o remoto repetido não entra.
+export function mesclarPostsBanco(locais: Post[], remotos: Post[]): Post[] {
+  const bancoIds = new Set(locais.map((p) => p.bancoId).filter(Boolean));
+  const novos = remotos.filter((r) => {
+    if (r.bancoId && bancoIds.has(r.bancoId)) return false;
+    const repetido = locais.some((l) =>
+      !l.bancoId &&
+      l.texto.trim() === r.texto.trim() &&
+      (l.fotoDescricao || '') === (r.fotoDescricao || '') &&
+      (!l.autor || !r.autor || l.autor === r.autor) &&
+      Math.abs(l.criadoEm - r.criadoEm) < 10 * 60 * 1000);
+    return !repetido;
+  });
+  return novos.length ? [...novos, ...locais] : locais;
 }
 
 export function criarMomento(
@@ -339,6 +392,8 @@ export function criarMomento(
   input: { texto?: string; foto?: string; fotoDescricao?: string },
 ): Momento[] {
   if (!input.texto?.trim() && !input.foto) throw new Error('Escreva algo ou escolha uma foto.');
+  const erroFotoMomento = validarFoto(input.foto);
+  if (erroFotoMomento) throw new Error(erroFotoMomento);
   if (input.foto && (!input.fotoDescricao || input.fotoDescricao.trim().length < 3)) {
     throw new Error('A foto do momento precisa de uma descrição com pelo menos 3 caracteres.');
   }
@@ -1405,6 +1460,11 @@ export function criarDenuncia(
   if (!['odio', 'ofensa', 'spam', 'outro'].includes(input.motivo)) {
     throw new Error('Escolha o motivo da denúncia.');
   }
+  // Denúncia duplicada (mesmo alvo, ainda pendente) não entra de novo
+  // em silêncio: a pessoa é avisada que já está na fila.
+  if (denuncias.some((d) => d.status === 'pendente' && d.alvoTipo === input.alvoTipo && d.alvoId === input.alvoId)) {
+    throw new Error('Você já denunciou esse conteúdo — ele já está na fila de análise.');
+  }
   const denuncia: Denuncia = {
     id: novoId(),
     alvoTipo: input.alvoTipo,
@@ -1964,12 +2024,16 @@ export function estadoConviteLink(
   if (convite) {
     if (convite.revogado) return 'revogado';
     if (agora >= convite.expiraEm) return 'expirado';
+    // Link antigo sem assinatura (cv1) não vale mais, nem na lista
+    // local de quem criou: qualquer um forja um igual (2026-12-29).
+    if (!convite.assinado || !token.startsWith('cv2.')) return 'inexistente';
     return 'valido';
   }
+  // Fora da lista local, token sem assinatura nunca é válido aqui;
+  // cv2 de outro aparelho só vale com o veredicto do servidor.
   const dados = decodificarTokenConvite(token);
-  if (!dados) return 'inexistente';
-  if (agora >= dados.expiraEm) return 'expirado';
-  return 'valido';
+  if (dados && agora >= dados.expiraEm) return 'expirado';
+  return 'inexistente';
 }
 
 // O convite válido, ou null quando não serve para cadastro.
@@ -1979,7 +2043,7 @@ export function validarConviteLink(
   agora: number = Date.now(),
 ): ConviteLink | null {
   if (estadoConviteLink(convites, token, agora) !== 'valido') return null;
-  return convites.find((c) => c.token === token) || conviteAutocontido(token, agora);
+  return convites.find((c) => c.token === token) || null;
 }
 
 // Criar conta nova só com um link válido. Sem link, expirado ou

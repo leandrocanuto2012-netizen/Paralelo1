@@ -33,6 +33,7 @@ type ConstrutorReconhecimento = new () => {
   onresult: ((e: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
@@ -50,6 +51,8 @@ export function ouvirUmaVez(callbacks: {
   onTexto: (texto: string) => void;
   onErro?: (motivo: string) => void;
   onFim?: () => void;
+  // Só quando o navegador confirma que o microfone abriu de verdade.
+  onInicio?: () => void;
 }): Escuta | null {
   const Construtor = obterConstrutor();
   if (!Construtor) {
@@ -67,6 +70,9 @@ export function ouvirUmaVez(callbacks: {
   rec.lang = 'pt-BR';
   rec.continuous = false;
   rec.interimResults = false;
+  rec.onstart = () => {
+    if (!parado) callbacks.onInicio?.();
+  };
   rec.onresult = (e) => {
     try {
       const texto = e.results[0][0].transcript || '';

@@ -61,8 +61,9 @@ export default function ParaFala({ config, onComando }: Props) {
     setErro(null);
     setOuvido('');
     setResposta('');
-    setOuvindo(true);
+    // "Ouvindo" só quando o microfone abrir de verdade (onInicio).
     const escuta = ouvirUmaVez({
+      onInicio: () => setOuvindo(true),
       onTexto: (texto) => {
         setOuvido(texto);
         const acao = interpretarComando(texto);

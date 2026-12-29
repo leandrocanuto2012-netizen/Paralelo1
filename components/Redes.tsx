@@ -11,10 +11,9 @@ import type { Acessibilidade, Conexoes, LinkExterno } from '../lib/types';
 import {
   confirmarWhatsApp,
   estadoWhatsApp,
-  iniciarConfirmacaoWhatsApp,
-  linkConfirmacaoWhatsApp,
   salvarWhatsApp,
 } from '../lib/conexoes';
+import { gravarConfirmacaoWhatsAppBanco, lerSessaoBanco } from '../lib/banco';
 import {
   CHAVE_ESTADO_OAUTH,
   CHAVE_REDE_OAUTH,
@@ -66,7 +65,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
   // Verificação por código (WhatsApp Business): o código enviado fica
   // só na memória desta tela — nunca é guardado.
   const [businessConfigurado, setBusinessConfigurado] = useState<boolean | null>(null);
-  const [codigoEnviado, setCodigoEnviado] = useState<string | null>(null);
+  const [desafioCodigo, setDesafioCodigo] = useState<string | null>(null);
   const [codigoDigitado, setCodigoDigitado] = useState('');
   const [enviandoCodigo, setEnviandoCodigo] = useState(false);
 
@@ -113,29 +112,31 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
     }
   };
 
-  // wa.me (grátis): abre o WhatsApp com a mensagem e o código.
-  const confirmarNoWhatsApp = () => {
+  // wa.me à mão é MANUAL e não confirma número nenhum: só abre o
+  // WhatsApp. Confirmado só pelo código conferido no servidor e
+  // gravado no banco (abaixo). Nada de "Já confirmei".
+  const abrirWhatsAppManual = () => {
     const whats = conexoes.whatsapp;
     if (!whats || !whats.numero) {
-      setErro('Digite o número de novo abaixo para confirmar.');
+      setErro('Digite o número de novo abaixo.');
       return;
     }
-    const comCodigo = whats.codigo ? whats : iniciarConfirmacaoWhatsApp(whats);
-    if (!whats.codigo) onSalvarConexoes({ ...conexoes, whatsapp: comCodigo });
     setErro(null);
-    window.open(linkConfirmacaoWhatsApp(comCodigo.numero!, comCodigo.codigo!), '_blank');
-    setAviso(`WhatsApp aberto com o código ${comCodigo.codigo}. Depois de enviar a mensagem por lá, toque em “Já confirmei no WhatsApp”.`);
+    window.open(`https://wa.me/${whats.numero.replace(/\D/g, '')}`, '_blank');
+    setAviso('WhatsApp aberto à mão. Isso NÃO confirma o número — a confirmação é pelo código verificado no servidor, abaixo.');
   };
 
-  const jaConfirmeiWhatsApp = () => {
-    const whats = conexoes.whatsapp;
-    if (!whats) return;
-    onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'wa-me') });
-    setAviso('WhatsApp confirmado! ✓');
-    void falar('WhatsApp confirmado!', config);
+  // WhatsApp Business: o servidor envia o código e confere o que a
+  // pessoa digitou. O código nunca vem para esta tela; vem só um
+  // desafio assinado. Confirmado só depois de gravar no banco.
+  const cabecalhoBanco = () => {
+    const sessao = lerSessaoBanco();
+    return {
+      'Content-Type': 'application/json',
+      ...(sessao?.accessToken ? { Authorization: `Bearer ${sessao.accessToken}` } : {}),
+    };
   };
 
-  // WhatsApp Business: envia o código e confere o que a pessoa digitou.
   const enviarCodigoBusiness = async () => {
     const whats = conexoes.whatsapp;
     if (!whats?.numero) {
@@ -147,16 +148,16 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
     try {
       const resp = await fetch('/api/whatsapp-verificar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ numero: whats.numero }),
+        headers: cabecalhoBanco(),
+        body: JSON.stringify({ acao: 'enviar', numero: whats.numero }),
       });
-      const dados = (await resp.json()) as { ok?: boolean; codigo?: string; erro?: string; mensagem?: string };
-      if (!dados.ok) {
+      const dados = (await resp.json()) as { ok?: boolean; desafio?: string; erro?: string; mensagem?: string };
+      if (!dados.ok || !dados.desafio) {
         if (dados.erro === 'nao-configurado') setBusinessConfigurado(false);
-        setErro(dados.mensagem || 'Não foi possível enviar o código.');
+        setErro(dados.mensagem || 'Não foi possível enviar o código. O número continua não confirmado.');
         return;
       }
-      setCodigoEnviado(dados.codigo || null);
+      setDesafioCodigo(dados.desafio);
       setAviso('Código enviado no seu WhatsApp. Digite o código de 6 números abaixo.');
     } catch {
       setErro('Não foi possível falar com o servidor para enviar o código.');
@@ -165,18 +166,34 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
     }
   };
 
-  const confirmarCodigoBusiness = () => {
+  const confirmarCodigoBusiness = async () => {
     const whats = conexoes.whatsapp;
-    if (!whats || !codigoEnviado) return;
-    if (codigoDigitado.trim() !== codigoEnviado) {
-      setErro('O código não confere. Confira o número que chegou no seu WhatsApp.');
-      return;
+    if (!whats?.numero || !desafioCodigo) return;
+    setErro(null);
+    try {
+      const resp = await fetch('/api/whatsapp-verificar', {
+        method: 'POST',
+        headers: cabecalhoBanco(),
+        body: JSON.stringify({ acao: 'conferir', numero: whats.numero, codigo: codigoDigitado, desafio: desafioCodigo }),
+      });
+      const dados = (await resp.json()) as { ok?: boolean; mensagem?: string };
+      if (!dados.ok) {
+        setErro(dados.mensagem || 'O código não confere.');
+        return;
+      }
+      const gravou = await gravarConfirmacaoWhatsAppBanco(whats.numeroMascarado);
+      if (!gravou) {
+        setErro('O código conferiu no servidor, mas a confirmação não gravou no banco, então o número NÃO está confirmado. Confira a conta do banco e o SQL das confirmações.');
+        return;
+      }
+      onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'business') });
+      setDesafioCodigo(null);
+      setCodigoDigitado('');
+      setAviso('WhatsApp confirmado por código e gravado no banco! ✓');
+      void falar('WhatsApp confirmado!', config);
+    } catch {
+      setErro('Não foi possível falar com o servidor para conferir o código.');
     }
-    onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'business') });
-    setCodigoEnviado(null);
-    setCodigoDigitado('');
-    setAviso('WhatsApp confirmado por código! ✓');
-    void falar('WhatsApp confirmado!', config);
   };
 
   // Login oficial (OAuth): sai para o provedor e volta com o código.
@@ -245,7 +262,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
             <div className="lista-item-titulo">WhatsApp</div>
             <div className="lista-item-sub">
               {estadoWhats === 'confirmado'
-                ? `✓ Confirmado · ${whats!.numeroMascarado}${whats!.confirmadoPor === 'business' ? ' (por código)' : ' (pelo WhatsApp)'}`
+                ? `✓ Confirmado no banco · ${whats!.numeroMascarado} (por código)`
                 : estadoWhats === 'salvo'
                   ? `Salvo · ${whats!.numeroMascarado} — falta confirmar`
                   : 'Não conectado'}
@@ -278,8 +295,8 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
           <div className="confirmar-box">
             <h3>Confirmar o WhatsApp</h3>
             <p>
-              O número está salvo, mas ainda não está verificado. Confirme de um dos dois jeitos —
-              os dois são de graça para você confirmar, e o planeta do WhatsApp passa a mostrar ✓.
+              O número está salvo, mas ainda não está verificado. A confirmação de verdade é
+              pelo código verificado no servidor e gravado no banco.
             </p>
             {!whats.numero && (
               <>
@@ -301,21 +318,14 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
             )}
             {whats.numero && (
               <>
-                {whats.codigo && (
-                  <p>
-                    Seu código de confirmação: <strong className="codigo-confirmacao">{whats.codigo}</strong>
-                  </p>
-                )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn" onClick={confirmarNoWhatsApp}>
-                    <IconeRede rede="whatsapp" /> Confirmar no WhatsApp
-                  </button>
-                  <button type="button" className="btn secundario" onClick={jaConfirmeiWhatsApp}>
-                    <IconeRede rede="whatsapp" /> Já confirmei no WhatsApp
+                  <button type="button" className="btn secundario" onClick={abrirWhatsAppManual}>
+                    <IconeRede rede="whatsapp" /> Abrir WhatsApp (manual)
                   </button>
                 </div>
                 <p className="nota-honesta">
-                  Isso confirma que você abriu o WhatsApp com a mensagem — não é uma prova de que o número é seu.
+                  Abrir o WhatsApp à mão NÃO confirma o número. Confirmado só pelo código
+                  verificado no servidor e gravado no banco, abaixo.
                 </p>
               </>
             )}
@@ -324,13 +334,13 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
             {businessConfigurado === null && <p style={{ color: 'var(--muted)' }}>Verificando se a verificação por código está ligada…</p>}
             {businessConfigurado === false && (
               <p className="nota-honesta">
-                A configurar — o administrador ainda não ligou a verificação por código.
-                Use a confirmação gratuita pelo WhatsApp acima.
+                A configurar — a verificação por código ainda não está ligada no servidor.
+                Enquanto isso, o número fica salvo e NÃO confirmado.
               </p>
             )}
             {businessConfigurado === true && whats.numero && (
               <>
-                {!codigoEnviado ? (
+                {!desafioCodigo ? (
                   <button type="button" className="btn secundario" onClick={() => void enviarCodigoBusiness()} disabled={enviandoCodigo}>
                     <IconeRede rede="whatsapp" /> {enviandoCodigo ? 'Enviando…' : 'Enviar código no WhatsApp'}
                   </button>
@@ -345,7 +355,7 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
                       aria-label="Código de verificação de 6 números"
                       style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 14px' }}
                     />
-                    <button type="button" className="btn" onClick={confirmarCodigoBusiness}>
+                    <button type="button" className="btn" onClick={() => void confirmarCodigoBusiness()}>
                       Confirmar código
                     </button>
                   </div>

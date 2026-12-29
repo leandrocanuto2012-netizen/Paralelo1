@@ -39,9 +39,11 @@ export async function ativarLibras(): Promise<boolean> {
   try {
     if (!widgetAtivo) {
       new window.VLibras.Widget('https://vlibras.gov.br/app');
-      widgetAtivo = true;
+      // Só é sucesso se o widget aparecer de verdade na tela.
+      await new Promise((r) => setTimeout(r, 600));
+      widgetAtivo = Boolean(document.querySelector('[vw]'));
     }
-    return true;
+    return widgetAtivo;
   } catch {
     return false;
   }

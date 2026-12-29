@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Acessibilidade } from '../lib/types';
-import { descrever, pararFala, vozesAparelhoPtBr } from '../lib/voz';
+import { descreverAteFim, pararFala, rotuloVozAtual } from '../lib/voz';
 
 interface Props {
   config: Acessibilidade;
@@ -10,6 +10,7 @@ interface Props {
 
 export default function AcessibilidadeBar({ config, onChange, compacto }: Props) {
   const [ouvindo, setOuvindo] = useState(false);
+  const [erroVoz, setErroVoz] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -33,15 +34,17 @@ export default function AcessibilidadeBar({ config, onChange, compacto }: Props)
     const texto =
       'Você está na Rede Social ParaLelo. Use as abas no menu para navegar: ' +
       'Início, Explorar, Fóruns, Redes, Banco e Governo, Salvos e Perfil.';
+    setErroVoz(null);
     setOuvindo(true);
-    await descrever(texto, config);
+    const motor = await descreverAteFim(texto, config);
     setOuvindo(false);
+    if (motor === 'nenhum') setErroVoz('Não consegui ler em voz alta neste aparelho.');
   };
 
   return (
     <div className="acess-bar" role="group" aria-label="Acessibilidade rápida">
       <button type="button" className="acess-btn" onClick={ouvirPagina} aria-label="Ouvir esta página">
-        {ouvindo ? 'Ouvindo…' : 'Ouvir'}
+        {ouvindo ? 'Lendo…' : 'Ouvir'}
       </button>
       <button type="button" className="acess-btn" onClick={() => pararFala()} aria-label="Parar a voz">
         Parar
@@ -101,9 +104,8 @@ export default function AcessibilidadeBar({ config, onChange, compacto }: Props)
       </button>
       {!compacto && (
         <span style={{ color: '#fff', opacity: 0.85, fontSize: '0.85rem' }}>
-          {config.vozEngine === 'kokoro'
-            ? config.vozKokoro === 'pm_alex' ? 'Voz Alex' : 'Voz Dora'
-            : 'Voz do aparelho'}
+          {rotuloVozAtual(config)}
+          {erroVoz ? ` · ${erroVoz}` : ''}
         </span>
       )}
     </div>

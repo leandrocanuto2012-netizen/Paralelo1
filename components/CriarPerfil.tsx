@@ -5,6 +5,7 @@
 // Botões grandes, alto contraste e leitura da tela pela voz.
 import { useRef, useState } from 'react';
 import type { Acessibilidade, Perfil } from '../lib/types';
+import { validarFoto } from '../lib/store';
 import type { DadosEmpresa, ErrosCadastro, TipoConta } from '../lib/cadastro';
 import {
   RECURSOS_ACESSIBILIDADE_EMPRESA,
@@ -159,7 +160,13 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
   const escolherFoto = (arquivo: File | undefined) => {
     if (!arquivo) return;
     const leitor = new FileReader();
-    leitor.onload = () => setFoto(String(leitor.result));
+    leitor.onload = () => {
+      const dataUrl = String(leitor.result);
+      const erroFoto = validarFoto(dataUrl);
+      if (erroFoto) { setErros((e) => ({ ...e, foto: erroFoto })); return; }
+      setFoto(dataUrl);
+    };
+    leitor.onerror = () => setErros((e) => ({ ...e, foto: 'Não consegui ler a foto. Tente outra imagem.' }));
     leitor.readAsDataURL(arquivo);
   };
 

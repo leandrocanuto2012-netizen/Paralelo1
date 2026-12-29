@@ -107,6 +107,9 @@ export interface Comentario {
   id: string;
   texto: string;
   criadoEm: number;
+  autor?: string; // autor real (banco); sem autor = dono do aparelho
+  autorId?: string;
+  bancoId?: string;
 }
 
 export interface Post {
@@ -114,7 +117,10 @@ export interface Post {
   texto: string;
   cor: CorPost;
   comunidade: string | null;
-  autor?: string; // quem postou (nome). Sem autor = o dono do perfil.
+  autor?: string; // quem postou (nome real). Sem autor = o dono do perfil.
+  autorId?: string; // id do autor no banco (auth.users/profiles)
+  autorUsuario?: string; // @ do autor real, quando o banco traz
+  bancoId?: string; // id na tabela posts; sem ele, o post é só local
   foto?: string; // data URL (fica só no navegador; nunca vai ao Supabase)
   video?: string; // data URL do vídeo (local, no aparelho; nunca vai ao Supabase)
   fotoDescricao?: string; // descrição obrigatória quando há foto
@@ -219,7 +225,7 @@ export interface ServicoLink {
 // Dicas personalizadas (pedido do Leandro em 28/12/2026).
 export type AbaId =
   | 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes'
-  | 'amigos' | 'familia' | 'medicos'
+  | 'amigos' | 'direct' | 'familia' | 'medicos'
   | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios'
   | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
@@ -233,6 +239,7 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   foruns: 'Fóruns',
   redes: 'Redes',
   amigos: 'Amigos',
+  direct: 'Direct',
   familia: 'Família',
   medicos: 'Médicos',
   farmacias: 'Farmácias',
@@ -371,7 +378,7 @@ export const ROTULOS_MOTIVO_DENUNCIA: Record<MotivoDenuncia, string> = {
   outro: 'Outro',
 };
 
-export type AlvoDenuncia = 'post' | 'comentario' | 'usuario';
+export type AlvoDenuncia = 'post' | 'comentario' | 'usuario' | 'direct-mensagem' | 'direct-conversa';
 
 export interface Denuncia {
   id: string;

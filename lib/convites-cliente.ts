@@ -1,11 +1,12 @@
 // Cliente do convite no servidor — chamadas às rotas /api/convite-*.
-// Tudo aqui é melhor esforço: sem rede, sem segredo configurado ou sem
-// Supabase, o app cai para a validação local (lib/store.ts) e continua
-// funcionando — o servidor só ENDURECE o convite, nunca é obrigatório
-// para entrar. Nenhuma destas funções joga erro: devolvem null/false.
+// Regra (2026-12-29): convite pessoal só vale assinado e validado no
+// servidor; sem validação do servidor, NÃO libera conta pessoal
+// (nada de cair para validação local de token sem assinatura).
+// Criar convite manda a sessão da conta do banco (Authorization).
 
 import type { AceiteServidor, ResultadoValidacaoConvite } from './convite-servidor';
 import type { ConviteLink } from './types';
+import { lerSessaoBanco } from './banco';
 
 export type { AceiteServidor, ResultadoValidacaoConvite };
 
@@ -40,9 +41,13 @@ export async function anexarHashesConvite(convites: ConviteLink[]): Promise<Conv
 
 async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promise<T | null> {
   try {
+    const sessao = lerSessaoBanco();
     const resp = await fetch(rota, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessao?.accessToken ? { Authorization: `Bearer ${sessao.accessToken}` } : {}),
+      },
       body: JSON.stringify(corpo),
     });
     const dados = (await resp.json().catch(() => null)) as T | null;
@@ -64,20 +69,19 @@ export async function validarConviteServidor(token: string): Promise<ResultadoVa
   return dados as ResultadoValidacaoConvite;
 }
 
-// Pede ao servidor um link assinado (cv2). Devolve o token ou o erro:
-// 'nao-configurado' = CONVITE_SECRET não está no Render (o chamador
-// cai para o link simples local, cv1).
+// Pede ao servidor um link assinado (cv2), com a sessão do banco.
+// Erro volta com a mensagem honesta do servidor — sem link simples.
 export async function criarConviteAssinado(input: {
   apresentacao: string;
   convidadorNome: string;
   convidadorUsuario: string;
-}): Promise<{ token: string; expiraEm: number } | { erro: string }> {
-  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string }>(
+}): Promise<{ token: string; expiraEm: number } | { erro: string; mensagem?: string }> {
+  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string; mensagem?: string }>(
     '/api/convite-criar',
     input,
   );
   if (!dados) return { erro: 'sem-resposta' };
-  if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha' };
+  if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha', mensagem: dados.mensagem };
   return { token: dados.token, expiraEm: dados.expiraEm };
 }
 

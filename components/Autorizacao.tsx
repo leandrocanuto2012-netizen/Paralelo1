@@ -21,14 +21,17 @@ interface Props {
 export default function Autorizacao({ config, onAutorizar }: Props) {
   const [recusou, setRecusou] = useState(false);
   const [ouvindo, setOuvindo] = useState(false);
+  const [erroVoz, setErroVoz] = useState<string | null>(null);
 
   // Acessibilidade automática desde a entrada: voz + Libras + descrição.
   useAnuncioAutomatico(TEXTO_AUTORIZACAO, config, true);
 
   const ouvirPergunta = async () => {
+    setErroVoz(null);
     setOuvindo(true);
-    await falar(TEXTO_AUTORIZACAO, config);
+    const motor = await falar(TEXTO_AUTORIZACAO, config);
     setOuvindo(false);
+    if (motor === 'nenhum') setErroVoz('Não consegui falar neste aparelho — leia a pergunta e a explicação na tela.');
   };
 
   return (
@@ -43,9 +46,10 @@ export default function Autorizacao({ config, onAutorizar }: Props) {
         </div>
 
         <button type="button" className="ouvir-destaque" onClick={ouvirPergunta} aria-label="Ouvir a pergunta e a explicação">
-          🔊 {ouvindo ? 'Ouvindo…' : 'Ouvir a pergunta'}
+          🔊 {ouvindo ? 'Lendo…' : 'Ouvir a pergunta'}
         </button>
 
+        {erroVoz && <div className="erro" role="alert">{erroVoz}</div>}
         <div className="card" style={{ textAlign: 'left', marginBottom: 16 }}>
           <h3 style={{ marginBottom: 8 }}>O que é gravado</h3>
           <ul style={{ paddingLeft: 20, lineHeight: 1.6 }}>

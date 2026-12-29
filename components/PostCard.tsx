@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { Acessibilidade, AlvoDenuncia, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
 import { CORES_POST, REACOES, tempoRelativo } from '../lib/types';
-import { descrever, pararFala } from '../lib/voz';
+import { descreverAteFim, pararFala } from '../lib/voz';
 import Denunciar from './Denunciar';
+import { lerSessaoBanco } from '../lib/banco';
 import IconeRede from './IconeRede';
 
 interface Props {
@@ -33,6 +34,14 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
   const [denunciarComentarioId, setDenunciarComentarioId] = useState<string | null>(null);
 
   const cor = CORES_POST.find((c) => c.id === post.cor) || CORES_POST[0];
+  // Autor REAL do post — nunca o perfil logado no lugar de quem postou.
+  const autorNome = post.autor || perfil.nome;
+  const autorUsuario = post.autorUsuario || (!post.autor || post.autor === perfil.nome ? perfil.usuario : '');
+  const meuId = typeof window !== 'undefined' ? lerSessaoBanco()?.usuarioId ?? null : null;
+  const souDono = post.bancoId
+    ? Boolean(post.autorId && meuId && post.autorId === meuId)
+    : !post.autor || post.autor === perfil.nome;
+  const textoDenunciaPost = post.texto.trim() || post.fotoDescricao?.trim() || (post.foto ? 'Post com foto (sem texto)' : post.video ? 'Post com vídeo (sem texto)' : 'Post sem texto');
 
   const ouvir = async () => {
     if (ouvindo) {
@@ -41,10 +50,10 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
       return;
     }
     setOuvindo(true);
-    const texto = `Post de ${perfil.nome}. ${post.texto}. ${
+    const texto = `Post de ${autorNome}. ${post.texto}. ${
       post.fotoDescricao ? `A foto mostra: ${post.fotoDescricao}.` : ''
     }`;
-    await descrever(texto, config);
+    await descreverAteFim(texto, config);
     setOuvindo(false);
   };
 
@@ -66,13 +75,13 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
     <article className="post-card" style={{ borderLeft: `4px solid ${cor.borda}` }}>
       <div className="post-head">
         <div className="avatar" aria-hidden="true">
-          {perfil.foto ? <img src={perfil.foto} alt="" /> : perfil.nome.charAt(0).toUpperCase()}
+          {souDono && perfil.foto ? <img src={perfil.foto} alt="" /> : autorNome.charAt(0).toUpperCase()}
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div>
-            <span className="post-autor">{perfil.nome}</span>
-            {verificado && <span className="selo-verificado">✓ Verificado</span>}
-            <span className="post-meta"> {perfil.usuario}</span>
+            <span className="post-autor">{autorNome}</span>
+            {verificado && souDono && <span className="selo-verificado">✓ Verificado</span>}
+            {autorUsuario && <span className="post-meta"> {autorUsuario}</span>}
             {post.comunidade && <span className="post-comunidade">{post.comunidade}</span>}
           </div>
           <div className="post-meta">{tempoRelativo(post.criadoEm)}</div>
@@ -127,7 +136,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
           {post.salvo ? '★ Salvo' : '☆ Salvar'}
         </button>
         <button type="button" className="acao-btn" onClick={ouvir} aria-label="Ouvir este post">
-          🔊 {ouvindo ? 'Ouvindo…' : 'Ouvir'}
+          🔊 {ouvindo ? 'Lendo…' : 'Ouvir'}
         </button>
         <button type="button" className="acao-btn" onClick={() => compartilhar('whatsapp')}>
           <IconeRede rede="whatsapp" /> WhatsApp
@@ -144,6 +153,8 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
         <button type="button" className="acao-btn" onClick={() => setDenunciarPost((v) => !v)}>
           🚩 Denunciar
         </button>
+        {souDono && (
+          <>
         {confirmarExcluir ? (
           <>
             <button type="button" className="acao-btn" onClick={() => onExcluir(post.id)} style={{ color: '#c0392b' }}>
@@ -158,14 +169,16 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
             🗑 Excluir
           </button>
         )}
+          </>
+        )}
       </div>
 
       {denunciarPost && (
         <Denunciar
           alvoTipo="post"
-          alvoTexto={post.texto}
+          alvoTexto={textoDenunciaPost}
           onEnviar={(motivo, detalhe) => {
-            onDenunciar({ tipo: 'post', id: post.id, texto: post.texto }, motivo, detalhe);
+            onDenunciar({ tipo: 'post', id: post.id, texto: textoDenunciaPost }, motivo, detalhe);
             setDenunciarPost(false);
           }}
           onCancelar={() => setDenunciarPost(false)}
@@ -180,11 +193,11 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
           {post.comentarios.map((c) => (
             <div key={c.id} className="comentario">
               <div className="avatar" style={{ width: 36, height: 36, fontSize: '0.95rem' }}>
-                {perfil.nome.charAt(0).toUpperCase()}
+                {(c.autor || perfil.nome).charAt(0).toUpperCase()}
               </div>
               <div className="comentario-corpo">
                 <div>
-                  <span className="comentario-autor">{perfil.nome}</span>{' '}
+                  <span className="comentario-autor">{c.autor || perfil.nome}</span>{' '}
                   <span className="comentario-tempo">{tempoRelativo(c.criadoEm)}</span>
                 </div>
                 <div>{c.texto}</div>
@@ -201,7 +214,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
                     alvoTipo="comentario"
                     alvoTexto={c.texto}
                     onEnviar={(motivo, detalhe) => {
-                      onDenunciar({ tipo: 'comentario', id: c.id, texto: c.texto }, motivo, detalhe);
+                      onDenunciar({ tipo: 'comentario', id: `${post.id}:${c.id}`, texto: c.texto }, motivo, detalhe);
                       setDenunciarComentarioId(null);
                     }}
                     onCancelar={() => setDenunciarComentarioId(null)}

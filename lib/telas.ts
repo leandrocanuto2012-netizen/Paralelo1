@@ -42,6 +42,8 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
       return `Você está em Redes. Aqui ficam o WhatsApp, com broadcast e conexão, e os links do Facebook, Instagram, YouTube, TikTok, LinkedIn, X e Telegram. Tem ${d.redesConectadas} redes conectadas.`;
     case 'amigos':
       return `Você está em Amigos. Tem ${d.amigos} amigos na lista. Botões: adicionar amigo pelo nome e remover.`;
+    case 'direct':
+      return 'Você está no Direct, as mensagens diretas gravadas no banco. Botões: buscar pessoa pelo nome ou @ para conversar, abrir uma conversa, enviar mensagem, ouvir a conversa, bloquear e denunciar mensagem.';
     case 'familia':
       return `Você está em Família. Tem ${d.familiares} familiares na lista. Botões: adicionar familiar com nome e parentesco e remover.`;
     case 'medicos':

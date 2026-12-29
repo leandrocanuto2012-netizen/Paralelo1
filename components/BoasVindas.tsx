@@ -72,34 +72,39 @@ export default function BoasVindas({ config, onEscolher }: Props) {
 
   useEffect(() => {
     if (config.libras) void ativarLibras();
-    // Microfone: tenta ouvir a modalidade falada.
-    if (reconhecimentoDisponivel()) {
-      // Não diz "estou ouvindo" antes de o navegador abrir o microfone:
-      // se estiver bloqueado, o status mostra o bloqueio, sem contradição.
-      const escuta = iniciarEscuta({
-        onInicio: () => setOuvindo(true),
-        onModo: (modo, texto) => {
-          setOuvido(texto);
-          escolher(modo);
-        },
-        onTexto: (texto) => setOuvido(texto),
-        onErro: (motivo) => {
-          setOuvindo(false);
-          if (motivo === 'nao-suportado') setMicErro('O microfone não funciona neste navegador — toque num cartão abaixo.');
-          else if (motivo !== 'not-allowed') setMicErro('Não consegui ouvir. Toque num cartão abaixo.');
-          else setMicErro('O microfone está bloqueado — toque num cartão abaixo.');
-        },
-      });
-      escutaRef.current = escuta;
-      if (!escuta) setOuvindo(false);
-    } else {
-      setMicErro('O microfone não funciona neste navegador — toque num cartão abaixo.');
-    }
     return () => {
       escutaRef.current?.parar();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Microfone SÓ depois de a pessoa tocar e consentir — nada de pedir
+  // microfone na abertura, antes de qualquer consentimento.
+  const [micPedido, setMicPedido] = useState(false);
+  const pedirMicrofone = () => {
+    if (micPedido) return;
+    setMicPedido(true);
+    if (!reconhecimentoDisponivel()) {
+      setMicErro('O microfone não funciona neste navegador — toque num cartão abaixo.');
+      return;
+    }
+    const escuta = iniciarEscuta({
+      onInicio: () => setOuvindo(true),
+      onModo: (modo, texto) => {
+        setOuvido(texto);
+        escolher(modo);
+      },
+      onTexto: (texto) => setOuvido(texto),
+      onErro: (motivo) => {
+        setOuvindo(false);
+        if (motivo === 'nao-suportado') setMicErro('O microfone não funciona neste navegador — toque num cartão abaixo.');
+        else if (motivo !== 'not-allowed') setMicErro('Não consegui ouvir. Toque num cartão abaixo.');
+        else setMicErro('O microfone está bloqueado — toque num cartão abaixo.');
+      },
+    });
+    escutaRef.current = escuta;
+    if (!escuta) setOuvindo(false);
+  };
 
   const escolher = (modo: ModoAcesso | null) => {
     if (jaEscolheu.current) return;
@@ -138,10 +143,15 @@ export default function BoasVindas({ config, onEscolher }: Props) {
           ))}
         </div>
 
+        {!micPedido && (
+          <button type="button" className="btn secundario" onClick={pedirMicrofone}>
+            🎤 Falar minha escolha (usa o microfone)
+          </button>
+        )}
         <p className={`mic-status ${ouvindo ? 'ouvindo' : ''}`}>
           {ouvindo
             ? 'Estou ouvindo… diga “voz”, “libras”, “clique” ou “ouvir descrição”.'
-            : micErro || 'Pedindo permissão do microfone… ou toque num cartão abaixo.'}
+            : micErro || (micPedido ? 'Pedindo permissão do microfone… ou toque num cartão acima.' : 'Toque num cartão acima, ou use o microfone se quiser falar.')}
         </p>
         {ouvido && <p style={{ color: 'var(--muted)' }}>Você disse: “{ouvido}”</p>}
         {escolhido && (

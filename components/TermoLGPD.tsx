@@ -29,6 +29,8 @@ export default function TermoLGPD({ config, onConsentir }: Props) {
   const [ativandoLibras, setAtivandoLibras] = useState(false);
   const [erroVoz, setErroVoz] = useState<string | null>(null);
   const [erroLibras, setErroLibras] = useState<string | null>(null);
+  const [librasAberto, setLibrasAberto] = useState(false);
+  const [rolouAteFim, setRolouAteFim] = useState(false);
   const caixaRef = useRef<HTMLDivElement>(null);
 
   // Acessibilidade automática desde a entrada: voz + Libras + descrição.
@@ -38,18 +40,18 @@ export default function TermoLGPD({ config, onConsentir }: Props) {
     setFeitos((prev) => (prev.includes(modo) ? prev : [...prev, modo]));
   };
 
-  // Se o texto couber inteiro sem rolagem, a leitura já está disponível.
+  // Texto visível/rolado NÃO é leitura feita: só libera o botão de
+  // confirmar; quem marca "li" é a pessoa, tocando nele.
   useEffect(() => {
     const el = caixaRef.current;
     if (!el) return;
-    if (el.scrollHeight <= el.clientHeight + 10) marcarFeito('ler');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (el.scrollHeight <= el.clientHeight + 10) setRolouAteFim(true);
   }, []);
 
   const aoRolar = () => {
     const el = caixaRef.current;
     if (!el) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 10) marcarFeito('ler');
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 10) setRolouAteFim(true);
   };
 
   const escutarTermo = async () => {
@@ -75,7 +77,9 @@ export default function TermoLGPD({ config, onConsentir }: Props) {
     const ok = await ativarLibras();
     setAtivandoLibras(false);
     if (ok) {
-      marcarFeito('libras');
+      // Abrir o widget não é ter visto em Libras: a pessoa confirma
+      // depois de usar o intérprete no texto do termo.
+      setLibrasAberto(true);
     } else {
       setErroLibras(
         'Não consegui abrir o Libras agora (verifique a internet). Você pode ouvir ou ler o termo.',
@@ -132,6 +136,22 @@ export default function TermoLGPD({ config, onConsentir }: Props) {
           </button>
         </div>
 
+        {librasAberto && !feitos.includes('libras') && (
+          <div className="aviso" style={{ marginTop: 12 }}>
+            O intérprete de Libras abriu na tela. Selecione o texto do termo para ver a interpretação e, quando tiver visto, confirme:
+            <button type="button" className="btn pequeno" style={{ marginLeft: 10 }} onClick={() => marcarFeito('libras')}>
+              Vi o termo em Libras
+            </button>
+          </div>
+        )}
+        {rolouAteFim && !feitos.includes('ler') && (
+          <div className="aviso" style={{ marginTop: 12 }}>
+            Você chegou ao fim do texto. Se leu o termo, confirme:
+            <button type="button" className="btn pequeno" style={{ marginLeft: 10 }} onClick={() => marcarFeito('ler')}>
+              Li o termo
+            </button>
+          </div>
+        )}
         {erroVoz && <div className="erro" role="alert">{erroVoz}</div>}
         {erroLibras && <div className="erro" role="alert">{erroLibras}</div>}
 

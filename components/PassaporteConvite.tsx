@@ -108,7 +108,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
           <div className="passaporte-campo">
             <span className="passaporte-rotulo">Link</span>
             <span className="passaporte-valor">
-              {convite.assinado ? 'Assinado ✓ — verificado no servidor' : 'Simples — sem assinatura'}
+              {convite.assinado ? 'Assinado — verificado no servidor' : 'Antigo sem assinatura — não vale mais, crie um novo'}
             </span>
           </div>
         </div>

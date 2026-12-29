@@ -3,10 +3,13 @@ import type { Acessibilidade, Carimbo, DescricaoAcessibilidade, Laudo, Perfil, P
 import type { StatusSupabase } from '../lib/supabase';
 import type { ConsentimentoLGPD } from '../lib/lgpd';
 import { TERMO_LGPD_SECOES, formatarConsentimento } from '../lib/lgpd';
-import { nivelRecompensa, temLaudoAprovado, validarLaudo } from '../lib/store';
+import { nivelRecompensa, temLaudoAprovado, validarFoto, validarLaudo } from '../lib/store';
 import type { PontuacaoConvidador } from '../lib/store';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
+import ConfigurarPermissoes from './ConfigurarPermissoes';
+import { CHAVES, gravarJson } from '../lib/store';
+import { registroPermissoes } from '../lib/permissoes';
 import ContaBanco from './ContaBanco';
 import { statusValidacaoEmpresa, validarCadastroEmpresarial } from '../lib/cadastro';
 
@@ -85,6 +88,7 @@ export default function Perfil({
 }: Props) {
   const [editando, setEditando] = useState(false);
   const [mostrarTermo, setMostrarTermo] = useState(false);
+  const [mostrarPermissoes, setMostrarPermissoes] = useState(false);
   const [confirmarApagar, setConfirmarApagar] = useState(false);
   const [nome, setNome] = useState(perfil.nome);
   const [usuario, setUsuario] = useState(perfil.usuario);
@@ -240,7 +244,14 @@ export default function Perfil({
   const escolherFoto = (arquivo: File | undefined) => {
     if (!arquivo) return;
     const leitor = new FileReader();
-    leitor.onload = () => setFoto(String(leitor.result));
+    leitor.onload = () => {
+      const dataUrl = String(leitor.result);
+      const erroFoto = validarFoto(dataUrl);
+      if (erroFoto) { setErroPerfil(erroFoto); return; }
+      setErroPerfil(null);
+      setFoto(dataUrl);
+    };
+    leitor.onerror = () => setErroPerfil('Não consegui ler a foto. Tente outra imagem.');
     leitor.readAsDataURL(arquivo);
   };
 
@@ -454,6 +465,23 @@ export default function Perfil({
             <button type="button" className="btn secundario pequeno" onClick={() => onChangeConfig({ ...config, tamanhoFonte: Math.min(2, config.tamanhoFonte + 1) as Acessibilidade['tamanhoFonte'] })}>A+</button>
           </div>
         </div>
+
+        <div className="config-linha">
+          <div><b>Permissões do aparelho</b><small>Microfone, câmera, vídeo, tela, contatos e notificações. Configurar de novo quando quiser.</small></div>
+          <button type="button" className="btn secundario" style={{ minHeight: 52 }} onClick={() => setMostrarPermissoes((v) => !v)}>
+            {mostrarPermissoes ? 'Fechar permissões' : 'Configurar permissões'}
+          </button>
+        </div>
+        {mostrarPermissoes && (
+          <ConfigurarPermissoes
+            config={config}
+            modo="refazer"
+            onConcluir={(resultado, pulou) => {
+              gravarJson(CHAVES.permissoesConfig, registroPermissoes(resultado, pulou));
+              setMostrarPermissoes(false);
+            }}
+          />
+        )}
 
         <div style={{ marginTop: 16, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="btn" onClick={testarVoz}>Ouvir a voz agora</button>

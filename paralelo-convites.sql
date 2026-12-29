@@ -84,3 +84,25 @@ create policy insercao_publica on public.convites_revogados for insert with chec
 -- select table_name from information_schema.tables
 -- where table_schema = 'public'
 -- and table_name in ('convites', 'aceites_convite', 'convites_revogados');
+
+-- ---------------- Confirmação de WhatsApp (2026-12-29) ----------------
+-- Só grava depois que o servidor conferiu o código enviado pela API
+-- Business (o código nunca vai ao cliente). Cada pessoa só lê/grava
+-- a própria linha. Sem rodar este trecho, a tela NÃO marca o número
+-- como confirmado (erro honesto, sem sucesso falso).
+create table if not exists public.whatsapp_confirmacoes (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  numero_mascarado text not null,
+  metodo text not null default 'business',
+  confirmado_em timestamptz not null default now()
+);
+alter table public.whatsapp_confirmacoes enable row level security;
+drop policy if exists dono_le on public.whatsapp_confirmacoes;
+create policy dono_le on public.whatsapp_confirmacoes
+  for select using (auth.uid() = user_id);
+drop policy if exists dono_grava on public.whatsapp_confirmacoes;
+create policy dono_grava on public.whatsapp_confirmacoes
+  for insert with check (auth.uid() = user_id);
+drop policy if exists dono_atualiza on public.whatsapp_confirmacoes;
+create policy dono_atualiza on public.whatsapp_confirmacoes
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);

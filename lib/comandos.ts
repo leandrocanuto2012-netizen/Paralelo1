@@ -38,6 +38,7 @@ const ABAS_POR_PALAVRA: { palavras: string[]; aba: AbaId }[] = [
   { palavras: ['foruns', 'forum', 'topicos'], aba: 'foruns' },
   { palavras: ['redes', 'whatsapp', 'facebook', 'instagram'], aba: 'redes' },
   { palavras: ['amigos', 'amigo'], aba: 'amigos' },
+  { palavras: ['direct', 'mensagens diretas', 'mensagem direta', 'conversas'], aba: 'direct' },
   { palavras: ['familia', 'familiares'], aba: 'familia' },
   { palavras: ['medicos', 'medico', 'profissionais', 'profissional', 'doutor', 'doutora'], aba: 'medicos' },
   { palavras: ['farmacias', 'farmacia'], aba: 'farmacias' },
