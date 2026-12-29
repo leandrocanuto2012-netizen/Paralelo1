@@ -26,6 +26,7 @@ import {
   PrivacidadeGrupo,
   TipoGrupo,
   TipoPublicacao,
+  Reacao,
   FiltroFeed,
   Laudo,
   LinkExterno,
@@ -37,7 +38,6 @@ import {
   Perfil,
   Post,
   Privacidade,
-  Reacao,
   RegistroAcesso,
   RegistroSaude,
   RespostaForum,
@@ -629,6 +629,115 @@ export function publicarNoGrupo(
 export function excluirGrupo(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo[] {
   acharGrupo(grupos, grupoId);
   return grupos.filter((g) => g.id !== grupoId);
+}
+
+// ---------- Live dentro do Canal ----------
+// Só no canal, iniciada pelo dono/admin. Chat, presença e reações
+// funcionam na estrutura atual (neste aparelho). A transmissão de
+// vídeo ao vivo para todos depende de serviço externo ainda não
+// conectado — a tela avisa, sem fingir transmissão.
+export function iniciarLiveCanal(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  input: { titulo: string; descricao?: string; autor: string },
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  if (grupo.tipo !== 'canal') throw new Error('Live é dentro do canal.');
+  if (!input.titulo.trim()) throw new Error('Escreva o título da live.');
+  const autor = grupo.membros.find(
+    (m) => m.nome.trim().toLowerCase() === input.autor.trim().toLowerCase(),
+  );
+  if (!autor || !podePublicarNoGrupo(grupo, autor)) {
+    throw new Error('Só o dono e os admins do canal iniciam a live.');
+  }
+  if (grupo.live?.ativa) throw new Error('Já tem uma live aberta neste canal. Encerre antes de começar outra.');
+  const live = {
+    id: novoId(),
+    titulo: input.titulo.trim(),
+    descricao: input.descricao?.trim() || '',
+    ativa: true,
+    iniciadaEm: Date.now(),
+    presentes: [{ nome: autor.nome, entrouEm: Date.now() }],
+    chat: [],
+    reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
+  };
+  return grupos.map((g) => (g.id === grupoId ? { ...g, live } : g));
+}
+
+function liveAtiva(grupo: GrupoParaLelo) {
+  if (!grupo.live?.ativa) throw new Error('Não tem live aberta neste canal agora.');
+  return grupo.live;
+}
+
+export function encerrarLiveCanal(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  liveAtiva(grupo);
+  return grupos.map((g) =>
+    g.id === grupoId && g.live
+      ? { ...g, live: { ...g.live, ativa: false, encerradaEm: Date.now(), presentes: [] } }
+      : g,
+  );
+}
+
+export function entrarLiveCanal(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  nome: string,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  const live = liveAtiva(grupo);
+  if (!nome.trim()) throw new Error('Escreva seu nome para entrar na live.');
+  if (live.presentes.some((p) => p.nome.toLowerCase() === nome.trim().toLowerCase())) return grupos;
+  return grupos.map((g) =>
+    g.id === grupoId && g.live
+      ? { ...g, live: { ...g.live, presentes: [...g.live.presentes, { nome: nome.trim(), entrouEm: Date.now() }] } }
+      : g,
+  );
+}
+
+export function sairLiveCanal(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  nome: string,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  liveAtiva(grupo);
+  return grupos.map((g) =>
+    g.id === grupoId && g.live
+      ? { ...g, live: { ...g.live, presentes: g.live.presentes.filter((p) => p.nome.toLowerCase() !== nome.trim().toLowerCase()) } }
+      : g,
+  );
+}
+
+export function enviarChatLive(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  input: { autor: string; texto: string },
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  liveAtiva(grupo);
+  if (!input.autor.trim()) throw new Error('Escreva seu nome para falar no chat.');
+  if (!input.texto.trim()) throw new Error('Escreva a mensagem do chat.');
+  const mensagem = { id: novoId(), autor: input.autor.trim(), texto: input.texto.trim(), criadoEm: Date.now() };
+  return grupos.map((g) =>
+    g.id === grupoId && g.live
+      ? { ...g, live: { ...g.live, chat: [...g.live.chat, mensagem] } }
+      : g,
+  );
+}
+
+export function reagirLiveCanal(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  reacao: Reacao,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  liveAtiva(grupo);
+  return grupos.map((g) =>
+    g.id === grupoId && g.live
+      ? { ...g, live: { ...g.live, reacoes: { ...g.live.reacoes, [reacao]: g.live.reacoes[reacao] + 1 } } }
+      : g,
+  );
 }
 
 // ---------- Convênios e Parceiros ----------

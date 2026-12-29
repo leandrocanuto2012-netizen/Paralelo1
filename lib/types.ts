@@ -63,6 +63,29 @@ export interface PublicacaoGrupo {
   criadoEm: number;
 }
 
+// Live dentro do canal: o dono/admin inicia, os membros assistem e
+// participam do chat online durante a live, com presença e reações.
+// A transmissão de vídeo ao vivo depende de um serviço externo ainda
+// não conectado — a tela avisa isso sem fingir que está transmitindo.
+export interface MensagemChatLive {
+  id: string;
+  autor: string;
+  texto: string;
+  criadoEm: number;
+}
+
+export interface LiveCanal {
+  id: string;
+  titulo: string;
+  descricao: string;
+  ativa: boolean;
+  iniciadaEm: number;
+  encerradaEm?: number;
+  presentes: { nome: string; entrouEm: number }[];
+  chat: MensagemChatLive[];
+  reacoes: Record<Reacao, number>;
+}
+
 export interface GrupoParaLelo {
   id: string;
   tipo: TipoGrupo;
@@ -75,6 +98,7 @@ export interface GrupoParaLelo {
   dono: string;
   membros: MembroGrupo[];
   publicacoes: PublicacaoGrupo[];
+  live?: LiveCanal;
   criadoEm: number;
 }
 

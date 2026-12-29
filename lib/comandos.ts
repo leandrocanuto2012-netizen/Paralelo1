@@ -34,7 +34,7 @@ const ABAS_POR_PALAVRA: { palavras: string[]; aba: AbaId }[] = [
   { palavras: ['novidades', 'novidade', 'o que mudou', 'mudancas'], aba: 'novidades' },
   { palavras: ['explorar', 'exploracao'], aba: 'explorar' },
   { palavras: ['comunidades', 'comunidade', 'minhas comunidades'], aba: 'comunidades' },
-  { palavras: ['canais', 'canal', 'meus canais'], aba: 'canais' },
+  { palavras: ['canais', 'canal', 'meus canais', 'live', 'ao vivo'], aba: 'canais' },
   { palavras: ['foruns', 'forum', 'topicos'], aba: 'foruns' },
   { palavras: ['redes', 'whatsapp', 'facebook', 'instagram'], aba: 'redes' },
   { palavras: ['amigos', 'amigo'], aba: 'amigos' },

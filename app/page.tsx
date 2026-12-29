@@ -70,6 +70,12 @@ import {
   cancelarConviteEnviado,
   cancelarEncontroAmigo,
   confirmarMembroGrupo,
+  iniciarLiveCanal,
+  encerrarLiveCanal,
+  entrarLiveCanal,
+  sairLiveCanal,
+  enviarChatLive,
+  reagirLiveCanal,
   convidarMembroGrupo,
   criarGrupo,
   alterarPapelMembroGrupo,
@@ -989,6 +995,33 @@ function App() {
   const publicarGrupoAcao = useCallback(
     (grupoId: string, input: Parameters<typeof publicarNoGrupo>[2]) =>
       aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const iniciarLiveAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof iniciarLiveCanal>[2]) =>
+      aplicarGrupos(() => iniciarLiveCanal(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const encerrarLiveAcao = useCallback(
+    (grupoId: string) => aplicarGrupos(() => encerrarLiveCanal(grupos, grupoId)),
+    [grupos, aplicarGrupos],
+  );
+  const entrarLiveAcao = useCallback(
+    (grupoId: string, nome: string) => aplicarGrupos(() => entrarLiveCanal(grupos, grupoId, nome)),
+    [grupos, aplicarGrupos],
+  );
+  const sairLiveAcao = useCallback(
+    (grupoId: string, nome: string) => aplicarGrupos(() => sairLiveCanal(grupos, grupoId, nome)),
+    [grupos, aplicarGrupos],
+  );
+  const chatLiveAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof enviarChatLive>[2]) =>
+      aplicarGrupos(() => enviarChatLive(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const reagirLiveAcao = useCallback(
+    (grupoId: string, reacao: Parameters<typeof reagirLiveCanal>[2]) =>
+      aplicarGrupos(() => reagirLiveCanal(grupos, grupoId, reacao)),
     [grupos, aplicarGrupos],
   );
   const excluirGrupoAcao = useCallback(
@@ -2067,6 +2100,12 @@ function App() {
             onAlterarPapel={alterarPapelAcao}
             onPublicar={publicarGrupoAcao}
             onExcluirGrupo={excluirGrupoAcao}
+            onIniciarLive={iniciarLiveAcao}
+            onEncerrarLive={encerrarLiveAcao}
+            onEntrarLive={entrarLiveAcao}
+            onSairLive={sairLiveAcao}
+            onChatLive={chatLiveAcao}
+            onReagirLive={reagirLiveAcao}
           />
         );
       case 'foruns':

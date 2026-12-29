@@ -16,6 +16,17 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'live-canal-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Live dentro do Canal, com chat',
+    texto:
+      'Dentro do seu canal, agora você inicia uma live. ' +
+      'Os membros entram, veem quem está online, conversam no chat durante a live ' +
+      'e reagem com Amei, Curti e Boa ideia. ' +
+      'A transmissão de vídeo para todos ainda depende de conectar um serviço — a tela avisa, sem fingir.',
+    planeta: 'Live',
+  },
+  {
     id: 'canal-video-podcast-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Vídeo, mensagem e podcast no Canal',

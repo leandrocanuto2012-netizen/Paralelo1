@@ -35,7 +35,7 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
     case 'comunidades':
       return `Você está em Comunidades. Tem ${d.minhasComunidades} comunidades criadas por você, além das comunidades do ParaLelo no Explorar. Botões: criar comunidade com nome, descrição, foto, privacidade e regras; dentro dela, convidar membros, excluir membro e publicar.`;
     case 'canais':
-      return `Você está em Canais. Tem ${d.meusCanais} canais criados por você. Canal é transmissão: só o dono e os admins publicam. Botões: criar canal, convidar assinantes e admins, excluir assinante e transmitir aviso.`;
+      return `Você está em Canais. Tem ${d.meusCanais} canais criados por você. Canal é transmissão: só o dono e os admins publicam. Botões: criar canal, convidar assinantes e admins, excluir assinante, publicar mensagem, vídeo e podcast, e iniciar live dentro do canal com chat online.`;
     case 'foruns':
       return `Você está em Fóruns. Tem ${d.topicos} tópicos. Botões: criar tópico, responder e ouvir a audiodescrição.`;
     case 'redes':
