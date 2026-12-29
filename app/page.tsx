@@ -11,6 +11,7 @@ import type {
   Conexoes,
   Conta,
   ContaAdmin,
+  ConvenioParceiro,
   ConviteAmizade,
   ConviteLink,
   CorPost,
@@ -49,6 +50,7 @@ import {
   adicionarComentario,
   adicionarFamiliar,
   adicionarLinkExterno,
+  adicionarConvenioParceiro,
   adicionarMedico,
   adicionarRegistroSaude,
   adicionarOrientacaoMentor,
@@ -114,6 +116,7 @@ import {
   registrarUsoConvite,
   removerAmigo,
   removerFamiliar,
+  removerConvenioParceiro,
   removerMedico,
   removerRegistroSaude,
   removerOrientacaoMentor,
@@ -183,6 +186,7 @@ import Amigos from '../components/Amigos';
 import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
 import { DicasPersonalizadas, Farmacias, Receituario, Terapias } from '../components/Saude';
+import Convenios from '../components/Convenios';
 import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
@@ -190,7 +194,7 @@ import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -292,6 +296,13 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'convenios',
+    nome: 'Convênios e Parceiros',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m8 12-4.5 4.5a2.1 2.1 0 0 0 3 3L11 15M16 12l4.5 4.5a2.1 2.1 0 0 1-3 3L13 15" /><path d="M8 7 5 4H2v5l3 3M16 7l3-3h3v5l-3 3" /></svg>
+    ),
+  },
+  {
     id: 'mentor',
     nome: 'Mentor',
     icone: (
@@ -374,6 +385,7 @@ function App() {
   const [terapias, setTerapias] = useState<RegistroSaude[]>([]);
   const [receituario, setReceituario] = useState<RegistroSaude[]>([]);
   const [dicas, setDicas] = useState<RegistroSaude[]>([]);
+  const [convenios, setConvenios] = useState<ConvenioParceiro[]>([]);
   const [mentor, setMentor] = useState<Mentor | null>(null);
   const [orientacoesMentor, setOrientacoesMentor] = useState<OrientacaoMentor[]>([]);
   const [contas, setContas] = useState<Conta[]>([]);
@@ -469,6 +481,7 @@ function App() {
     setTerapias(lerJson<RegistroSaude[]>(CHAVES.terapias, []));
     setReceituario(lerJson<RegistroSaude[]>(CHAVES.receituario, []));
     setDicas(lerJson<RegistroSaude[]>(CHAVES.dicas, []));
+    setConvenios(lerJson<ConvenioParceiro[]>(CHAVES.convenios, []));
     setMentor(lerJson<Mentor | null>(CHAVES.mentor, null));
     setOrientacoesMentor(lerJson<OrientacaoMentor[]>(CHAVES.orientacoesMentor, []));
     setContas(lerJson<Conta[]>(CHAVES.contas, []));
@@ -1492,6 +1505,28 @@ function App() {
     [farmacias, terapias, receituario, dicas, persistir],
   );
 
+  const adicionarConvenioAcao = useCallback(
+    (input: Parameters<typeof adicionarConvenioParceiro>[1]): string | null => {
+      try {
+        const novos = adicionarConvenioParceiro(convenios, input);
+        setConvenios(novos);
+        persistir(CHAVES.convenios, novos);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui cadastrar.';
+      }
+    },
+    [convenios, persistir],
+  );
+  const removerConvenioAcao = useCallback(
+    (id: string) => {
+      const novos = removerConvenioParceiro(convenios, id);
+      setConvenios(novos);
+      persistir(CHAVES.convenios, novos);
+    },
+    [convenios, persistir],
+  );
+
   const definirMentorAcao = useCallback(
     (input: { nome: string; area: string }): string | null => {
       try {
@@ -1840,6 +1875,7 @@ function App() {
         terapias: terapias.length,
         receituario: receituario.length,
         dicas: dicas.length,
+        convenios: convenios.length,
         mentor: mentor?.nome || null,
         salvos: posts.filter((p) => p.salvo).length,
         comunidades: COMUNIDADES.length,
@@ -1847,7 +1883,7 @@ function App() {
         meusCanais: grupos.filter((g) => g.tipo === 'canal').length,
         redesConectadas: redesDoMetaverso(conexoes).filter((p) => p.conectado).length,
       }),
-    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, grupos, mentor, conexoes, externos],
+    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, convenios, grupos, mentor, conexoes, externos],
   );
 
   // Executa o comando de voz do ParaFala. A resposta falada é a voz de
@@ -2099,6 +2135,8 @@ function App() {
         return <Receituario itens={receituario} config={config} onAdicionar={adicionarSaudeAcao('receituario')} onRemover={removerSaudeAcao('receituario')} />;
       case 'dicas':
         return <DicasPersonalizadas itens={dicas} config={config} onAdicionar={adicionarSaudeAcao('dicas')} onRemover={removerSaudeAcao('dicas')} />;
+      case 'convenios':
+        return <Convenios itens={convenios} config={config} onAdicionar={adicionarConvenioAcao} onRemover={removerConvenioAcao} />;
       case 'mentor':
         return (
           <MentorAba

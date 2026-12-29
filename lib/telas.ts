@@ -15,6 +15,7 @@ export interface DadosTela {
   terapias: number;
   receituario: number;
   dicas: number;
+  convenios: number;
   mentor: string | null;
   salvos: number;
   comunidades: number;
@@ -53,6 +54,8 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
       return `Você está no Receituário. Tem ${d.receituario} remédios da sua receita guardados. Botões: adicionar copiando a receita, ouvir e remover. Atenção: o receituário não substitui a orientação do médico nem do farmacêutico.`;
     case 'dicas':
       return `Você está em Dicas personalizadas. Tem ${d.dicas} dicas guardadas. Botões: adicionar a dica que um profissional deu para você, ouvir e remover. O ParaLelo não cria dica médica.`;
+    case 'convenios':
+      return `Você está em Convênios e Parceiros. Tem ${d.convenios} cadastrados. Botões: cadastrar com nome, tipo, categoria, benefício, como usar, contato e validade; ouvir e remover. Nenhum convênio inventado.`;
     case 'mentor':
       return d.mentor
         ? `Você está em Mentor. Seu mentor é ${d.mentor}. Botões: guardar orientação, ouvir e remover.`

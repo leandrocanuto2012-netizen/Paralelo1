@@ -11,6 +11,7 @@ import {
   Comentario,
   Conexoes,
   ContaAdmin,
+  ConvenioParceiro,
   ConviteAmizade,
   ConviteLink,
   CorPost,
@@ -83,6 +84,7 @@ export const CHAVES = {
   receituario: 'paralelo-receituario-v1',
   dicas: 'paralelo-dicas-v1',
   grupos: 'paralelo-grupos-v1',
+  convenios: 'paralelo-convenios-v1',
   mentor: 'paralelo-mentor-v1',
   orientacoesMentor: 'paralelo-orientacoes-mentor-v1',
   descricaoAcessibilidade: 'paralelo-descricao-acessibilidade-v1',
@@ -599,6 +601,56 @@ export function publicarNoGrupo(
 export function excluirGrupo(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo[] {
   acharGrupo(grupos, grupoId);
   return grupos.filter((g) => g.id !== grupoId);
+}
+
+// ---------- Convênios e Parceiros ----------
+// Estrutura pronta para cadastrar depois: começa vazia, sem inventar
+// convênio, desconto ou parceiro.
+export function adicionarConvenioParceiro(
+  lista: ConvenioParceiro[],
+  input: {
+    nome: string;
+    tipo: 'convenio' | 'parceiro';
+    categoria: string;
+    beneficio: string;
+    comoUsar: string;
+    contato?: string;
+    validade?: string;
+  },
+): ConvenioParceiro[] {
+  if (!input.nome.trim()) throw new Error('Escreva o nome do convênio ou parceiro.');
+  if (!input.categoria.trim()) throw new Error('Informe a categoria (ex.: Saúde, Farmácia, Mercado).');
+  if (!input.beneficio.trim()) throw new Error('Escreva o benefício ou desconto combinado.');
+  if (!input.comoUsar.trim()) throw new Error('Explique como usar o benefício.');
+  const validade = input.validade?.trim() || undefined;
+  if (validade && !/^\d{4}-\d{2}-\d{2}$/.test(validade)) {
+    throw new Error('A validade precisa ser uma data válida.');
+  }
+  const duplicado = lista.some(
+    (c) => c.nome.trim().toLowerCase() === input.nome.trim().toLowerCase() && c.tipo === input.tipo,
+  );
+  if (duplicado) throw new Error('Esse convênio ou parceiro já está cadastrado.');
+  const item: ConvenioParceiro = {
+    id: novoId(),
+    nome: input.nome.trim(),
+    tipo: input.tipo,
+    categoria: input.categoria.trim(),
+    beneficio: input.beneficio.trim(),
+    comoUsar: input.comoUsar.trim(),
+    contato: input.contato?.trim() || undefined,
+    validade,
+    criadoEm: Date.now(),
+  };
+  return [...lista, item];
+}
+
+export function removerConvenioParceiro(lista: ConvenioParceiro[], id: string): ConvenioParceiro[] {
+  return lista.filter((c) => c.id !== id);
+}
+
+// Vencido = tem validade e ela já passou (comparação por data, sem hora).
+export function convenioVencido(item: ConvenioParceiro, hojeIso: string): boolean {
+  return Boolean(item.validade && item.validade < hojeIso);
 }
 
 // ---------- Filtro do feed ----------

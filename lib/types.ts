@@ -177,7 +177,7 @@ export interface ServicoLink {
 export type AbaId =
   | 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes'
   | 'amigos' | 'familia' | 'medicos'
-  | 'farmacias' | 'terapias' | 'receituario' | 'dicas'
+  | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios'
   | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
@@ -196,6 +196,7 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   terapias: 'Terapias',
   receituario: 'Receituário',
   dicas: 'Dicas personalizadas',
+  convenios: 'Convênios e Parceiros',
   mentor: 'Mentor',
   metaverso: 'Metaverso',
   servicos: 'Banco & Gov',
@@ -278,6 +279,21 @@ export interface RegistroSaude {
   titulo: string; // nome da farmácia/terapia/remédio ou a dica
   detalhe: string; // endereço, tipo, horário da receita, quem indicou…
   contato?: string; // telefone ou outro contato (texto livre)
+  criadoEm: number;
+}
+
+// Convênio ou parceiro cadastrado pela pessoa/admin (28/12/2026).
+// Começa vazio: nenhum convênio, desconto ou parceiro inventado —
+// só entra o que for cadastrado de verdade, com benefício e validade.
+export interface ConvenioParceiro {
+  id: string;
+  nome: string;
+  tipo: 'convenio' | 'parceiro';
+  categoria: string; // ex.: Saúde, Farmácia, Mercado, Educação
+  beneficio: string; // desconto/benefício como foi combinado
+  comoUsar: string; // passo a passo para usar
+  contato?: string;
+  validade?: string; // AAAA-MM-DD, quando tiver prazo
   criadoEm: number;
 }
 

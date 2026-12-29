@@ -16,6 +16,17 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'convenios-parceiros-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Convênios e Parceiros',
+    texto:
+      'Chegou a tela de Convênios e Parceiros. ' +
+      'Ela começa vazia, sem inventar desconto nenhum. ' +
+      'Quando um convênio ou parceiro for fechado de verdade, ' +
+      'ele aparece ali com o benefício, como usar e a validade.',
+    planeta: 'Convênios',
+  },
+  {
     id: 'comunidades-canais-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Crie sua Comunidade e seu Canal',

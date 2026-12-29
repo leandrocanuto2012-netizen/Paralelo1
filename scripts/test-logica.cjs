@@ -338,6 +338,25 @@ test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publ
   joga(() => store.excluirGrupo(grupos, 'inexistente'));
 });
 
+// ---------- Convênios e Parceiros ----------
+test('convenios: começa vazio, cadastra com campos e marca vencido', () => {
+  let lista = store.adicionarConvenioParceiro([], {
+    nome: 'Parceiro Exemplo', tipo: 'parceiro', categoria: 'Saúde',
+    beneficio: 'Benefício combinado', comoUsar: 'Mostrar o cartão', validade: '2027-12-31',
+  });
+  eq(lista.length, 1);
+  eq(store.convenioVencido(lista[0], '2026-12-28'), false);
+  eq(store.convenioVencido(lista[0], '2028-01-01'), true);
+  joga(() => store.adicionarConvenioParceiro(lista, { nome: 'parceiro exemplo', tipo: 'parceiro', categoria: 'Saúde', beneficio: 'x', comoUsar: 'y' }));
+  joga(() => store.adicionarConvenioParceiro([], { nome: ' ', tipo: 'convenio', categoria: 'Saúde', beneficio: 'x', comoUsar: 'y' }));
+  joga(() => store.adicionarConvenioParceiro([], { nome: 'X', tipo: 'convenio', categoria: 'Saúde', beneficio: ' ', comoUsar: 'y' }));
+  joga(() => store.adicionarConvenioParceiro([], { nome: 'X', tipo: 'convenio', categoria: 'Saúde', beneficio: 'x', comoUsar: ' ' }));
+  joga(() => store.adicionarConvenioParceiro([], { nome: 'X', tipo: 'convenio', categoria: 'Saúde', beneficio: 'x', comoUsar: 'y', validade: '31/12/2027' }));
+  lista = store.removerConvenioParceiro(lista, lista[0].id);
+  eq(lista.length, 0);
+  ok(store.CHAVES.convenios, 'chave de convênios existe');
+});
+
 // ---------- ParaFala: comandos ----------
 test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o post', () => {
   eq(comandos.interpretarComando('ir para fóruns').acao, 'ir-aba');
@@ -347,6 +366,8 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
   eq(comandos.interpretarComando('o que mudou').aba, 'novidades');
   eq(comandos.interpretarComando('ir para comunidades').aba, 'comunidades');
   eq(comandos.interpretarComando('ir para canais').aba, 'canais');
+  eq(comandos.interpretarComando('ir para convênios').aba, 'convenios');
+  eq(comandos.interpretarComando('ir para parceiros').aba, 'convenios');
   eq(comandos.interpretarComando('ir para farmácias').aba, 'farmacias');
   eq(comandos.interpretarComando('ir para terapias').aba, 'terapias');
   eq(comandos.interpretarComando('ir para receituário').aba, 'receituario');
@@ -364,7 +385,7 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
 
 // ---------- ParaTela: descrições ----------
 test('paratela: cada aba tem descrição com título e números reais', () => {
-  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, farmacias: 2, terapias: 1, receituario: 3, dicas: 1, minhasComunidades: 1, meusCanais: 2, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
+  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, farmacias: 2, terapias: 1, receituario: 3, dicas: 1, minhasComunidades: 1, meusCanais: 2, convenios: 0, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
   ok(telas.descricaoDaAba('inicio', d).includes('3 posts'), 'início cita 3 posts');
   ok(telas.descricaoDaAba('amigos', d).includes('1 amigos'), 'amigos cita 1 amigo');
   ok(telas.descricaoDaAba('mentor', d).includes('Seu Antônio'), 'mentor cita o nome');
@@ -377,6 +398,7 @@ test('paratela: cada aba tem descrição com título e números reais', () => {
   ok(telas.descricaoDaAba('dicas', d).includes('não cria dica médica'), 'dicas avisa que o app não cria dica');
   ok(telas.descricaoDaAba('comunidades', d).includes('1 comunidades criadas'), 'comunidades cita as minhas');
   ok(telas.descricaoDaAba('canais', d).includes('transmissão'), 'canais explica a transmissão');
+  ok(telas.descricaoDaAba('convenios', d).includes('Nenhum convênio inventado'), 'convênios avisa vazio honesto');
 });
 
 // ---------- Novidades (órbita) ----------
