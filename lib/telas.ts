@@ -18,6 +18,8 @@ export interface DadosTela {
   mentor: string | null;
   salvos: number;
   comunidades: number;
+  minhasComunidades: number;
+  meusCanais: number;
   redesConectadas: number;
 }
 
@@ -29,6 +31,10 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
       return 'Você está em Novidades. Aqui ficam as novidades do ParaLelo, da mais nova para a mais antiga, como planetas girando em volta do sol. Botões: ouvir todas as novidades, parar de ouvir e ouvir esta novidade em cada cartão.';
     case 'explorar':
       return `Você está em Explorar. Tem ${d.comunidades} comunidades. Botões: entrar ou sair de uma comunidade.`;
+    case 'comunidades':
+      return `Você está em Comunidades. Tem ${d.minhasComunidades} comunidades criadas por você, além das comunidades do ParaLelo no Explorar. Botões: criar comunidade com nome, descrição, foto, privacidade e regras; dentro dela, convidar membros, excluir membro e publicar.`;
+    case 'canais':
+      return `Você está em Canais. Tem ${d.meusCanais} canais criados por você. Canal é transmissão: só o dono e os admins publicam. Botões: criar canal, convidar assinantes e admins, excluir assinante e transmitir aviso.`;
     case 'foruns':
       return `Você está em Fóruns. Tem ${d.topicos} tópicos. Botões: criar tópico, responder e ouvir a audiodescrição.`;
     case 'redes':

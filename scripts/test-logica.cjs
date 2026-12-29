@@ -299,6 +299,45 @@ test('saude: farmácias/terapias/receituário/dicas começam vazias e guardam s�
   ok(store.CHAVES.farmacias && store.CHAVES.terapias && store.CHAVES.receituario && store.CHAVES.dicas, 'chaves de saúde existem');
 });
 
+// ---------- Comunidades e Canais ----------
+test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publicar', () => {
+  let grupos = store.criarGrupo([], { tipo: 'comunidade', nome: 'Vizinhos', descricao: 'Rua toda', dono: 'Leandro', privacidade: 'privada', regras: 'Respeito' });
+  eq(grupos.length, 1);
+  eq(grupos[0].membros.length, 1);
+  eq(grupos[0].membros[0].papel, 'dono');
+  joga(() => store.criarGrupo(grupos, { tipo: 'comunidade', nome: 'vizinhos', descricao: 'outra', dono: 'Leandro' }));
+  joga(() => store.criarGrupo([], { tipo: 'canal', nome: ' ', descricao: 'x', dono: 'Leandro' }));
+  const cid = grupos[0].id;
+  grupos = store.convidarMembroGrupo(grupos, cid, { nome: 'Maria', contato: '41 99999-0000' });
+  eq(grupos[0].membros[1].status, 'convidado');
+  eq(grupos[0].membros[1].papel, 'membro');
+  joga(() => store.convidarMembroGrupo(grupos, cid, { nome: 'maria' }));
+  joga(() => store.publicarNoGrupo(grupos, cid, { texto: 'oi', autor: 'Maria' }));
+  grupos = store.confirmarMembroGrupo(grupos, cid, grupos[0].membros[1].id);
+  grupos = store.publicarNoGrupo(grupos, cid, { texto: 'Bom dia!', autor: 'Maria' });
+  eq(grupos[0].publicacoes.length, 1);
+  grupos = store.alterarPapelMembroGrupo(grupos, cid, grupos[0].membros[1].id, 'admin');
+  eq(grupos[0].membros[1].papel, 'admin');
+  const donoId = grupos[0].membros[0].id;
+  joga(() => store.removerMembroGrupo(grupos, cid, donoId));
+  grupos = store.removerMembroGrupo(grupos, cid, grupos[0].membros[1].id);
+  eq(grupos[0].membros.length, 1);
+  // Canal: transmissão só do dono/admin; convidado vira assinante.
+  grupos = store.criarGrupo(grupos, { tipo: 'canal', nome: 'Avisos', descricao: 'Avisos do bairro', dono: 'Leandro' });
+  const canal = grupos.find((g) => g.tipo === 'canal');
+  grupos = store.convidarMembroGrupo(grupos, canal.id, { nome: 'João', papel: 'membro' });
+  let canalAtual = grupos.find((g) => g.id === canal.id);
+  eq(canalAtual.membros[1].papel, 'assinante');
+  grupos = store.confirmarMembroGrupo(grupos, canal.id, canalAtual.membros[1].id);
+  joga(() => store.publicarNoGrupo(grupos, canal.id, { texto: 'oi', autor: 'João' }));
+  grupos = store.publicarNoGrupo(grupos, canal.id, { texto: 'Aviso importante', autor: 'Leandro' });
+  canalAtual = grupos.find((g) => g.id === canal.id);
+  eq(canalAtual.publicacoes.length, 1);
+  grupos = store.excluirGrupo(grupos, canal.id);
+  eq(grupos.length, 1);
+  joga(() => store.excluirGrupo(grupos, 'inexistente'));
+});
+
 // ---------- ParaFala: comandos ----------
 test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o post', () => {
   eq(comandos.interpretarComando('ir para fóruns').acao, 'ir-aba');
@@ -306,6 +345,8 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
   eq(comandos.interpretarComando('ir para amigos').aba, 'amigos');
   eq(comandos.interpretarComando('ir para novidades').aba, 'novidades');
   eq(comandos.interpretarComando('o que mudou').aba, 'novidades');
+  eq(comandos.interpretarComando('ir para comunidades').aba, 'comunidades');
+  eq(comandos.interpretarComando('ir para canais').aba, 'canais');
   eq(comandos.interpretarComando('ir para farmácias').aba, 'farmacias');
   eq(comandos.interpretarComando('ir para terapias').aba, 'terapias');
   eq(comandos.interpretarComando('ir para receituário').aba, 'receituario');
@@ -323,7 +364,7 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
 
 // ---------- ParaTela: descrições ----------
 test('paratela: cada aba tem descrição com título e números reais', () => {
-  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, farmacias: 2, terapias: 1, receituario: 3, dicas: 1, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
+  const d = { posts: 3, topicos: 2, amigos: 1, familiares: 4, medicos: 0, farmacias: 2, terapias: 1, receituario: 3, dicas: 1, minhasComunidades: 1, meusCanais: 2, mentor: 'Seu Antônio', salvos: 1, comunidades: 6, redesConectadas: 2 };
   ok(telas.descricaoDaAba('inicio', d).includes('3 posts'), 'início cita 3 posts');
   ok(telas.descricaoDaAba('amigos', d).includes('1 amigos'), 'amigos cita 1 amigo');
   ok(telas.descricaoDaAba('mentor', d).includes('Seu Antônio'), 'mentor cita o nome');
@@ -334,6 +375,8 @@ test('paratela: cada aba tem descrição com título e números reais', () => {
   ok(telas.descricaoDaAba('terapias', d).includes('Terapias'), 'terapias descreve a tela');
   ok(telas.descricaoDaAba('receituario', d).includes('não substitui'), 'receituário avisa que não substitui o médico');
   ok(telas.descricaoDaAba('dicas', d).includes('não cria dica médica'), 'dicas avisa que o app não cria dica');
+  ok(telas.descricaoDaAba('comunidades', d).includes('1 comunidades criadas'), 'comunidades cita as minhas');
+  ok(telas.descricaoDaAba('canais', d).includes('transmissão'), 'canais explica a transmissão');
 });
 
 // ---------- Novidades (órbita) ----------

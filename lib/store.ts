@@ -19,6 +19,11 @@ import {
   Encontro,
   EventoConvite,
   Familiar,
+  GrupoParaLelo,
+  MembroGrupo,
+  PapelMembro,
+  PrivacidadeGrupo,
+  TipoGrupo,
   FiltroFeed,
   Laudo,
   LinkExterno,
@@ -77,6 +82,7 @@ export const CHAVES = {
   terapias: 'paralelo-terapias-v1',
   receituario: 'paralelo-receituario-v1',
   dicas: 'paralelo-dicas-v1',
+  grupos: 'paralelo-grupos-v1',
   mentor: 'paralelo-mentor-v1',
   orientacoesMentor: 'paralelo-orientacoes-mentor-v1',
   descricaoAcessibilidade: 'paralelo-descricao-acessibilidade-v1',
@@ -419,6 +425,180 @@ export function alternarMembership(memberships: string[], comunidade: string): s
   return memberships.includes(comunidade)
     ? memberships.filter((m) => m !== comunidade)
     : [...memberships, comunidade];
+}
+
+// ---------- Comunidades e Canais criados pela pessoa ----------
+// Começam vazios. Comunidade: todos os membros participam. Canal:
+// transmissão — só dono/admin publica, os demais são assinantes.
+export function criarGrupo(
+  grupos: GrupoParaLelo[],
+  input: {
+    tipo: TipoGrupo;
+    nome: string;
+    descricao: string;
+    emoji?: string;
+    cor?: GrupoParaLelo['cor'];
+    privacidade?: PrivacidadeGrupo;
+    regras?: string;
+    dono: string;
+  },
+): GrupoParaLelo[] {
+  const rotulo = input.tipo === 'canal' ? 'canal' : 'comunidade';
+  if (!input.nome.trim()) throw new Error(`Escreva o nome d${input.tipo === 'canal' ? 'o' : 'a'} ${rotulo}.`);
+  if (!input.descricao.trim()) throw new Error(`Escreva a descrição d${input.tipo === 'canal' ? 'o' : 'a'} ${rotulo}.`);
+  if (!input.dono.trim()) throw new Error('Falta o nome do dono.');
+  const duplicado = grupos.some(
+    (g) => g.tipo === input.tipo && g.nome.trim().toLowerCase() === input.nome.trim().toLowerCase(),
+  );
+  if (duplicado) throw new Error(`Você já tem ${input.tipo === 'canal' ? 'um canal' : 'uma comunidade'} com esse nome.`);
+  const dono: MembroGrupo = {
+    id: novoId(),
+    nome: input.dono.trim(),
+    papel: 'dono',
+    status: 'ativo',
+    criadoEm: Date.now(),
+  };
+  const grupo: GrupoParaLelo = {
+    id: novoId(),
+    tipo: input.tipo,
+    nome: input.nome.trim(),
+    descricao: input.descricao.trim(),
+    emoji: input.emoji?.trim() || (input.tipo === 'canal' ? '📣' : '👥'),
+    cor: input.cor || 'verde',
+    privacidade: input.privacidade || 'publica',
+    regras: input.regras?.trim() || '',
+    dono: input.dono.trim(),
+    membros: [dono],
+    publicacoes: [],
+    criadoEm: Date.now(),
+  };
+  return [...grupos, grupo];
+}
+
+function acharGrupo(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo {
+  const grupo = grupos.find((g) => g.id === grupoId);
+  if (!grupo) throw new Error('Comunidade ou canal não encontrado.');
+  return grupo;
+}
+
+// Convidar para a comunidade/canal: entra como convidado, com papel.
+// No canal, quem não é admin entra como assinante.
+export function convidarMembroGrupo(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  input: { nome: string; contato?: string; papel?: PapelMembro },
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  if (!input.nome.trim()) throw new Error('Escreva o nome de quem você quer convidar.');
+  const jaEsta = grupo.membros.some(
+    (m) => m.nome.trim().toLowerCase() === input.nome.trim().toLowerCase(),
+  );
+  if (jaEsta) throw new Error('Essa pessoa já está na lista de membros ou convidados.');
+  let papel: PapelMembro = input.papel || (grupo.tipo === 'canal' ? 'assinante' : 'membro');
+  if (papel === 'dono') throw new Error('O dono já existe; convide como admin, membro ou assinante.');
+  if (grupo.tipo === 'canal' && papel === 'membro') papel = 'assinante';
+  if (grupo.tipo === 'comunidade' && papel === 'assinante') papel = 'membro';
+  const membro: MembroGrupo = {
+    id: novoId(),
+    nome: input.nome.trim(),
+    contato: input.contato?.trim() || undefined,
+    papel,
+    status: 'convidado',
+    criadoEm: Date.now(),
+  };
+  return grupos.map((g) => (g.id === grupoId ? { ...g, membros: [...g.membros, membro] } : g));
+}
+
+// Convidado aceitou fora do app (ex.: respondeu no WhatsApp): vira ativo.
+export function confirmarMembroGrupo(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  membroId: string,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  if (!grupo.membros.some((m) => m.id === membroId)) throw new Error('Membro não encontrado.');
+  return grupos.map((g) =>
+    g.id === grupoId
+      ? { ...g, membros: g.membros.map((m) => (m.id === membroId ? { ...m, status: 'ativo' as const } : m)) }
+      : g,
+  );
+}
+
+// Excluir da comunidade/canal: remove o membro (ou o convite). O dono
+// nunca é removido — para acabar com o grupo, exclua o grupo.
+export function removerMembroGrupo(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  membroId: string,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  const membro = grupo.membros.find((m) => m.id === membroId);
+  if (!membro) throw new Error('Membro não encontrado.');
+  if (membro.papel === 'dono') throw new Error('O dono não pode ser excluído do próprio grupo.');
+  return grupos.map((g) =>
+    g.id === grupoId ? { ...g, membros: g.membros.filter((m) => m.id !== membroId) } : g,
+  );
+}
+
+export function alterarPapelMembroGrupo(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  membroId: string,
+  papel: PapelMembro,
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  const membro = grupo.membros.find((m) => m.id === membroId);
+  if (!membro) throw new Error('Membro não encontrado.');
+  if (membro.papel === 'dono' || papel === 'dono') {
+    throw new Error('O papel de dono não muda por aqui.');
+  }
+  const papelFinal: PapelMembro =
+    grupo.tipo === 'canal' && papel === 'membro'
+      ? 'assinante'
+      : grupo.tipo === 'comunidade' && papel === 'assinante'
+        ? 'membro'
+        : papel;
+  return grupos.map((g) =>
+    g.id === grupoId
+      ? { ...g, membros: g.membros.map((m) => (m.id === membroId ? { ...m, papel: papelFinal } : m)) }
+      : g,
+  );
+}
+
+// Quem pode publicar: na comunidade, membro ativo; no canal, só
+// dono/admin (transmissão). Convidado ainda não publica.
+export function podePublicarNoGrupo(grupo: GrupoParaLelo, membro: MembroGrupo): boolean {
+  if (membro.status !== 'ativo') return false;
+  if (grupo.tipo === 'canal') return membro.papel === 'dono' || membro.papel === 'admin';
+  return true;
+}
+
+export function publicarNoGrupo(
+  grupos: GrupoParaLelo[],
+  grupoId: string,
+  input: { texto: string; autor: string },
+): GrupoParaLelo[] {
+  const grupo = acharGrupo(grupos, grupoId);
+  if (!input.texto.trim()) throw new Error('Escreva a publicação.');
+  const autor = grupo.membros.find(
+    (m) => m.nome.trim().toLowerCase() === input.autor.trim().toLowerCase(),
+  );
+  if (!autor || !podePublicarNoGrupo(grupo, autor)) {
+    throw new Error(
+      grupo.tipo === 'canal'
+        ? 'No canal, só o dono e os admins transmitem.'
+        : 'Só membro ativo publica na comunidade.',
+    );
+  }
+  const publicacao = { id: novoId(), texto: input.texto.trim(), autor: autor.nome, criadoEm: Date.now() };
+  return grupos.map((g) =>
+    g.id === grupoId ? { ...g, publicacoes: [publicacao, ...g.publicacoes] } : g,
+  );
+}
+
+export function excluirGrupo(grupos: GrupoParaLelo[], grupoId: string): GrupoParaLelo[] {
+  acharGrupo(grupos, grupoId);
+  return grupos.filter((g) => g.id !== grupoId);
 }
 
 // ---------- Filtro do feed ----------

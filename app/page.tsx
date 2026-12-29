@@ -19,6 +19,7 @@ import type {
   Encontro,
   EventoConvite,
   Familiar,
+  GrupoParaLelo,
   FiltroFeed,
   Laudo,
   LinkExterno,
@@ -66,6 +67,13 @@ import {
   calcularTotaisRede,
   cancelarConviteEnviado,
   cancelarEncontroAmigo,
+  confirmarMembroGrupo,
+  convidarMembroGrupo,
+  criarGrupo,
+  alterarPapelMembroGrupo,
+  excluirGrupo,
+  publicarNoGrupo,
+  removerMembroGrupo,
   conexoesPadrao,
   criarAlertaAdmin,
   criarConviteLink,
@@ -165,6 +173,7 @@ import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
 import Novidades from '../components/Novidades';
 import Explorar from '../components/Explorar';
+import Grupos from '../components/Grupos';
 import Foruns from '../components/Foruns';
 import Redes from '../components/Redes';
 import Servicos from '../components/Servicos';
@@ -181,7 +190,7 @@ import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -203,6 +212,20 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Explorar',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+    ),
+  },
+  {
+    id: 'comunidades',
+    nome: 'Comunidades',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3.2" /><circle cx="16.5" cy="9.5" r="2.6" /><path d="M2.5 20a5.8 5.8 0 0 1 11 0M14.5 15.2a5 5 0 0 1 7 4.8" /></svg>
+    ),
+  },
+  {
+    id: 'canais',
+    nome: 'Canais',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 11 14-6v14L3 13z" /><path d="M7 13v6a2 2 0 0 0 4 0v-4.5M20 9a4 4 0 0 1 0 6" /></svg>
     ),
   },
   {
@@ -339,6 +362,7 @@ function App() {
   const [posts, setPosts] = useState<Post[]>(postsPadrao());
   const [momentos, setMomentos] = useState<Momento[]>([]);
   const [memberships, setMemberships] = useState<string[]>(membershipsPadrao());
+  const [grupos, setGrupos] = useState<GrupoParaLelo[]>([]);
   const [topicos, setTopicos] = useState<Topico[]>([]);
   const [conexoes, setConexoes] = useState<Conexoes>(conexoesPadrao());
   const [externos, setExternos] = useState<LinkExterno[]>([]);
@@ -433,6 +457,7 @@ function App() {
     );
     setMomentos(lerJson<Momento[]>(CHAVES.momentos, []));
     setMemberships(lerJson<string[]>(CHAVES.memberships, membershipsPadrao()));
+    setGrupos(lerJson<GrupoParaLelo[]>(CHAVES.grupos, []));
     setTopicos(lerJson<Topico[]>(CHAVES.topicos, []));
     setConexoes(lerJson<Conexoes>(CHAVES.conexoes, conexoesPadrao()));
     setExternos(lerJson<LinkExterno[]>(CHAVES.externos, []));
@@ -910,6 +935,54 @@ function App() {
       persistir(CHAVES.memberships, novos);
     },
     [memberships, persistir],
+  );
+
+  // Comunidades e Canais criados pela pessoa.
+  const aplicarGrupos = useCallback(
+    (fn: () => GrupoParaLelo[]): string | null => {
+      try {
+        const novos = fn();
+        setGrupos(novos);
+        persistir(CHAVES.grupos, novos);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : 'Não consegui guardar.';
+      }
+    },
+    [persistir],
+  );
+  const criarGrupoAcao = useCallback(
+    (input: Parameters<typeof criarGrupo>[1]) => aplicarGrupos(() => criarGrupo(grupos, input)),
+    [grupos, aplicarGrupos],
+  );
+  const convidarMembroAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof convidarMembroGrupo>[2]) =>
+      aplicarGrupos(() => convidarMembroGrupo(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const confirmarMembroAcao = useCallback(
+    (grupoId: string, membroId: string) => aplicarGrupos(() => confirmarMembroGrupo(grupos, grupoId, membroId)),
+    [grupos, aplicarGrupos],
+  );
+  const removerMembroAcao = useCallback(
+    (grupoId: string, membroId: string) => aplicarGrupos(() => removerMembroGrupo(grupos, grupoId, membroId)),
+    [grupos, aplicarGrupos],
+  );
+  const alterarPapelAcao = useCallback(
+    (grupoId: string, membroId: string, papel: Parameters<typeof alterarPapelMembroGrupo>[3]) =>
+      aplicarGrupos(() => alterarPapelMembroGrupo(grupos, grupoId, membroId, papel)),
+    [grupos, aplicarGrupos],
+  );
+  const publicarGrupoAcao = useCallback(
+    (grupoId: string, input: Parameters<typeof publicarNoGrupo>[2]) =>
+      aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, input)),
+    [grupos, aplicarGrupos],
+  );
+  const excluirGrupoAcao = useCallback(
+    (grupoId: string) => {
+      aplicarGrupos(() => excluirGrupo(grupos, grupoId));
+    },
+    [grupos, aplicarGrupos],
   );
 
   const criarTopicoAcao = useCallback(
@@ -1770,9 +1843,11 @@ function App() {
         mentor: mentor?.nome || null,
         salvos: posts.filter((p) => p.salvo).length,
         comunidades: COMUNIDADES.length,
+        minhasComunidades: grupos.filter((g) => g.tipo === 'comunidade').length,
+        meusCanais: grupos.filter((g) => g.tipo === 'canal').length,
         redesConectadas: redesDoMetaverso(conexoes).filter((p) => p.conectado).length,
       }),
-    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, mentor, conexoes, externos],
+    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, grupos, mentor, conexoes, externos],
   );
 
   // Executa o comando de voz do ParaFala. A resposta falada é a voz de
@@ -1939,6 +2014,23 @@ function App() {
             onAlternarMembership={alternarMembershipAcao}
             interesses={perfil.interesses}
             onAlternarInteresse={alternarInteresseAcao}
+          />
+        );
+      case 'comunidades':
+      case 'canais':
+        return (
+          <Grupos
+            tipo={aba === 'canais' ? 'canal' : 'comunidade'}
+            grupos={grupos}
+            dono={perfil.nome}
+            config={config}
+            onCriar={criarGrupoAcao}
+            onConvidar={convidarMembroAcao}
+            onConfirmarMembro={confirmarMembroAcao}
+            onRemoverMembro={removerMembroAcao}
+            onAlterarPapel={alterarPapelAcao}
+            onPublicar={publicarGrupoAcao}
+            onExcluirGrupo={excluirGrupoAcao}
           />
         );
       case 'foruns':

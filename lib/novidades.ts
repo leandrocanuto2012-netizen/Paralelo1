@@ -16,6 +16,17 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'comunidades-canais-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Crie sua Comunidade e seu Canal',
+    texto:
+      'Agora você cria a sua própria comunidade e o seu próprio canal. ' +
+      'Na comunidade, todos os membros participam e publicam juntos. ' +
+      'No canal, só você e os admins transmitem os avisos, e os assinantes acompanham. ' +
+      'Dá para convidar pelo WhatsApp, escolher quem é admin e excluir quem não deve ficar.',
+    planeta: 'Comunidade',
+  },
+  {
     id: 'saude-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Farmácias, Terapias, Receituário e Dicas',

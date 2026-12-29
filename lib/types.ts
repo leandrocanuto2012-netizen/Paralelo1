@@ -30,6 +30,45 @@ export const COMUNIDADES: Comunidade[] = [
   { nome: 'Esporte & Saúde', descricao: 'Movimento, esporte e bem-estar.' },
 ];
 
+// Comunidade e Canal criados pela pessoa (28/12/2026). Começam vazios:
+// nenhum grupo nem membro inventado. Na comunidade, todos os membros
+// participam; no canal, só o dono e os admins transmitem e os demais
+// são assinantes que acompanham.
+export type TipoGrupo = 'comunidade' | 'canal';
+export type PapelMembro = 'dono' | 'admin' | 'membro' | 'assinante';
+export type PrivacidadeGrupo = 'publica' | 'privada';
+
+export interface MembroGrupo {
+  id: string;
+  nome: string;
+  contato?: string;
+  papel: PapelMembro;
+  status: 'ativo' | 'convidado';
+  criadoEm: number;
+}
+
+export interface PublicacaoGrupo {
+  id: string;
+  texto: string;
+  autor: string;
+  criadoEm: number;
+}
+
+export interface GrupoParaLelo {
+  id: string;
+  tipo: TipoGrupo;
+  nome: string;
+  descricao: string;
+  emoji: string; // foto/capa simples e acessível do grupo
+  cor: CorPost;
+  privacidade: PrivacidadeGrupo;
+  regras: string;
+  dono: string;
+  membros: MembroGrupo[];
+  publicacoes: PublicacaoGrupo[];
+  criadoEm: number;
+}
+
 export interface Comentario {
   id: string;
   texto: string;
@@ -136,7 +175,7 @@ export interface ServicoLink {
 // Logo abaixo de Médicos ficam Farmácias, Terapias, Receituário e
 // Dicas personalizadas (pedido do Leandro em 28/12/2026).
 export type AbaId =
-  | 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes'
+  | 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes'
   | 'amigos' | 'familia' | 'medicos'
   | 'farmacias' | 'terapias' | 'receituario' | 'dicas'
   | 'mentor' | 'metaverso'
@@ -146,6 +185,8 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   inicio: 'Início',
   novidades: 'Novidades',
   explorar: 'Explorar',
+  comunidades: 'Comunidades',
+  canais: 'Canais',
   foruns: 'Fóruns',
   redes: 'Redes',
   amigos: 'Amigos',
