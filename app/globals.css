@@ -1506,3 +1506,78 @@ body.alto-contraste .paralook-fechar { background: #fff; color: #000; border: 2p
 }
 body.alto-contraste .live-transmissao-video { border: 2px solid #000; }
 body.alto-contraste .live-codigo { border: 2px solid #000; background: #fff; }
+
+/* ---------- ParaFala e ParaTela em tela extra (igual ao ParaLook) ----------
+   Leandro, 28/12: "mesma ação que fez para o Look fazer para
+   ParaFala e ParaTela, ficou bom". A conversa do ParaFala e a
+   descrição do ParaTela abrem por cima da página inteira via
+   portal, no mesmo desenho da tela extra do ParaLook — abrir e
+   fechar não mexe na indentação, nas margens nem nos painéis. */
+.tela-extra-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(3, 38, 33, .72);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+.tela-extra-tela {
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #ffffff, #eefaf2);
+  border: 1px solid rgba(18,140,126,.30);
+  border-radius: 24px;
+  box-shadow: 0 28px 64px rgba(3,38,33,.42), inset 0 1px 0 #fff;
+  overflow: hidden;
+}
+.tela-extra-topo {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 14px 16px;
+  background: linear-gradient(120deg, #043f38, #075E54 55%, #0b7a68);
+  color: #fff;
+}
+.tela-extra-titulo { font-weight: 800; font-size: 1.15rem; }
+.tela-extra-fechar {
+  min-height: 48px; border-radius: 999px; padding: 10px 18px;
+  background: #fff; color: var(--verde-escuro);
+  border: 2px solid rgba(18,140,126,.35);
+  font-weight: 800; cursor: pointer;
+}
+.tela-extra-fechar:focus-visible { outline: 3px solid var(--verde); outline-offset: 2px; }
+.tela-extra-corpo { padding: 16px; overflow-y: auto; }
+.tela-extra-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tela-extra-espaco { margin-top: 12px; }
+.ferramenta-extra-palco {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  text-align: center;
+  padding: 28px 16px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #043f38, #075E54 60%, #0b7a68);
+  color: #fff;
+}
+.ferramenta-extra-icone-grande { font-size: 3.2rem; line-height: 1; }
+.ferramenta-extra-palco.ouvindo .ferramenta-extra-icone-grande {
+  animation: ferramenta-extra-pulso 1.2s ease-in-out infinite;
+}
+@keyframes ferramenta-extra-pulso {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.14); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ferramenta-extra-palco.ouvindo .ferramenta-extra-icone-grande { animation: none; }
+}
+.ferramenta-extra-status { margin: 0; font-size: 1.05rem; font-weight: 700; max-width: 34em; }
+.ferramenta-extra-texto { font-size: 1rem; line-height: 1.55; overflow-wrap: anywhere; }
+.ferramenta-extra-resposta { color: var(--verde-escuro); font-weight: 700; }
+@media (max-width: 640px) {
+  .tela-extra-overlay { padding: 0; align-items: stretch; }
+  .tela-extra-tela { width: 100%; max-height: 100dvh; border-radius: 0; border: none; }
+  .tela-extra-acoes .btn { flex: 1 1 140px; }
+}
+body.alto-contraste .tela-extra-overlay { background: rgba(0,0,0,.85); backdrop-filter: none; }
+body.alto-contraste .tela-extra-tela { background: #fff; border: 2px solid #000; box-shadow: none; }
+body.alto-contraste .tela-extra-topo { background: #000; color: #fff; }
+body.alto-contraste .tela-extra-fechar { background: #fff; color: #000; border: 2px solid #000; }
+body.alto-contraste .ferramenta-extra-palco { background: #000; color: #fff; border: 2px solid #000; }
+body.alto-contraste .ferramenta-extra-resposta { color: #000; }
