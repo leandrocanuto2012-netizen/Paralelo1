@@ -1386,3 +1386,63 @@ body.alto-contraste .ferramentas-ocultar,
 body.alto-contraste .ferramentas-mostrar {
   background: #000; color: #fff; border: 2px solid #000; box-shadow: none;
 }
+
+/* ---------- ParaLook em tela extra (tipo chamada) ---------- */
+/* A caixa de vídeo NÃO mora mais na grade das ferramentas: abre por
+   cima da página inteira, então abrir/fechar não mexe na indentação,
+   nas margens nem nos painéis da rede. */
+.paralook-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(3, 38, 33, .72);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+.paralook-tela {
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #ffffff, #eefaf2);
+  border: 1px solid rgba(18,140,126,.30);
+  border-radius: 24px;
+  box-shadow: 0 28px 64px rgba(3,38,33,.42), inset 0 1px 0 #fff;
+  overflow: hidden;
+}
+.paralook-topo {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 14px 16px;
+  background: linear-gradient(120deg, #043f38, #075E54 55%, #0b7a68);
+  color: #fff;
+}
+.paralook-titulo { font-weight: 800; font-size: 1.15rem; }
+.paralook-fechar {
+  min-height: 48px; border-radius: 999px; padding: 10px 18px;
+  background: #fff; color: var(--verde-escuro);
+  border: 2px solid rgba(18,140,126,.35);
+  font-weight: 800; cursor: pointer;
+}
+.paralook-fechar:focus-visible { outline: 3px solid var(--verde); outline-offset: 2px; }
+.paralook-corpo { padding: 16px; overflow-y: auto; }
+.paralook-video {
+  display: block; width: 100%;
+  aspect-ratio: 4 / 3; max-height: 52dvh;
+  object-fit: cover;
+  border-radius: 16px; background: #000;
+}
+.paralook-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.paralook-espaco { margin-top: 12px; }
+.paralook-foto {
+  display: block; width: 100%; max-height: 52dvh; object-fit: contain;
+  border-radius: 16px; border: 1px solid var(--borda); background: #000;
+}
+@media (max-width: 640px) {
+  .paralook-overlay { padding: 0; align-items: stretch; }
+  .paralook-tela { width: 100%; max-height: 100dvh; border-radius: 0; border: none; }
+  .paralook-video { max-height: 58dvh; }
+  .paralook-acoes .btn { flex: 1 1 140px; }
+}
+body.alto-contraste .paralook-overlay { background: rgba(0,0,0,.85); backdrop-filter: none; }
+body.alto-contraste .paralook-tela { background: #fff; border: 2px solid #000; box-shadow: none; }
+body.alto-contraste .paralook-topo { background: #000; color: #fff; }
+body.alto-contraste .paralook-fechar { background: #fff; color: #000; border: 2px solid #000; }

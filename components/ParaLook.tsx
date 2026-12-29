@@ -1,10 +1,14 @@
 // ParaLook — descreve UMA PESSOA QUE ESTÁ NA FRENTE da pessoa: abre a
 // câmera, captura a foto e manda para /api/descrever.
+// A caixa de vídeo abre numa TELA EXTRA por cima da página (tipo
+// chamada), via portal no body — nunca dentro da grade das
+// ferramentas, para não desregular a indentação/layout da rede.
 // HONESTO: sem a chave da Meta AI, a descrição automática não funciona —
 // o botão existe e funciona mesmo assim: mostra o aviso e permite
 // escrever a descrição à mão (a descrição guardada é lida pela voz
 // robótica de descrição).
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Acessibilidade } from '../lib/types';
 import { descrever } from '../lib/voz';
 
@@ -23,6 +27,7 @@ export default function ParaLook({ config }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const inputArquivoRef = useRef<HTMLInputElement>(null);
+  const fecharRef = useRef<HTMLButtonElement>(null);
 
   const pararCamera = () => {
     try {
@@ -36,6 +41,30 @@ export default function ParaLook({ config }: Props) {
   useEffect(() => {
     return () => pararCamera();
   }, []);
+
+  // Tela extra aberta: trava a rolagem da página de trás, Esc fecha,
+  // foco vai para o botão Fechar e o vídeo recebe a câmera mesmo se
+  // ela abrir antes da tela montar.
+  useEffect(() => {
+    if (!aberto) return;
+    const rolagemAntes = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    fecharRef.current?.focus();
+    if (streamRef.current && videoRef.current && !videoRef.current.srcObject) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => undefined);
+    }
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') fechar();
+    };
+    document.addEventListener('keydown', aoTeclar);
+    return () => {
+      document.body.style.overflow = rolagemAntes;
+      document.removeEventListener('keydown', aoTeclar);
+    };
+    // fechar é estável o bastante para este efeito
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto]);
 
   const abrirCamera = async () => {
     setCameraErro(null);
@@ -147,59 +176,85 @@ export default function ParaLook({ config }: Props) {
         type="button"
         className={`ferramenta-btn ${aberto ? 'ativo' : ''}`}
         onClick={aberto ? fechar : abrir}
+        aria-haspopup="dialog"
+        aria-expanded={aberto}
         aria-label={aberto ? 'ParaLook aberto — toque para fechar' : 'ParaLook — descrever quem está na sua frente'}
       >
         <span className="ferramenta-icone" aria-hidden="true">📷</span>
         <span className="ferramenta-nome">ParaLook</span>
         <span className="ferramenta-desc">Descreve a pessoa que está na sua frente, pela câmera.</span>
       </button>
-      {aberto && (
-        <div style={{ marginTop: 12 }}>
-          <video ref={videoRef} playsInline muted style={{ width: '100%', borderRadius: 12, background: '#000', maxHeight: 320 }} />
-          {cameraErro && <div className="erro" role="alert" style={{ marginTop: 8 }}>{cameraErro}</div>}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-            <button type="button" className="btn" onClick={capturar}>Capturar foto</button>
-            <button type="button" className="btn secundario" onClick={() => inputArquivoRef.current?.click()}>
-              Escolher uma foto
-            </button>
-            <input
-              ref={inputArquivoRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={(e) => escolherArquivo(e.target.files?.[0])}
-            />
-          </div>
-          {foto && (
-            <div style={{ marginTop: 12 }}>
-              <img src={foto} alt="Foto capturada para descrição" style={{ width: '100%', borderRadius: 12, border: '1px solid var(--borda)' }} />
-            </div>
-          )}
-          {carregando && <p style={{ marginTop: 10 }}>Descrevendo a foto…</p>}
-          {erroApi && (
-            <div className="aviso" style={{ marginTop: 10 }}>
-              {erroApi}
-              <div className="campo" style={{ marginTop: 12 }}>
-                <label htmlFor="paralook-desc">Descrição à mão</label>
-                <textarea
-                  id="paralook-desc"
-                  value={descricaoManual}
-                  onChange={(e) => setDescricaoManual(e.target.value)}
-                  placeholder="Ex.: Uma pessoa sorrindo, de camisa verde, na frente de uma porta."
-                />
+      {aberto &&
+        createPortal(
+          <div className="paralook-overlay" onClick={fechar}>
+            <div
+              className="paralook-tela"
+              role="dialog"
+              aria-modal="true"
+              aria-label="ParaLook — câmera para descrever quem está na sua frente"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="paralook-topo">
+                <span className="paralook-titulo">📷 ParaLook</span>
+                <button
+                  type="button"
+                  ref={fecharRef}
+                  className="paralook-fechar"
+                  onClick={fechar}
+                  aria-label="Fechar o ParaLook e voltar para a rede"
+                >
+                  Fechar ✕
+                </button>
               </div>
-              <button type="button" className="btn" onClick={() => void guardarDescricaoManual()}>
-                Guardar descrição
-              </button>
+              <div className="paralook-corpo">
+                <video ref={videoRef} playsInline muted className="paralook-video" />
+                {cameraErro && <div className="erro paralook-espaco" role="alert">{cameraErro}</div>}
+                <div className="paralook-acoes">
+                  <button type="button" className="btn" onClick={capturar}>Capturar foto</button>
+                  <button type="button" className="btn secundario" onClick={() => inputArquivoRef.current?.click()}>
+                    Escolher uma foto
+                  </button>
+                  <input
+                    ref={inputArquivoRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => escolherArquivo(e.target.files?.[0])}
+                  />
+                </div>
+                {foto && (
+                  <div className="paralook-espaco">
+                    <img src={foto} alt="Foto capturada para descrição" className="paralook-foto" />
+                  </div>
+                )}
+                {carregando && <p className="paralook-espaco">Descrevendo a foto…</p>}
+                {erroApi && (
+                  <div className="aviso paralook-espaco">
+                    {erroApi}
+                    <div className="campo paralook-espaco">
+                      <label htmlFor="paralook-desc">Descrição à mão</label>
+                      <textarea
+                        id="paralook-desc"
+                        value={descricaoManual}
+                        onChange={(e) => setDescricaoManual(e.target.value)}
+                        placeholder="Ex.: Uma pessoa sorrindo, de camisa verde, na frente de uma porta."
+                      />
+                    </div>
+                    <button type="button" className="btn" onClick={() => void guardarDescricaoManual()}>
+                      Guardar descrição
+                    </button>
+                  </div>
+                )}
+                {descricaoGuardada && (
+                  <div className="sucesso paralook-espaco">
+                    Descrição: {descricaoGuardada}
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-          {descricaoGuardada && (
-            <div className="sucesso" style={{ marginTop: 10 }}>
-              Descrição: {descricaoGuardada}
-            </div>
-          )}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
