@@ -23,6 +23,8 @@ import { ROTULOS_MOTIVO_DENUNCIA } from '../lib/types';
 import type { Perfil } from '../lib/types';
 import type { EmpresaBanco } from '../lib/banco';
 import { statusValidacaoEmpresa } from '../lib/cadastro';
+import { entrarComProvedorBanco, enviarLinkEmailBanco } from '../lib/banco';
+import IconeRede from './IconeRede';
 
 interface Props {
   adminEmail: string | null;
@@ -114,6 +116,7 @@ export default function Admin(props: Props) {
   const [motivosBanco, setMotivosBanco] = useState<Record<string, string>>({});
   const [bloquearNome, setBloquearNome] = useState('');
   const [bloquearMotivo, setBloquearMotivo] = useState('');
+  const [avisoLink, setAvisoLink] = useState<string | null>(null);
 
   useEffect(() => {
     if (adminEmail && !usuario) setUsuario(adminEmail);
@@ -238,6 +241,29 @@ export default function Admin(props: Props) {
               {mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
             </button>
           </div>
+          <div className="divisor">ou entre como administrador com a sua conta</div>
+          <p className="card-sub">
+            Google, Facebook, Instagram (Meta), X ou link no e-mail: depois de autorizar, você volta
+            para cá e o banco confere se esse usuário é o administrador. Conta nova sem estar na
+            tabela de administradores não abre o Admin.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('google'); if (e) setErro(e); }}>Google</button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}><IconeRede rede="facebook" /> Facebook</button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}><IconeRede rede="instagram" /> Instagram (Meta)</button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('twitter'); if (e) setErro(e); }}><IconeRede rede="x" /> X</button>
+            <button
+              type="button"
+              className="btn secundario"
+              onClick={async () => {
+                const r = await enviarLinkEmailBanco(usuario);
+                if (r.ok) { setAvisoLink(r.mensagem); setErro(null); } else setErro(r.mensagem);
+              }}
+            >
+              Receber link no e-mail acima
+            </button>
+          </div>
+          {avisoLink && <div className="sucesso" role="status" style={{ marginTop: 10 }}>{avisoLink}</div>}
         </div>
       </div>
     );

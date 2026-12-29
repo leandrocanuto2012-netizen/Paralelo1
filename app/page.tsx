@@ -164,6 +164,7 @@ import { ativarLibras, desativarLibras } from '../lib/libras';
 import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
 import {
   bloquearUsuarioBanco,
+  capturarSessaoBancoDaUrl,
   buscarPostsBanco,
   buscarValidacaoEmpresaBanco,
   desbloquearUsuarioBanco,
@@ -2066,10 +2067,13 @@ function App() {
     [empresaBloqueada, registrarAcessoAcao, carregarFilasAdminBanco],
   );
 
-  // Sessão do banco já aberta (ex.: entrou em Perfil → Banco): se o
+  // Volta do login social/link por e-mail: captura a sessão do banco
+  // da URL. Sessão do banco já aberta (ex.: Perfil → Banco): se o
   // banco reconhecer como administrador, o Admin já abre validado.
   useEffect(() => {
     if (!hidratado || adminAutenticado) return;
+    const volta = capturarSessaoBancoDaUrl();
+    if (volta.erro) setAvisoLoginRede(volta.erro);
     let vivo = true;
     verificarAdminBanco()
       .then((r) => {

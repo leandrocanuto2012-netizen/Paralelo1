@@ -59,7 +59,7 @@ export function lerSessaoBanco(): SessaoBanco | null {
     const bruto = window.localStorage.getItem(CHAVE_SESSAO);
     if (!bruto) return null;
     const s = JSON.parse(bruto) as SessaoBanco;
-    if (!s.accessToken || !s.usuarioId) return null;
+    if (!s.accessToken) return null;
     return s;
   } catch {
     return null;
@@ -166,6 +166,7 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
   const cfg = base();
   const sessao = lerSessaoBanco();
   if (!cfg || !sessao) return null;
+  if (!sessao.usuarioId) return completarSessaoBanco();
   if (sessao.expiraEm > Date.now() + 60_000) return sessao;
   if (!sessao.refreshToken) {
     gravarSessaoBanco(null);
@@ -702,4 +703,105 @@ export async function registrarAcessoBanco(usuario: string, acao: string): Promi
     body: JSON.stringify({ usuario, acao }),
   });
   return Boolean(resp?.ok);
+}
+
+// ---------- Login social + link por e-mail (banco real) ----------
+// Google, Facebook e X são provedores do Supabase Auth; Instagram
+// entra pela conta Meta/Facebook (o Supabase não tem provedor
+// Instagram separado — declarado na tela, sem fingir). Cada provedor
+// precisa estar ligado no painel do Supabase (Authentication →
+// Providers) com as chaves do Leandro fora do chat; desligado, o
+// banco devolve o erro na volta e nada é fingido. O link por e-mail
+// (magic link) usa o e-mail já configurado no Supabase.
+export type ProvedorBanco = 'google' | 'facebook' | 'twitter';
+
+export function entrarComProvedorBanco(provedor: ProvedorBanco): string | null {
+  const cfg = base();
+  if (!cfg) return 'Banco não configurado neste ambiente.';
+  const volta = `${window.location.origin}${window.location.pathname}`;
+  window.location.href = `${cfg.url}/auth/v1/authorize?provider=${provedor}&redirect_to=${encodeURIComponent(volta)}`;
+  return null;
+}
+
+export async function enviarLinkEmailBanco(email: string): Promise<ResultadoBanco> {
+  const cfg = base();
+  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  if (!email.trim() || !email.includes('@'))
+    return { ok: false, mensagem: 'Digite o seu e-mail para receber o link de entrada.' };
+  try {
+    const resp = await fetch(`${cfg.url}/auth/v1/otp`, {
+      method: 'POST',
+      headers: cabecalhos(cfg.chave),
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        create_user: true,
+        options: { email_redirect_to: `${window.location.origin}${window.location.pathname}` },
+      }),
+    });
+    if (!resp.ok) return { ok: false, mensagem: await erroDe(resp) };
+    return { ok: true, mensagem: 'Link enviado. Abra o seu e-mail e toque no link para entrar no ParaLelo — sem senha.' };
+  } catch {
+    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+  }
+}
+
+// Volta do login social/link: o Supabase devolve a sessão no
+// fragmento da URL (#access_token=...). Grava a sessão do banco e
+// limpa o fragmento; erro do provedor volta como mensagem real.
+export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | null } {
+  try {
+    const hash = window.location.hash.replace(/^#/, '');
+    if (!hash) return { entrou: false, erro: null };
+    const p = new URLSearchParams(hash);
+    const erro = p.get('error_description') || p.get('error');
+    if (erro) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      return { entrou: false, erro: `O login não foi concluído: ${erro.replace(/\+/g, ' ')}` };
+    }
+    const token = p.get('access_token');
+    if (!token) return { entrou: false, erro: null };
+    const expiraEm = Number(p.get('expires_at') || 0) * 1000 || Date.now() + Number(p.get('expires_in') || 3600) * 1000;
+    // O e-mail/id vêm da conferência da sessão (sessaoBancoValida usa
+    // o refresh); aqui guardamos o token e buscamos o usuário.
+    gravarSessaoBanco({
+      accessToken: token,
+      refreshToken: p.get('refresh_token') || '',
+      expiraEm,
+      usuarioId: '',
+      email: '',
+    });
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return { entrou: true, erro: null };
+  } catch {
+    return { entrou: false, erro: null };
+  }
+}
+
+// Completa a sessão vinda do login social/link: busca id/e-mail do
+// usuário no banco com o token recebido.
+export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
+  const cfg = base();
+  const sessao = lerSessaoBanco();
+  if (!cfg || !sessao?.accessToken) return null;
+  if (sessao.usuarioId && sessao.email) return sessaoBancoValida();
+  try {
+    const resp = await fetch(`${cfg.url}/auth/v1/user`, {
+      headers: cabecalhos(cfg.chave, sessao.accessToken),
+    });
+    if (!resp.ok) {
+      gravarSessaoBanco(null);
+      return null;
+    }
+    const usuario = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!usuario.id) return null;
+    const completa: SessaoBanco = {
+      ...sessao,
+      usuarioId: String(usuario.id),
+      email: String(usuario.email || ''),
+    };
+    gravarSessaoBanco(completa);
+    return completa;
+  } catch {
+    return null;
+  }
 }

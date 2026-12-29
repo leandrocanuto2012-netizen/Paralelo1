@@ -8,6 +8,7 @@ import { falar, textoLogin } from '../lib/voz';
 import { useAnuncioAutomatico } from './useAnuncio';
 import TermoLGPD from './TermoLGPD';
 import IconeRede from './IconeRede';
+import { entrarComProvedorBanco, enviarLinkEmailBanco } from '../lib/banco';
 
 interface Props {
   config: Acessibilidade;
@@ -46,6 +47,8 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   const [carregando, setCarregando] = useState(false);
   const [whatsAberto, setWhatsAberto] = useState(false);
   const [ouvindo, setOuvindo] = useState(false);
+  const [emailLink, setEmailLink] = useState('');
+  const [avisoLink, setAvisoLink] = useState<string | null>(null);
 
   // A aba inicial segue as contas carregadas (ver abaInicialLogin): no
   // primeiro render as contas ainda não chegaram e o modo nasceria
@@ -227,6 +230,45 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {carregando ? 'Criando…' : 'Criar usuário e senha'}
           </button>
         )}
+
+        <div className="divisor">ou entre com a sua conta</div>
+
+        <div className="whats-box">
+          <h3>Entrar com Google, Facebook, Instagram ou X</h3>
+          <p style={{ color: 'var(--muted)', marginBottom: 12 }}>
+            Login de verdade pelo banco do ParaLelo. Instagram entra pela conta Meta/Facebook.
+            Depois de autorizar, você volta para cá já dentro.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('google'); if (e) setErro(e); }}>
+              Entrar com Google
+            </button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}>
+              <IconeRede rede="facebook" /> Facebook
+            </button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}>
+              <IconeRede rede="instagram" /> Instagram (Meta)
+            </button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('twitter'); if (e) setErro(e); }}>
+              <IconeRede rede="x" /> X
+            </button>
+          </div>
+          <div className="campo" style={{ marginTop: 14 }}>
+            <label htmlFor="login-email-link">Ou receba um link no e-mail (sem senha)</label>
+            <input id="login-email-link" type="email" value={emailLink} onChange={(e) => setEmailLink(e.target.value)} placeholder="seu@email.com" autoComplete="email" />
+          </div>
+          {avisoLink && <div className="sucesso" role="status">{avisoLink}</div>}
+          <button
+            type="button"
+            className="btn btn-block"
+            onClick={async () => {
+              const r = await enviarLinkEmailBanco(emailLink);
+              if (r.ok) { setAvisoLink(r.mensagem); setErro(null); } else setErro(r.mensagem);
+            }}
+          >
+            Enviar link de entrada para o meu e-mail
+          </button>
+        </div>
 
         <div className="divisor">ou</div>
 
