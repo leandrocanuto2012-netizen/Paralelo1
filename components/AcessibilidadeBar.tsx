@@ -88,7 +88,7 @@ export default function AcessibilidadeBar({ config, onChange, compacto }: Props)
         aria-label="Voz ligada ou desligada"
         aria-pressed={config.vozAtiva}
       >
-        Voz {config.vozAtiva ? 'ligada' : 'desligada'}
+        {config.vozAtiva ? 'Voz ligada' : 'Voz desligada'}
       </button>
       <button
         type="button"

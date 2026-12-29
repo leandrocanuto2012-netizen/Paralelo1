@@ -58,6 +58,8 @@ body.alto-contraste .card, body.alto-contraste .post-card, body.alto-contraste .
 
 /* ---------- modo clique: botões grandes ---------- */
 body.modo-clique button, body.modo-clique .btn { min-height: 52px; font-size: 1.05rem; }
+/* Botões redondos não esticam em oval com a altura mínima do modo clique. */
+body.modo-clique .cor-dot, body.modo-clique .planeta { min-height: 0; }
 body.modo-clique .nav-item { min-height: 56px; }
 
 /* ---------- cabeçalho ---------- */
@@ -153,7 +155,7 @@ body.modo-clique .nav-item { min-height: 56px; }
 .composer textarea:focus { outline: none; }
 .composer-acoes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--borda); }
 .cores { display: flex; gap: 8px; align-items: center; }
-.cor-dot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.cor-dot { flex: 0 0 auto; aspect-ratio: 1; width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .cor-dot.selecionada { border-color: var(--texto); transform: scale(1.15); }
 .select-comunidade { border: 1.5px solid var(--borda-forte); border-radius: 999px; padding: 8px 12px; background: #fff; }
 
@@ -215,11 +217,14 @@ body.modo-clique .nav-item { min-height: 56px; }
 
 /* ---------- listas ---------- */
 .lista-item {
-  display: flex; align-items: center; gap: 14px; padding: 16px 4px;
+  display: flex; align-items: center; gap: 14px; padding: 16px 4px; flex-wrap: wrap;
   border-bottom: 1px solid var(--borda);
 }
 .lista-item:last-child { border-bottom: none; }
-.lista-item-corpo { flex: 1; min-width: 0; }
+/* Base mínima: botões descem de linha em vez de espremer o texto letra a letra. */
+.lista-item-corpo { flex: 1 1 170px; min-width: 0; }
+.lista-item-titulo, .lista-item-sub { overflow-wrap: break-word; hyphens: auto; }
+.right-rail h3, .sidebar-card h3 { overflow-wrap: break-word; hyphens: auto; }
 .lista-item-titulo { font-weight: 800; }
 .lista-item-sub { color: var(--muted); font-size: 0.92rem; }
 .vazio { text-align: center; padding: 36px 16px; color: var(--muted); }
@@ -753,9 +758,9 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   content: ''; position: absolute; top: 0; bottom: 24px; left: 27px;
   border-left: 3px dashed var(--verde-apoio); opacity: 0.55;
 }
-.nov-orbita-item { position: relative; padding-left: 72px; margin-bottom: 20px; }
+.nov-orbita-item { position: relative; padding-left: 84px; margin-bottom: 20px; }
 .nov-planeta {
-  position: absolute; left: 0; top: 14px; width: 56px; height: 56px; border-radius: 50%;
+  position: absolute; left: 0; top: 14px; width: 68px; height: 68px; border-radius: 50%;
   border: 3px solid #fff; display: grid; place-items: center; text-align: center;
   background: radial-gradient(circle at 32% 28%, #7bf0a8 0%, var(--verde) 45%, var(--verde-apoio) 78%, var(--verde-escuro) 100%);
   box-shadow: 0 0 0 3px rgba(37, 211, 102, 0.35), var(--sombra-hover);
@@ -764,7 +769,7 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
 .nov-orbita-item-dir .nov-planeta {
   background: radial-gradient(circle at 32% 28%, #b8f4d2 0%, #25d366 40%, #128c7e 75%, #075e54 100%);
 }
-.nov-planeta-nome { color: #fff; font-size: 0.62rem; font-weight: 800; line-height: 1.1; padding: 2px; text-shadow: 0 1px 3px rgba(7, 94, 84, 0.7); }
+.nov-planeta-nome { color: #fff; font-size: 0.62rem; font-weight: 800; line-height: 1.15; padding: 2px; max-width: 60px; text-align: center; overflow-wrap: break-word; hyphens: auto; text-shadow: 0 1px 3px rgba(7, 94, 84, 0.7); }
 .novidade-cartao { margin-bottom: 0; border-top: 5px solid var(--verde); }
 .nov-orbita-item-dir .novidade-cartao { border-top-color: var(--verde-escuro); }
 .novidade-data {
@@ -778,10 +783,10 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
 /* Telas largas: a órbita desce pelo meio e os planetas alternam os lados. */
 @media (min-width: 861px) {
   .nov-orbita::before { left: 50%; }
-  .nov-orbita-item { width: 50%; padding-left: 0; padding-right: 56px; }
-  .nov-orbita-item .nov-planeta { left: auto; right: -28px; }
-  .nov-orbita-item-dir { margin-left: 50%; padding-right: 0; padding-left: 56px; }
-  .nov-orbita-item-dir .nov-planeta { right: auto; left: -28px; }
+  .nov-orbita-item { width: 50%; padding-left: 0; padding-right: 62px; }
+  .nov-orbita-item .nov-planeta { left: auto; right: -34px; }
+  .nov-orbita-item-dir { margin-left: 50%; padding-right: 0; padding-left: 62px; }
+  .nov-orbita-item-dir .nov-planeta { right: auto; left: -34px; }
 }
 
 /* Alto contraste: órbita e planetas em preto/branco, sem perder o caminho. */

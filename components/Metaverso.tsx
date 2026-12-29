@@ -147,7 +147,7 @@ export default function Metaverso({ perfil, conexoes, privacidade, config, fotoC
           </button>
         </div>
 
-        <h3 style={{ margin: '20px 0 6px' }}>Minhas redes ({conectados.length} conectadas)</h3>
+        <h3 style={{ margin: '20px 0 6px' }}>{`Minhas redes (${conectados.length} ${conectados.length === 1 ? 'conectada' : 'conectadas'})`}</h3>
         {conectados.length === 0 && (
           <p style={{ color: 'var(--muted)' }}>Nenhuma rede conectada ainda — conecte uma na aba Redes para ela entrar na órbita.</p>
         )}

@@ -49,7 +49,7 @@ export default function Explorar({ posts, memberships, config, onAlternarMembers
         {termo && (
           <div>
             <p style={{ fontWeight: 700, marginBottom: 8 }}>
-              {resultados.length} resultado{resultados.length === 1 ? '' : 's'} para “{busca}”
+              {`${resultados.length} ${resultados.length === 1 ? 'resultado' : 'resultados'} para “${busca}”`}
             </p>
             {resultados.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum post com essa palavra.</p>}
             {resultados.map((p) => (
@@ -69,7 +69,7 @@ export default function Explorar({ posts, memberships, config, onAlternarMembers
 
       <div className="card">
         <h2>Comunidades</h2>
-        <p className="card-sub">Entre para acompanhar e participar. Você já participa de {memberships.length}. Marque com ★ os assuntos que são do seu interesse — o feed “Assuntos de interesse” mostra só posts sobre eles.</p>
+        <p className="card-sub">Entre para acompanhar e participar. {`Você já participa de ${memberships.length}.`} Marque com ★ os assuntos que são do seu interesse — o feed “Assuntos de interesse” mostra só posts sobre eles.</p>
         {COMUNIDADES.map((c) => {
           const participando = memberships.includes(c.nome);
           const ehInteresse = interesses.includes(c.nome);

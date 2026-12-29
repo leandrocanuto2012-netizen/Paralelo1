@@ -74,8 +74,10 @@ export default function BoasVindas({ config, onEscolher }: Props) {
     if (config.libras) void ativarLibras();
     // Microfone: tenta ouvir a modalidade falada.
     if (reconhecimentoDisponivel()) {
-      setOuvindo(true);
+      // Não diz "estou ouvindo" antes de o navegador abrir o microfone:
+      // se estiver bloqueado, o status mostra o bloqueio, sem contradição.
       const escuta = iniciarEscuta({
+        onInicio: () => setOuvindo(true),
         onModo: (modo, texto) => {
           setOuvido(texto);
           escolher(modo);
@@ -139,7 +141,7 @@ export default function BoasVindas({ config, onEscolher }: Props) {
         <p className={`mic-status ${ouvindo ? 'ouvindo' : ''}`}>
           {ouvindo
             ? 'Estou ouvindo… diga “voz”, “libras”, “clique” ou “ouvir descrição”.'
-            : micErro || 'Microfone pronto.'}
+            : micErro || 'Pedindo permissão do microfone… ou toque num cartão abaixo.'}
         </p>
         {ouvido && <p style={{ color: 'var(--muted)' }}>Você disse: “{ouvido}”</p>}
         {escolhido && (

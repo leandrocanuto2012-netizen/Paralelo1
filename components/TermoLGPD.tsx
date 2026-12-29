@@ -156,8 +156,7 @@ export default function TermoLGPD({ config, onConsentir }: Props) {
         {pronto ? (
           <>
             <p style={{ marginTop: 16 }}>
-              Você conheceu o termo {feitos.map((f) => MODO_TERMO_NOME[f]).join(' e ')}. Para
-              continuar, confirme abaixo. A gente registra a data, a hora e como você conheceu o termo.
+              {`Você conheceu o termo ${feitos.map((f) => MODO_TERMO_NOME[f]).join(' e ')}. Para continuar, confirme abaixo. A gente registra a data, a hora e como você conheceu o termo.`}
             </p>
             <button type="button" className="btn grande" onClick={() => onConsentir(feitos[0])}>
               Concordo com o termo

@@ -120,7 +120,7 @@ export default function ParaVivo({ modo, aoGravar, onFalar }: Props) {
   return (
     <section className="paravivo" aria-label="ParaVivo — gravar vídeo instantâneo">
       <h3>🎬 ParaVivo</h3>
-      <p>Vídeo instantâneo de até {LIMITE_PARAVIVO_SEGUNDOS} segundos. O vídeo fica guardado no seu aparelho.</p>
+      <p>{`Vídeo instantâneo de até ${LIMITE_PARAVIVO_SEGUNDOS} segundos. O vídeo fica guardado no seu aparelho.`}</p>
       {estado === 'gravando' && (
         <div className="paravivo-gravando">
           <video ref={videoRef} muted playsInline className="paravivo-video" />

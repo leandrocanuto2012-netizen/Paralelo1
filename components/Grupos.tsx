@@ -6,9 +6,9 @@
 // pelo WhatsApp); excluir da comunidade/canal remove o membro.
 // Vozes nunca misturadas: leitura da tela/itens = voz de descrição do
 // aparelho (descrever); confirmação curta = voz de conversa (falar).
-import { useRef, useState } from 'react';
-import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGrupo, TipoGrupo, TipoPublicacao, Reacao } from '../lib/types';
-import { CORES_POST, REACOES } from '../lib/types';
+import { useState } from 'react';
+import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGrupo, TipoGrupo, TipoPublicacao } from '../lib/types';
+import { CORES_POST } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 
@@ -33,12 +33,6 @@ interface Props {
   onAlterarPapel: (grupoId: string, membroId: string, papel: PapelMembro) => string | null;
   onPublicar: (grupoId: string, input: { texto?: string; autor: string; tipo?: TipoPublicacao; titulo?: string; descricao?: string; url?: string }) => string | null;
   onExcluirGrupo: (grupoId: string) => void;
-  onIniciarLive: (grupoId: string, input: { titulo: string; descricao?: string; autor: string }) => string | null;
-  onEncerrarLive: (grupoId: string) => string | null;
-  onEntrarLive: (grupoId: string, nome: string) => string | null;
-  onSairLive: (grupoId: string, nome: string) => string | null;
-  onChatLive: (grupoId: string, input: { autor: string; texto: string }) => string | null;
-  onReagirLive: (grupoId: string, reacao: Reacao) => string | null;
 }
 
 const EMOJIS = ['👥', '📣', '🌻', '🎵', '⚽', '📚', '🙏', '💚', '🏠', '🎨'];
@@ -62,12 +56,6 @@ export default function Grupos({
   onAlterarPapel,
   onPublicar,
   onExcluirGrupo,
-  onIniciarLive,
-  onEncerrarLive,
-  onEntrarLive,
-  onSairLive,
-  onChatLive,
-  onReagirLive,
 }: Props) {
   const canal = tipo === 'canal';
   const titulo = canal ? 'Canais' : 'Comunidades';
@@ -93,12 +81,6 @@ export default function Grupos({
   const [pubDescricao, setPubDescricao] = useState('');
   const [pubUrl, setPubUrl] = useState('');
   const [pubArquivoNome, setPubArquivoNome] = useState('');
-  const [liveTitulo, setLiveTitulo] = useState('');
-  const [liveDescricao, setLiveDescricao] = useState('');
-  const [chatTexto, setChatTexto] = useState('');
-  const [cameraLigada, setCameraLigada] = useState(false);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
 
   useAnuncioTela(descricao, config);
 
@@ -194,26 +176,6 @@ export default function Grupos({
 
   const corDoGrupo = (g: GrupoParaLelo) => CORES_POST.find((c) => c.id === g.cor) || CORES_POST[0];
 
-  // Prévia da câmera NESTE aparelho (não transmite): serve para testar
-  // enquadramento enquanto o serviço de transmissão não é conectado.
-  const testarCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
-      setCameraLigada(true);
-      setErro(null);
-    } catch {
-      setErro('Não consegui abrir a câmera neste aparelho. Verifique a permissão da câmera.');
-    }
-  };
-  const desligarCamera = () => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCameraLigada(false);
-  };
-
   return (
     <div>
       <div className="card">
@@ -287,7 +249,7 @@ export default function Grupos({
         </button>
 
         <h3 style={{ margin: '24px 0 6px' }}>
-          {canal ? 'Meus canais' : 'Minhas comunidades'} ({meus.length})
+          {`${canal ? 'Canais que você criou' : 'Comunidades que você criou'} (${meus.length})`}
         </h3>
         {meus.length === 0 && (
           <div className="vazio">
@@ -346,197 +308,6 @@ export default function Grupos({
           {canal && (
             <div className="aviso" role="note">
               Canal de transmissão: só o dono e os admins publicam aqui. Assinantes acompanham e ouvem os avisos.
-            </div>
-          )}
-
-          {canal && (
-            <div className="card" style={{ marginBottom: 16 }}>
-              <h3 style={{ margin: '4px 0 10px' }}>🔴 Live do canal</h3>
-              {!aberto.live?.ativa ? (
-                <>
-                  <p className="card-sub">
-                    O dono ou admin inicia a live aqui dentro do canal. Os membros entram, veem quem
-                    está online, conversam no chat e reagem com Amei, Curti e Boa ideia.
-                  </p>
-                  <div className="aviso" role="note">
-                    Atenção: a transmissão de vídeo ao vivo para todos ainda depende de conectar um
-                    serviço de transmissão. A tela, o chat, a presença e as reações já funcionam;
-                    o vídeo ainda não está sendo transmitido para os assinantes.
-                  </div>
-                  <div className="campo">
-                    <label htmlFor="live-titulo">Título da live</label>
-                    <input id="live-titulo" type="text" value={liveTitulo} onChange={(e) => setLiveTitulo(e.target.value)} placeholder="Ex.: Conversa ao vivo com o bairro" />
-                  </div>
-                  <div className="campo">
-                    <label htmlFor="live-descricao">Descrição da live</label>
-                    <input id="live-descricao" type="text" value={liveDescricao} onChange={(e) => setLiveDescricao(e.target.value)} placeholder="Sobre o que vai ser a live" />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ minHeight: 56 }}
-                    onClick={() => {
-                      const msg = onIniciarLive(aberto.id, { titulo: liveTitulo, descricao: liveDescricao, autor: dono });
-                      if (msg) setErro(msg);
-                      else {
-                        setErro(null);
-                        setLiveTitulo('');
-                        setLiveDescricao('');
-                        void falar('Live aberta no canal! Chat e presença funcionando.', config);
-                      }
-                    }}
-                  >
-                    🔴 Iniciar live
-                  </button>
-                  {aberto.live && !aberto.live.ativa && (
-                    <p style={{ color: 'var(--muted)', marginTop: 10 }}>
-                      Última live: “{aberto.live.titulo}” — encerrada, com {aberto.live.chat.length} mensagem(ns) no chat.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  <p style={{ fontWeight: 800, fontSize: '1.15rem', margin: '4px 0' }}>
-                    🔴 AO VIVO — {aberto.live.titulo}
-                  </p>
-                  {aberto.live.descricao && <p className="card-sub">{aberto.live.descricao}</p>}
-                  <div className="aviso" role="note">
-                    Chat, presença e reações funcionando. A transmissão de vídeo para todos ainda
-                    depende de conectar um serviço de transmissão — por enquanto, o vídeo não está
-                    chegando aos assinantes.
-                  </div>
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    style={{ width: '100%', maxWidth: 560, borderRadius: 12, background: '#000', display: cameraLigada ? 'block' : 'none' }}
-                    aria-label="Prévia da sua câmera neste aparelho"
-                  />
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '10px 0' }}>
-                    {!cameraLigada ? (
-                      <button type="button" className="btn secundario" onClick={() => void testarCamera()}>
-                        Testar câmera neste aparelho
-                      </button>
-                    ) : (
-                      <button type="button" className="btn secundario" onClick={desligarCamera}>
-                        Desligar câmera
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn secundario"
-                      onClick={() =>
-                        void descrever(
-                          `Live ${aberto.live?.titulo}. ${aberto.live?.presentes.length || 0} pessoas online: ${(aberto.live?.presentes || []).map((p) => p.nome).join(', ')}. Chat com ${aberto.live?.chat.length || 0} mensagens.`,
-                          config,
-                        )
-                      }
-                    >
-                      Ouvir a live
-                    </button>
-                  </div>
-                  <p style={{ fontWeight: 700 }}>
-                    Online agora ({aberto.live.presentes.length}):{' '}
-                    {aberto.live.presentes.map((p) => p.nome).join(', ') || 'ninguém ainda'}
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '10px 0' }}>
-                    <button
-                      type="button"
-                      className="btn pequeno"
-                      onClick={() => {
-                        const msg = onEntrarLive(aberto.id, dono);
-                        if (msg) setErro(msg);
-                      }}
-                    >
-                      Entrar na live
-                    </button>
-                    <button
-                      type="button"
-                      className="btn secundario pequeno"
-                      onClick={() => {
-                        const msg = onSairLive(aberto.id, dono);
-                        if (msg) setErro(msg);
-                      }}
-                    >
-                      Sair da live
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '10px 0' }} role="group" aria-label="Reagir na live">
-                    {REACOES.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className="btn secundario"
-                        style={{ minHeight: 52, flex: '1 1 100px' }}
-                        onClick={() => {
-                          const msg = onReagirLive(aberto.id, r);
-                          if (msg) setErro(msg);
-                        }}
-                      >
-                        {r} ({aberto.live?.reacoes[r] || 0})
-                      </button>
-                    ))}
-                  </div>
-                  <h4 style={{ margin: '16px 0 8px' }}>Chat da live</h4>
-                  {aberto.live.chat.length === 0 ? (
-                    <p style={{ color: 'var(--muted)' }}>Ainda não tem mensagem no chat. Mande a primeira!</p>
-                  ) : (
-                    aberto.live.chat.map((m) => (
-                      <div key={m.id} className="lista-item">
-                        <div className="lista-item-corpo">
-                          <div className="lista-item-titulo">{m.autor}</div>
-                          <div className="lista-item-sub">{m.texto}</div>
-                        </div>
-                        <button type="button" className="btn secundario pequeno" onClick={() => void descrever(`${m.autor} disse no chat: ${m.texto}`, config)}>
-                          Ouvir
-                        </button>
-                      </div>
-                    ))
-                  )}
-                  <div className="campo" style={{ marginTop: 12 }}>
-                    <label htmlFor="live-chat">Sua mensagem no chat</label>
-                    <input
-                      id="live-chat"
-                      type="text"
-                      value={chatTexto}
-                      onChange={(e) => setChatTexto(e.target.value)}
-                      placeholder="Escreva para quem está na live"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          const msg = onChatLive(aberto.id, { autor: dono, texto: chatTexto });
-                          if (msg) setErro(msg);
-                          else { setErro(null); setChatTexto(''); }
-                        }
-                      }}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      const msg = onChatLive(aberto.id, { autor: dono, texto: chatTexto });
-                      if (msg) setErro(msg);
-                      else { setErro(null); setChatTexto(''); }
-                    }}
-                  >
-                    Enviar no chat
-                  </button>
-                  <button
-                    type="button"
-                    className="btn perigo"
-                    style={{ marginLeft: 8, minHeight: 52 }}
-                    onClick={() => {
-                      desligarCamera();
-                      const msg = onEncerrarLive(aberto.id);
-                      if (msg) setErro(msg);
-                      else void falar('Live encerrada.', config);
-                    }}
-                  >
-                    Encerrar live
-                  </button>
-                </>
-              )}
             </div>
           )}
 
