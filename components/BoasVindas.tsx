@@ -115,7 +115,7 @@ export default function BoasVindas({ config, onEscolher }: Props) {
     <div className="tela-centro">
       <div className="tela-card larga boas-vindas">
         <div className="tela-logo">
-          <div className="logo-mark" aria-hidden="true">P</div>
+          <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
           <h1 className="tela-titulo">Bem-vindo ao Mundo ParaLelo</h1>
           <p className="saudacao">
             {textoBoasVindas()}

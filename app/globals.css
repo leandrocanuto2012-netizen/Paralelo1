@@ -901,3 +901,20 @@ body.alto-contraste .post-foto { border-top: 2px solid #000; border-bottom: 2px 
 }
 /* cartão da órbita de Novidades: quem espaça é o item da órbita */
 .novidade-cartao { margin-bottom: 0; }
+
+/* ---------- logo oficial Universo ParaLelo (LC horizontal aprovado) ---------- */
+.logo-img {
+  display: block; width: 178px; height: 57px; object-fit: contain;
+  background: #fff; border-radius: 12px; padding: 2px 6px;
+}
+.tela-logo-img {
+  display: block; width: min(380px, 100%); height: auto; margin: 0 auto 14px;
+  background: #fff; border-radius: 16px;
+}
+body.alto-contraste .logo-img, body.alto-contraste .tela-logo-img {
+  outline: 2px solid #000; outline-offset: 2px;
+}
+@media (max-width: 860px) {
+  .logo-img { width: 142px; height: 46px; border-radius: 10px; }
+  .tela-logo-img { width: min(320px, 100%); }
+}

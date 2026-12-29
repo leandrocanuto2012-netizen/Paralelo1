@@ -2322,7 +2322,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><span className="logo-mark">P</span><span><span className="logo-nome">ParaLelo</span><span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo</span></span></span>
+            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2338,7 +2338,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><span className="logo-mark">P</span><span><span className="logo-nome">ParaLelo</span><span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo</span></span></span>
+            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2354,7 +2354,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><span className="logo-mark">P</span><span><span className="logo-nome">ParaLelo</span><span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo</span></span></span>
+            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2370,7 +2370,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><span className="logo-mark">P</span><span><span className="logo-nome">ParaLelo</span><span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo</span></span></span>
+            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2398,7 +2398,7 @@ function App() {
       <>
         <header className="header">
           <div className="header-inner">
-            <span className="logo"><span className="logo-mark">P</span><span><span className="logo-nome">ParaLelo</span><span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo</span></span></span>
+            <span className="logo"><img className="logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} /></span>
             <span className="header-spacer" />
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
@@ -2425,11 +2425,7 @@ function App() {
       <header className="header">
         <div className="header-inner">
           <button type="button" className="logo" onClick={() => irParaAba('inicio')} aria-label="ParaLelo — ir para o Início">
-            <span className="logo-mark">P</span>
-            <span style={{ textAlign: 'left' }}>
-              <span className="logo-nome">ParaLelo</span>
-              <span className="logo-tag" style={{ display: 'block' }}>Universo ParaLelo · São José dos Pinhais</span>
-            </span>
+            <img className="logo-img" src="/logo-paralelo.svg" alt="" width={1200} height={386} />
           </button>
           <span className="header-spacer" />
           <AcessibilidadeBar config={config} onChange={setConfig} />

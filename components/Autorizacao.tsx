@@ -35,7 +35,7 @@ export default function Autorizacao({ config, onAutorizar }: Props) {
     <div className="tela-centro">
       <div className="tela-card larga">
         <div className="tela-logo">
-          <div className="logo-mark" aria-hidden="true">P</div>
+          <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
           <h1 className="tela-titulo">Você autoriza o Universo ParaLelo a gravar e guardar os seus dados?</h1>
           <p className="tela-sub">
             Antes de entrar no universo, a gente precisa da sua autorização.

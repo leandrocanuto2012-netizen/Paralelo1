@@ -151,7 +151,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
     <div className="tela-centro">
       <div className="tela-card">
         <div className="tela-logo">
-          <div className="logo-mark" aria-hidden="true">P</div>
+          <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
           <h1 className="tela-titulo">Cadastro no ParaLelo</h1>
           <p className="tela-sub">
             Cadastro completo: campos com * são obrigatórios. Nada é salvo incompleto.

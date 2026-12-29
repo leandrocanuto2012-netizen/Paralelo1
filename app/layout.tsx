@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   title: 'Rede Social ParaLelo — Universo ParaLelo',
   description:
     'A rede social acessível do Universo ParaLelo: feed, Momentos, fóruns, ParaFala, Banco & Gov e WhatsApp.',
-  icons: { icon: '/favicon.svg' },
+  icons: { icon: '/favicon.svg', shortcut: '/favicon.svg', apple: '/favicon.svg' },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
