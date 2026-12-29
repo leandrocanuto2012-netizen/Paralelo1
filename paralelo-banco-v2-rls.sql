@@ -117,6 +117,19 @@ alter table public.communities
   add column if not exists created_by uuid
   references public.profiles(id) on delete set null default auth.uid();
 
+-- Conta empresarial/clínica (cadastro exigente): tipo da conta e dados
+-- públicos da empresa (nome fantasia, razão social, CNPJ, segmento,
+-- responsável/cargo, registro profissional, contato comercial, endereço
+-- completo, descrição, especialidades, convênios, acessibilidade do
+-- local, horários e site). É dado comercial público da conta, legível
+-- por usuário logado igual ao resto do perfil; a declaração de
+-- responsabilidade NÃO vai para o banco. Idempotente.
+alter table public.profiles
+  add column if not exists account_type text not null default 'pessoal'
+  check (account_type in ('pessoal','empresarial'));
+alter table public.profiles
+  add column if not exists business_data jsonb;
+
 create table if not exists public.memberships (
   community_id uuid not null references public.communities(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,

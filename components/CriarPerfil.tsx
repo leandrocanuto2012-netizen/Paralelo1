@@ -7,8 +7,13 @@ import { useRef, useState } from 'react';
 import type { Acessibilidade, Perfil } from '../lib/types';
 import type { DadosEmpresa, ErrosCadastro, TipoConta } from '../lib/cadastro';
 import {
+  RECURSOS_ACESSIBILIDADE_EMPRESA,
   SEGMENTOS_EMPRESA,
+  SEGMENTOS_SAUDE,
   UFS,
+  formatarCep,
+  formatarCnpj,
+  formatarTelefone,
   cadastroCompleto,
   validarCadastroEmpresarial,
   validarCadastroPessoal,
@@ -31,17 +36,29 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
   const [whatsapp, setWhatsapp] = useState(perfilInicial.whatsapp || '');
   const [bio, setBio] = useState(perfilSemente ? '' : perfilInicial.bio);
   const [cidade, setCidade] = useState(perfilSemente ? '' : perfilInicial.cidade || '');
-  const [uf, setUf] = useState(perfilInicial.uf || 'PR');
+  const [uf, setUf] = useState(perfilInicial.uf || '');
   const [foto, setFoto] = useState<string | undefined>(perfilInicial.foto);
   const emp = perfilInicial.empresa;
   const [empresaNome, setEmpresaNome] = useState(emp?.nome || '');
-  const [segmento, setSegmento] = useState(emp?.segmento || 'Clínica');
+  const [razaoSocial, setRazaoSocial] = useState(emp?.razaoSocial || '');
+  const [segmento, setSegmento] = useState(emp?.segmento || '');
   const [cnpj, setCnpj] = useState(emp?.cnpj || '');
   const [responsavel, setResponsavel] = useState(emp?.responsavel || '');
+  const [cargoResponsavel, setCargoResponsavel] = useState(emp?.cargoResponsavel || '');
+  const [registroProfissional, setRegistroProfissional] = useState(emp?.registroProfissional || '');
+  const [telefone, setTelefone] = useState(emp?.telefone || '');
+  const [cep, setCep] = useState(emp?.cep || '');
   const [endereco, setEndereco] = useState(emp?.endereco || '');
+  const [numero, setNumero] = useState(emp?.numero || '');
+  const [complemento, setComplemento] = useState(emp?.complemento || '');
+  const [bairro, setBairro] = useState(emp?.bairro || '');
   const [descricaoEmpresa, setDescricaoEmpresa] = useState(emp?.descricao || '');
+  const [especialidades, setEspecialidades] = useState(emp?.especialidades || '');
+  const [convenios, setConvenios] = useState(emp?.convenios || '');
+  const [acessibilidadeLocal, setAcessibilidadeLocal] = useState<string[]>(emp?.acessibilidadeLocal || []);
   const [horarios, setHorarios] = useState(emp?.horarios || '');
   const [site, setSite] = useState(emp?.site || '');
+  const [declaracao, setDeclaracao] = useState(Boolean(emp?.declaracaoResponsabilidade));
   const [erros, setErros] = useState<ErrosCadastro>({});
   const [ouvindo, setOuvindo] = useState(false);
   const inputFoto = useRef<HTMLInputElement>(null);
@@ -56,18 +73,30 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
     } else {
       novosErros = validarCadastroEmpresarial({
         nome: empresaNome,
+        razaoSocial,
         segmento,
         cnpj,
         responsavel,
+        cargoResponsavel,
+        registroProfissional,
         usuario,
         email,
         whatsapp,
+        telefone,
+        cep,
         endereco,
+        numero,
+        complemento,
+        bairro,
         cidade,
         uf,
         descricao: descricaoEmpresa,
+        especialidades,
+        convenios,
+        acessibilidadeLocal,
         horarios,
         site,
+        declaracaoResponsabilidade: declaracao,
       });
     }
     setErros(novosErros);
@@ -81,17 +110,29 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
       tipoConta === 'empresarial'
         ? {
             nome: empresaNome.trim(),
+            razaoSocial: razaoSocial.trim(),
             segmento,
-            cnpj: cnpj.trim() || undefined,
+            cnpj: formatarCnpj(cnpj),
             responsavel: responsavel.trim(),
-            email: email.trim(),
-            whatsapp: whatsapp.trim(),
+            cargoResponsavel: cargoResponsavel.trim(),
+            registroProfissional: registroProfissional.trim() || undefined,
+            email: email.trim().toLowerCase(),
+            whatsapp: formatarTelefone(whatsapp),
+            telefone: telefone.trim() ? formatarTelefone(telefone) : undefined,
+            cep: formatarCep(cep),
             endereco: endereco.trim(),
+            numero: numero.trim(),
+            complemento: complemento.trim() || undefined,
+            bairro: bairro.trim(),
             cidade: cidade.trim(),
             uf: uf.toUpperCase(),
             descricao: descricaoEmpresa.trim(),
+            especialidades: especialidades.trim(),
+            convenios: convenios.trim() || undefined,
+            acessibilidadeLocal,
             horarios: horarios.trim(),
             site: site.trim() || undefined,
+            declaracaoResponsabilidade: declaracao,
           }
         : undefined;
     onSalvar({
@@ -210,6 +251,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
             <div className="campo">
               <label htmlFor="cadastro-uf">Estado (UF) *</label>
               <select id="cadastro-uf" value={uf} onChange={(e) => setUf(e.target.value)} aria-invalid={Boolean(erros.uf)}>
+                <option value="">Escolha o estado</option>
                 {UFS.map((u) => (
                   <option key={u} value={u}>{u}</option>
                 ))}
@@ -230,45 +272,101 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
           </>
         ) : (
           <>
-            {campo('empresaNome', 'Nome da empresa ou clínica', empresaNome, setEmpresaNome, { exemplo: 'Ex.: Clínica Vida Nova' })}
+            <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>Dados da empresa/clínica</h2>
+            {campo('empresaNome', 'Nome fantasia da empresa ou clínica', empresaNome, setEmpresaNome, { exemplo: 'Ex.: Clínica Vida Nova', autoComplete: 'organization' })}
+            {campo('razaoSocial', 'Razão social (como está no CNPJ)', razaoSocial, setRazaoSocial, { exemplo: 'Ex.: Clínica Vida Nova Ltda' })}
             <div className="campo">
               <label htmlFor="cadastro-segmento">Tipo / segmento *</label>
-              <select id="cadastro-segmento" value={segmento} onChange={(e) => setSegmento(e.target.value)}>
-                {SEGMENTOS_EMPRESA.map((s) => (
-                  <option key={s} value={s}>{s}</option>
+              <select id="cadastro-segmento" value={segmento} onChange={(e) => setSegmento(e.target.value)} aria-invalid={Boolean(erros.segmento)}>
+                <option value="">Escolha o segmento</option>
+                {SEGMENTOS_EMPRESA.map((seg) => (
+                  <option key={seg} value={seg}>{seg}</option>
                 ))}
               </select>
               {erros.segmento && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.segmento}</p>}
             </div>
-            {campo('cnpj', 'CNPJ', cnpj, setCnpj, { exemplo: '00.000.000/0001-00', obrigatorio: false })}
-            {campo('responsavel', 'Nome completo do responsável', responsavel, setResponsavel, { exemplo: 'Ex.: Maria da Silva' })}
+            {campo('cnpj', 'CNPJ', cnpj, (v) => setCnpj(formatarCnpj(v)), { exemplo: '00.000.000/0001-00' })}
+            <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>Responsável pela conta</h2>
+            {campo('responsavel', 'Nome completo do responsável', responsavel, setResponsavel, { exemplo: 'Ex.: Maria da Silva', autoComplete: 'name' })}
+            {campo('cargoResponsavel', 'Cargo do responsável', cargoResponsavel, setCargoResponsavel, { exemplo: 'Ex.: sócia-diretora, gerente, administrador' })}
+            {SEGMENTOS_SAUDE.includes(segmento) &&
+              campo('registroProfissional', 'Registro do responsável técnico (conselho e número)', registroProfissional, setRegistroProfissional, { exemplo: 'Ex.: CRM-PR 12345, CRO-PR 6789, CRF-PR 1234' })}
             {campo('usuario', 'Usuário da empresa (@)', usuario, setUsuario, { exemplo: 'Ex.: clinica.vidanova', autoComplete: 'username' })}
             {campo('email', 'E-mail comercial', email, setEmail, { tipo: 'email', exemplo: 'contato@empresa.com.br', autoComplete: 'email' })}
-            {campo('whatsapp', 'WhatsApp comercial com DDD', whatsapp, setWhatsapp, { tipo: 'tel', exemplo: '41 99999-0000', autoComplete: 'tel' })}
-            {campo('endereco', 'Endereço completo', endereco, setEndereco, { exemplo: 'Rua, número e bairro' })}
-            {campo('cidade', 'Cidade', cidade, setCidade, { exemplo: 'Ex.: São José dos Pinhais' })}
+            {campo('whatsapp', 'WhatsApp comercial com DDD', whatsapp, (v) => setWhatsapp(formatarTelefone(v)), { tipo: 'tel', exemplo: '(41) 99999-0000', autoComplete: 'tel' })}
+            {campo('telefone', 'Telefone fixo/comercial', telefone, (v) => setTelefone(formatarTelefone(v)), { tipo: 'tel', exemplo: '(41) 3333-0000', obrigatorio: false })}
+            <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>Endereço completo</h2>
+            {campo('cep', 'CEP', cep, (v) => setCep(formatarCep(v)), { exemplo: '83005-000', autoComplete: 'postal-code' })}
+            {campo('endereco', 'Rua / avenida', endereco, setEndereco, { exemplo: 'Ex.: Rua das Flores', autoComplete: 'street-address' })}
+            {campo('numero', 'Número', numero, setNumero, { exemplo: 'Ex.: 123 ou S/N' })}
+            {campo('complemento', 'Complemento', complemento, setComplemento, { exemplo: 'Sala, andar, bloco…', obrigatorio: false })}
+            {campo('bairro', 'Bairro', bairro, setBairro, { exemplo: 'Ex.: Centro' })}
+            {campo('cidade', 'Cidade', cidade, setCidade, { exemplo: 'Ex.: São José dos Pinhais', autoComplete: 'address-level2' })}
             <div className="campo">
               <label htmlFor="cadastro-uf">Estado (UF) *</label>
               <select id="cadastro-uf" value={uf} onChange={(e) => setUf(e.target.value)} aria-invalid={Boolean(erros.uf)}>
+                <option value="">Escolha o estado</option>
                 {UFS.map((u) => (
                   <option key={u} value={u}>{u}</option>
                 ))}
               </select>
               {erros.uf && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.uf}</p>}
             </div>
+            <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>Atendimento</h2>
             <div className="campo">
               <label htmlFor="cadastro-descricao">Descrição da empresa/clínica *</label>
               <textarea
                 id="cadastro-descricao"
                 value={descricaoEmpresa}
                 onChange={(e) => setDescricaoEmpresa(e.target.value)}
-                placeholder="O que a empresa/clínica faz, para quem atende…"
+                placeholder="O que a empresa/clínica faz, para quem atende, diferenciais… (pelo menos 40 letras)"
                 aria-invalid={Boolean(erros.descricao)}
               />
               {erros.descricao && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.descricao}</p>}
             </div>
+            {campo('especialidades', 'Especialidades / serviços oferecidos', especialidades, setEspecialidades, { exemplo: 'Ex.: fisioterapia, psicologia, nutrição' })}
+            {campo('convenios', 'Convênios aceitos', convenios, setConvenios, { exemplo: 'Ex.: Unimed, Amil, particular', obrigatorio: false })}
             {campo('horarios', 'Horários de atendimento', horarios, setHorarios, { exemplo: 'Seg a Sex, 8h às 18h · Sáb, 8h às 12h' })}
+            <div className="campo">
+              <label id="cadastro-acessibilidadeLocal" tabIndex={-1}>Acessibilidade do local *</label>
+              <p className="card-sub">Marque tudo o que o local realmente oferece. Se ainda não houver, marque a última opção — não prometa o que não existe.</p>
+              {RECURSOS_ACESSIBILIDADE_EMPRESA.map((recurso) => (
+                <label key={recurso} style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 44, fontWeight: 400 }}>
+                  <input
+                    type="checkbox"
+                    checked={acessibilidadeLocal.includes(recurso)}
+                    onChange={(e) =>
+                      setAcessibilidadeLocal((atual) =>
+                        e.target.checked ? [...atual, recurso] : atual.filter((r) => r !== recurso),
+                      )
+                    }
+                    style={{ width: 24, height: 24, flex: '0 0 auto' }}
+                  />
+                  {recurso}
+                </label>
+              ))}
+              {erros.acessibilidadeLocal && (
+                <p id="erro-acessibilidadeLocal" className="erro" role="alert" style={{ marginTop: 6 }}>{erros.acessibilidadeLocal}</p>
+              )}
+            </div>
             {campo('site', 'Site', site, setSite, { tipo: 'url', exemplo: 'https://www.empresa.com.br', obrigatorio: false })}
+            <div className="campo">
+              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 44 }}>
+                <input
+                  id="cadastro-declaracao"
+                  type="checkbox"
+                  checked={declaracao}
+                  onChange={(e) => setDeclaracao(e.target.checked)}
+                  aria-invalid={Boolean(erros.declaracao)}
+                  style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }}
+                />
+                <span>
+                  Declaro que sou responsável por esta empresa/clínica, que os dados acima são verdadeiros
+                  e que respondo pelas informações publicadas nesta conta. *
+                </span>
+              </label>
+              {erros.declaracao && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.declaracao}</p>}
+            </div>
           </>
         )}
 

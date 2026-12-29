@@ -73,9 +73,11 @@ export function textoLogin(data = new Date()): string {
 
 export function textoCriarPerfil(data = new Date()): string {
   return (
-    `Olá, ${saudacaoPorHora(data)}! Esta é a tela para criar o seu perfil no ParaLelo. ` +
-    'Preencha seu nome, seu arroba, uma frase sobre você e sua cidade. ' +
-    'Você também pode escolher uma foto. Depois toque em salvar perfil.'
+    `Olá, ${saudacaoPorHora(data)}! Esta é a tela de cadastro do ParaLelo. ` +
+    'Primeiro escolha: conta pessoal ou conta empresarial, para clínica ou empresa. ' +
+    'O cadastro é completo e exigente: campos com asterisco são obrigatórios e nada é salvo incompleto. ' +
+    'Empresa precisa de CNPJ, razão social, responsável, endereço completo, horários e acessibilidade do local. ' +
+    'Clínica e saúde precisam também do registro do responsável técnico.'
   );
 }
 

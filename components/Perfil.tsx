@@ -8,6 +8,7 @@ import type { PontuacaoConvidador } from '../lib/store';
 import { descrever, falar, pararFala, textoTestarVoz, vozesAparelhoPtBr } from '../lib/voz';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
 import ContaBanco from './ContaBanco';
+import { validarCadastroEmpresarial } from '../lib/cadastro';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
   { valor: 'publico', rotulo: 'Público (todo mundo)' },
@@ -90,6 +91,7 @@ export default function Perfil({
   const [bio, setBio] = useState(perfil.bio);
   const [cidade, setCidade] = useState(perfil.cidade);
   const [foto, setFoto] = useState<string | undefined>(perfil.foto);
+  const [erroPerfil, setErroPerfil] = useState<string | null>(null);
   const [vozes, setVozes] = useState<SpeechSynthesisVoice[]>([]);
   const inputFoto = useRef<HTMLInputElement>(null);
   // Troca de senha (Segurança).
@@ -138,15 +140,37 @@ export default function Perfil({
     const texto =
       `Perfil ${perfil.tipoConta === 'empresarial' ? 'empresarial' : 'pessoal'} de ${perfil.nome}, ${perfil.usuario}. ` +
       `${perfil.bio}. Cidade: ${perfil.cidade}. ` +
+      (perfil.empresa
+        ? `${perfil.empresa.segmento}. Endereço: ${perfil.empresa.endereco}, ${perfil.empresa.numero || ''}, ${perfil.empresa.bairro || ''}. Horários: ${perfil.empresa.horarios}. Especialidades: ${perfil.empresa.especialidades || ''}. Acessibilidade do local: ${(perfil.empresa.acessibilidadeLocal || []).join(', ')}. `
+        : '') +
       `${posts.length} posts, ${comentarios} comentários, ${memberships.length} comunidades, ${salvos} salvos.`;
     await descrever(texto, config);
   };
 
   const salvar = () => {
-    if (!nome.trim()) return;
-    onSalvarPerfil({ ...perfil, nome: nome.trim(), usuario: usuario.trim() || '@leandro', bio: bio.trim(), cidade: cidade.trim(), foto });
+    // Editar aqui não pode furar o cadastro exigente nem dessincronizar
+    // a empresa: nome/descrição/cidade editados valem também nos dados
+    // empresariais, e conta empresarial incompleta é avisada, não fingida.
+    const usuarioLimpo = usuario.trim().replace(/^@/, '').toLowerCase();
+    if (nome.trim().length < 3) { setErroPerfil('Escreva o nome (pelo menos 3 letras).'); return; }
+    if (!/^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(usuarioLimpo) || usuarioLimpo.includes('..')) {
+      setErroPerfil('Usuário inválido: de 3 a 30 letras, números, ponto, underline ou hífen.');
+      return;
+    }
+    if (bio.trim().length < 10) { setErroPerfil('A descrição precisa de pelo menos 10 letras.'); return; }
+    if (cidade.trim().length < 2) { setErroPerfil('Escreva a cidade.'); return; }
+    const empresa = perfil.empresa
+      ? { ...perfil.empresa, nome: nome.trim(), descricao: bio.trim(), cidade: cidade.trim() }
+      : perfil.empresa;
+    setErroPerfil(null);
+    onSalvarPerfil({ ...perfil, nome: nome.trim(), usuario: `@${usuarioLimpo}`, bio: bio.trim(), cidade: cidade.trim(), foto, empresa });
     setEditando(false);
   };
+
+  const errosEmpresa =
+    perfil.tipoConta === 'empresarial' && perfil.empresa
+      ? validarCadastroEmpresarial({ ...perfil.empresa, usuario: perfil.usuario })
+      : {};
 
   const salvarDescricao = () => {
     const msg = onSalvarDescricao({
@@ -244,11 +268,31 @@ export default function Perfil({
         {perfil.tipoConta === 'empresarial' && perfil.empresa && (
           <div className="aviso" role="note">
             <strong>{perfil.empresa.nome}</strong> · {perfil.empresa.segmento}
-            <br />{perfil.empresa.endereco} — {perfil.empresa.cidade}/{perfil.empresa.uf}
-            <br />Horários: {perfil.empresa.horarios}
-            <br />Contato: {perfil.empresa.whatsapp} · {perfil.empresa.email}
+            {perfil.empresa.razaoSocial ? <><br />Razão social: {perfil.empresa.razaoSocial}</> : null}
             {perfil.empresa.cnpj ? <><br />CNPJ: {perfil.empresa.cnpj}</> : null}
+            <br />
+            {perfil.empresa.endereco}
+            {perfil.empresa.numero ? `, ${perfil.empresa.numero}` : ''}
+            {perfil.empresa.complemento ? ` — ${perfil.empresa.complemento}` : ''}
+            {perfil.empresa.bairro ? ` · ${perfil.empresa.bairro}` : ''} — {perfil.empresa.cidade}/{perfil.empresa.uf}
+            {perfil.empresa.cep ? <> · CEP {perfil.empresa.cep}</> : null}
+            <br />Horários: {perfil.empresa.horarios}
+            {perfil.empresa.especialidades ? <><br />Especialidades/serviços: {perfil.empresa.especialidades}</> : null}
+            {perfil.empresa.convenios ? <><br />Convênios: {perfil.empresa.convenios}</> : null}
+            {perfil.empresa.acessibilidadeLocal?.length ? (
+              <><br />Acessibilidade do local: {perfil.empresa.acessibilidadeLocal.join('; ')}</>
+            ) : null}
+            <br />Contato: {perfil.empresa.whatsapp}
+            {perfil.empresa.telefone ? <> · {perfil.empresa.telefone}</> : null} · {perfil.empresa.email}
+            {perfil.empresa.site ? (
+              <><br />Site: <a href={perfil.empresa.site} target="_blank" rel="noreferrer">{perfil.empresa.site}</a></>
+            ) : null}
             <br />Responsável: {perfil.empresa.responsavel}
+            {perfil.empresa.cargoResponsavel ? <> ({perfil.empresa.cargoResponsavel})</> : null}
+            {perfil.empresa.registroProfissional ? <><br />Responsável técnico: {perfil.empresa.registroProfissional}</> : null}
+            {Object.keys(errosEmpresa).length > 0 && (
+              <><br /><strong>Cadastro empresarial incompleto:</strong> faltam {Object.keys(errosEmpresa).length} item(ns) do cadastro exigente. Complete no cadastro para a conta ficar regular.</>
+            )}
           </div>
         )}
         {(() => {
@@ -296,6 +340,7 @@ export default function Perfil({
               <label>Foto de perfil</label>
               <input ref={inputFoto} type="file" accept="image/*" onChange={(e) => escolherFoto(e.target.files?.[0])} />
             </div>
+            {erroPerfil && <p className="erro" role="alert">{erroPerfil}</p>}
             <button type="button" className="btn" onClick={salvar}>Salvar perfil</button>
           </div>
         )}

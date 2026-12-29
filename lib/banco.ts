@@ -194,21 +194,44 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) return false;
-  try {
-    const resp = await fetch(`${cfg.url}/rest/v1/profiles`, {
+  const basico = {
+    id: sessao.usuarioId,
+    name: perfil.nome || 'Sem nome',
+    handle: perfil.usuario || null,
+    bio: perfil.bio || null,
+  };
+  // Dados empresariais públicos da conta (contato comercial, endereço,
+  // horários, acessibilidade). A declaração de responsabilidade fica só
+  // no aparelho: não é dado público nem precisa ir para o banco.
+  const empresaPublica = perfil.empresa
+    ? { ...perfil.empresa, declaracaoResponsabilidade: undefined }
+    : null;
+  const completo = {
+    ...basico,
+    account_type: perfil.tipoConta || 'pessoal',
+    business_data: empresaPublica,
+  };
+  const enviar = (corpo: Record<string, unknown>) =>
+    fetch(`${cfg.url}/rest/v1/profiles`, {
       method: 'POST',
       headers: {
         ...cabecalhos(cfg.chave, sessao.accessToken),
         Prefer: 'resolution=merge-duplicates,return=minimal',
       },
-      body: JSON.stringify({
-        id: sessao.usuarioId,
-        name: perfil.nome || 'Sem nome',
-        handle: perfil.usuario || null,
-        bio: perfil.bio || null,
-      }),
+      body: JSON.stringify(corpo),
     });
-    return resp.ok;
+  try {
+    const resp = await enviar(completo);
+    if (resp.ok) return true;
+    // Banco ainda sem as colunas account_type/business_data (SQL v2
+    // atualizado não rodado): grava o perfil básico em vez de falhar
+    // tudo. Quando o SQL rodar, a próxima sincronização leva a empresa.
+    const texto = await resp.text().catch(() => '');
+    if (/account_type|business_data|PGRST204|schema cache/i.test(texto)) {
+      const respBasico = await enviar(basico);
+      return respBasico.ok;
+    }
+    return false;
   } catch {
     return false;
   }
