@@ -962,3 +962,160 @@ body.alto-contraste .logo-icone { outline: 2px solid #000; outline-offset: 2px; 
   .logo-escrita .logo-nome { font-size: 1.2rem; }
   .logo-escrita .logo-tag { display: block !important; font-size: 0.68rem; }
 }
+
+/* ---------- alinhamento geral: tabelas/painéis do mesmo tamanho ----------
+   Pedido do Leandro 28/12 noite: "deixa tudo alinhado, tem tabelas que
+   estão maiores e outras menores". Uma régua só, sem mudar função:
+   painel principal = mesmo canto/respiro/espaço; painel interno = mesmo
+   canto/respiro menor; grade = colunas e linhas iguais (altura da maior,
+   sem cortar texto); linha de lista = mesma altura mínima e mesmo
+   tamanho de avatar/ícone; campo e botão da mesma linha = mesma altura. */
+:root {
+  --gap-painel: 18px;
+  --respiro-interno: 16px;
+  --raio-interno: 16px;
+  --altura-campo: 52px;
+  --altura-linha: 76px;
+  --tamanho-avatar-lista: 52px;
+}
+
+/* painéis principais: largura total da coluna, mesmo canto e mesmo espaço */
+.card, .post-card, .composer, .sidebar-card, .tela-card {
+  width: 100%;
+  border-radius: var(--raio);
+}
+.card, .post-card, .composer { margin-bottom: var(--gap-painel); }
+.sidebar-card {
+  padding: var(--respiro-interno);
+  margin-top: 0 !important; /* o espaço entre painéis é um só, sem dobrar */
+  margin-bottom: var(--gap-painel);
+}
+.sidebar-card:last-of-type { margin-bottom: 0; }
+.right-rail { gap: var(--gap-painel); }
+.right-rail .card { margin-bottom: 0; padding: var(--respiro-interno); }
+.tela-card { max-width: 560px; border-radius: 24px; }
+.tela-card.larga { max-width: 880px; }
+
+/* painéis internos: mesmo canto, mesmo respiro, mesmo espaço entre eles */
+.meeting-card, .passaporte, .confirmar-box, .whats-box,
+.acessibilidade-card, .termo-caixa, .convite-login {
+  width: 100%;
+  border-radius: var(--raio-interno);
+  margin-bottom: var(--respiro-interno);
+}
+.confirmar-box, .whats-box, .acessibilidade-card, .convite-login {
+  padding: var(--respiro-interno);
+}
+.meeting-cabecalho, .meeting-detalhes { padding: var(--respiro-interno); }
+.passaporte-topo, .passaporte-corpo { padding: var(--respiro-interno) 18px; }
+.termo-caixa { padding: var(--respiro-interno) 18px; margin-bottom: var(--respiro-interno); }
+.card > .meeting-card:last-child, .card > .passaporte:last-child,
+.card > .confirmar-box:last-child, .card > .whats-box:last-child {
+  margin-bottom: 0;
+}
+
+/* grades de cartões: colunas iguais, linhas da mesma altura, vão único */
+.modos-grid, .ferramentas-grid, .termo-modos {
+  gap: var(--respiro-interno);
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+}
+.modo-card, .ferramenta-btn {
+  height: 100%;
+  min-height: 148px;
+  padding: 20px 18px;
+  border-radius: var(--raio);
+}
+.ferramenta-btn { min-height: 132px; }
+.modo-card p, .ferramenta-desc { flex: 1; }
+.modo-icone, .ferramenta-icone {
+  width: 52px; height: 52px; flex: 0 0 auto;
+  display: grid; place-items: center;
+}
+.ferramenta-icone { border-radius: 14px; background: var(--verde-fundo); }
+
+/* linhas de lista (a "tabela" de pessoas/comunidades/redes): mesma altura,
+   mesmo avatar/ícone, botão alinhado à direita na mesma altura */
+.lista-item {
+  min-height: var(--altura-linha);
+  padding: 12px 6px;
+  gap: 14px;
+}
+.lista-item .avatar, .lista-item .icone-rede-lista,
+.lista-item .convite-login-foto {
+  width: var(--tamanho-avatar-lista);
+  height: var(--tamanho-avatar-lista);
+  flex: 0 0 auto;
+}
+.lista-item .btn, .lista-item .chip { flex: 0 0 auto; }
+.lista-item-titulo { line-height: 1.3; }
+.lista-item-sub { line-height: 1.4; }
+.config-linha { min-height: 64px; padding: 12px 0; gap: 14px; }
+.nav-item { min-height: 52px; }
+
+/* contadores do perfil: colunas iguais, números na mesma linha */
+.contadores { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; }
+.contador { text-align: center; }
+
+/* reações e ações do post: botões do mesmo tamanho, lado a lado */
+.reacoes, .post-acoes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.reacao-btn, .acao-btn {
+  justify-content: center;
+  min-height: 48px;
+  padding: 10px 8px;
+  text-align: center;
+}
+@media (max-width: 480px) {
+  .post-acoes { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); }
+}
+
+/* momentos: todos do mesmo tamanho, nome com a mesma altura */
+.momento { width: 88px; }
+.momento-circulo { width: 76px; height: 76px; }
+.momento-nome {
+  display: block; min-height: 2.3em; line-height: 1.15;
+  overflow-wrap: break-word; hyphens: auto;
+}
+
+/* campos e botões: mesma altura em qualquer tela, inclusive os campos
+   com estilo próprio de cada componente (antes uns mais baixos) */
+.campo input[type="text"], .campo input[type="password"],
+.campo input[type="url"], .campo input[type="tel"],
+.campo input[type="email"], .campo input[type="date"],
+.campo input[type="time"], .campo input[type="number"],
+.campo input[type="search"], .campo select,
+input[type="text"], input[type="password"], input[type="url"],
+input[type="tel"], input[type="email"], input[type="date"],
+input[type="time"], input[type="number"], input[type="search"], select {
+  min-height: var(--altura-campo);
+  padding: 12px 14px !important;
+  border-radius: var(--raio-sm);
+}
+.composer textarea, .comentario-form input { padding: 10px 14px !important; }
+.comentario-form input { min-height: var(--altura-campo); }
+.btn { min-height: var(--altura-campo); }
+.btn.pequeno { min-height: 48px; padding: 10px 16px; }
+.chip { min-height: 36px; justify-content: center; }
+.abas-login button { min-height: 48px; }
+.acess-btn { min-height: 42px; justify-content: center; }
+.bottom-nav-item { flex: 1 0 66px; }
+
+/* alto contraste: o alinhamento não muda, só a borda fica visível */
+body.alto-contraste .meeting-card, body.alto-contraste .passaporte,
+body.alto-contraste .confirmar-box, body.alto-contraste .whats-box,
+body.alto-contraste .modo-card, body.alto-contraste .ferramenta-btn {
+  border: 2px solid #000; box-shadow: none;
+}
+
+@media (max-width: 860px) {
+  :root { --gap-painel: 16px; --altura-linha: 72px; }
+  .card, .post-card, .composer { margin-bottom: var(--gap-painel); border-radius: 18px; }
+  .modo-card { min-height: 124px; padding: 18px 16px; }
+  .ferramenta-btn { min-height: 104px; }
+  .lista-item { padding: 12px 2px; }
+  .tela-card, .tela-card.larga { max-width: 100%; }
+}
+@media (max-width: 380px) {
+  :root { --gap-painel: 14px; --respiro-interno: 14px; }
+  .card, .post-card, .composer { margin-bottom: var(--gap-painel); }
+}
