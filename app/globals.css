@@ -1446,3 +1446,26 @@ body.alto-contraste .paralook-overlay { background: rgba(0,0,0,.85); backdrop-fi
 body.alto-contraste .paralook-tela { background: #fff; border: 2px solid #000; box-shadow: none; }
 body.alto-contraste .paralook-topo { background: #000; color: #fff; }
 body.alto-contraste .paralook-fechar { background: #fff; color: #000; border: 2px solid #000; }
+
+/* ---------- nome da rede dentro da margem (Telegram e demais) ----------
+   Pedido do Leandro 28/12 noite: o nome do Telegram saía da margem.
+   Causa: a fileira de ações do post forçava os 9 botões numa linha só
+   em colunas iguais; ícone + "Telegram" (e WhatsApp/Facebook) não
+   cabiam na coluna e o nome vazava do botão e do painel. Agora as
+   ações quebram em linhas com coluna mínima que comporta ícone +
+   nome inteiro, todos do mesmo tamanho, sem sair da margem. */
+.post-acoes {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+.acao-btn {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.acao-btn .icone-rede { width: 22px; height: 22px; }
+@media (max-width: 480px) {
+  .post-acoes { grid-template-columns: repeat(2, 1fr); }
+  .acao-btn { padding: 10px 6px; gap: 5px; }
+}
