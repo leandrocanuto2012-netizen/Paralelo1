@@ -1,0 +1,83 @@
+// Novidades do ParaLelo — a lista vive SÓ aqui. Para anunciar algo novo,
+// acrescente um item no topo de NOVIDADES (mais recente primeiro) com
+// data, título curto e texto em linguagem simples. A tela "Novidades"
+// (components/Novidades.tsx) monta a órbita a partir desta lista, e a
+// descrição por voz lê daqui também. Nada de inventar: só entra o que
+// já está no ar de verdade.
+
+export interface Novidade {
+  id: string;
+  data: string; // como aparece na tela, ex.: '28 de dezembro de 2026'
+  titulo: string;
+  texto: string; // linguagem simples, frases curtas
+  // Nome curto do "planeta" na órbita (uma ou duas palavras).
+  planeta: string;
+}
+
+export const NOVIDADES: Novidade[] = [
+  {
+    id: 'novidades-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Chegou a tela de Novidades',
+    texto:
+      'Agora você tem um lugar só para saber o que mudou no ParaLelo. ' +
+      'Cada novidade é um planeta girando em volta do sol. ' +
+      'Toque em "Ouvir esta novidade" para escutar, ou em "Ouvir todas" para ouvir tudo de uma vez.',
+    planeta: 'Novidades',
+  },
+  {
+    id: 'celular-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Telas melhores no celular',
+    texto:
+      'O ParaLelo ficou mais fácil de usar no celular. ' +
+      'Os botões ficaram grandes, para tocar sem errar. ' +
+      'Nada mais rola para o lado, e o menu de baixo ficou fácil de ler.',
+    planeta: 'Celular',
+  },
+  {
+    id: 'inicio-explorar-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Início e Explorar corrigidos',
+    texto:
+      'O Início e o Explorar voltaram a abrir direitinho, ' +
+      'mesmo para quem já usava o ParaLelo antes. ' +
+      'Seu perfil antigo continua valendo, sem perder nada.',
+    planeta: 'Início',
+  },
+  {
+    id: 'sem-encontros-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'A aba Encontros saiu',
+    texto:
+      'Tiramos a aba Encontros do menu. ' +
+      'Ela não fazia falta e só ocupava espaço. ' +
+      'O resto continua igual: amigos, convites e o seu feed.',
+    planeta: 'Menu',
+  },
+  {
+    id: 'login-feed-banco-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Login de verdade e feed no banco',
+    texto:
+      'Agora o login é de verdade, guardado no banco de dados. ' +
+      'E o feed também: o que você publica fica salvo no banco, ' +
+      'não só no seu aparelho.',
+    planeta: 'Conta',
+  },
+];
+
+// Texto que a voz de descrição (aparelho) lê para uma novidade.
+export function textoDaNovidade(n: Novidade): string {
+  return `${n.data}. ${n.titulo}. ${n.texto}`;
+}
+
+// Texto que a voz de descrição lê para a lista inteira.
+export function textoDeTodasNovidades(lista: Novidade[] = NOVIDADES): string {
+  if (lista.length === 0) return 'Ainda não tem nenhuma novidade por aqui.';
+  const cabeca =
+    lista.length === 1
+      ? 'Tem 1 novidade no ParaLelo.'
+      : `Tem ${lista.length} novidades no ParaLelo, da mais nova para a mais antiga.`;
+  return [cabeca, ...lista.map(textoDaNovidade)].join(' ');
+}

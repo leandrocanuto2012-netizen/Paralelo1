@@ -21,6 +21,8 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
   switch (aba) {
     case 'inicio':
       return `Você está no Início. Tem ${d.posts} posts no feed. Botões principais: escrever um post, criar um momento, reagir com Amei, Curti ou Boa ideia, comentar e salvar.`;
+    case 'novidades':
+      return 'Você está em Novidades. Aqui ficam as novidades do ParaLelo, da mais nova para a mais antiga, como planetas girando em volta do sol. Botões: ouvir todas as novidades, parar de ouvir e ouvir esta novidade em cada cartão.';
     case 'explorar':
       return `Você está em Explorar. Tem ${d.comunidades} comunidades. Botões: entrar ou sair de uma comunidade.`;
     case 'foruns':

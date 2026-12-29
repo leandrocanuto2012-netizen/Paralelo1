@@ -16,7 +16,7 @@ export type AcaoComando =
   | { acao: 'desconhecido'; texto: string; resposta: string };
 
 export const TEXTO_AJUDA =
-  'Posso te levar para qualquer aba: diga ir para fóruns, amigos, família, médicos, mentor, metaverso, redes ou perfil. ' +
+  'Posso te levar para qualquer aba: diga ir para novidades, fóruns, amigos, família, médicos, mentor, metaverso, redes ou perfil. ' +
   'Diga ler tela para eu descrever a tela, ler post para ouvir o primeiro post do feed, ou parar para eu ficar em silêncio.';
 
 function normalizar(frase: string): string {
@@ -31,6 +31,7 @@ function normalizar(frase: string): string {
 
 const ABAS_POR_PALAVRA: { palavras: string[]; aba: AbaId }[] = [
   { palavras: ['inicio', 'home', 'comeco'], aba: 'inicio' },
+  { palavras: ['novidades', 'novidade', 'o que mudou', 'mudancas'], aba: 'novidades' },
   { palavras: ['explorar', 'comunidades', 'exploracao'], aba: 'explorar' },
   { palavras: ['foruns', 'forum', 'topicos'], aba: 'foruns' },
   { palavras: ['redes', 'whatsapp', 'facebook', 'instagram'], aba: 'redes' },

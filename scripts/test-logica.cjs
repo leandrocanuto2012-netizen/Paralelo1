@@ -23,6 +23,7 @@ const lgpd = require('/tmp/paralelo-test/lgpd.js');
 const auth = require('/tmp/paralelo-test/auth.js');
 const comandos = require('/tmp/paralelo-test/comandos.js');
 const telas = require('/tmp/paralelo-test/telas.js');
+const novidades = require('/tmp/paralelo-test/novidades.js');
 const metaverso = require('/tmp/paralelo-test/metaverso.js');
 const mapas = require('/tmp/paralelo-test/mapas.js');
 const paravivo = require('/tmp/paralelo-test/paravivo.js');
@@ -280,6 +281,8 @@ test('parafala: "ir para fóruns" navega; "ler tela" descreve; "ler post" lê o 
   eq(comandos.interpretarComando('ir para fóruns').acao, 'ir-aba');
   eq(comandos.interpretarComando('ir para fóruns').aba, 'foruns');
   eq(comandos.interpretarComando('ir para amigos').aba, 'amigos');
+  eq(comandos.interpretarComando('ir para novidades').aba, 'novidades');
+  eq(comandos.interpretarComando('o que mudou').aba, 'novidades');
   eq(comandos.interpretarComando('ir para metaverso').aba, 'metaverso');
   eq(comandos.interpretarComando('ir para admin').aba, 'admin');
   eq(comandos.interpretarComando('ler a tela').acao, 'ler-tela');
@@ -298,6 +301,21 @@ test('paratela: cada aba tem descrição com título e números reais', () => {
   ok(telas.descricaoDaAba('mentor', d).includes('Seu Antônio'), 'mentor cita o nome');
   ok(telas.descricaoDaAba('metaverso', d).includes('2 conectadas'), 'metaverso cita redes conectadas');
   ok(telas.descricaoDaAba('admin', d).includes('Admin'), 'admin descreve o painel');
+  ok(telas.descricaoDaAba('novidades', d).includes('Novidades'), 'novidades descreve a órbita');
+});
+
+// ---------- Novidades (órbita) ----------
+test('novidades: lista fiel, ids únicos e texto de leitura completo', () => {
+  ok(novidades.NOVIDADES.length >= 5, 'tem as novidades reais de 28/12');
+  eq(new Set(novidades.NOVIDADES.map((n) => n.id)).size, novidades.NOVIDADES.length);
+  for (const n of novidades.NOVIDADES) {
+    ok(n.data && n.titulo && n.texto && n.planeta, `novidade completa: ${n.id}`);
+    ok(novidades.textoDaNovidade(n).includes(n.titulo), 'leitura cita o título');
+  }
+  const todas = novidades.textoDeTodasNovidades();
+  ok(todas.includes('Encontros'), 'leitura cita a saída dos Encontros');
+  ok(todas.includes('celular'), 'leitura cita o celular');
+  eq(novidades.textoDeTodasNovidades([]), 'Ainda não tem nenhuma novidade por aqui.');
 });
 
 // ---------- Metaverso ----------

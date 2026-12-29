@@ -160,6 +160,7 @@ import Login from '../components/Login';
 import CriarPerfil from '../components/CriarPerfil';
 import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
+import Novidades from '../components/Novidades';
 import Explorar from '../components/Explorar';
 import Foruns from '../components/Foruns';
 import Redes from '../components/Redes';
@@ -176,7 +177,7 @@ import Admin from '../components/Admin';
 import Ferramentas from '../components/Ferramentas';
 
 type Tela = 'bemvindo' | 'autorizacao' | 'login' | 'criar-perfil' | 'app' | 'saida';
-type Aba = 'inicio' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'foruns' | 'redes' | 'amigos' | 'familia' | 'medicos' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -184,6 +185,13 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Início',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" /></svg>
+    ),
+  },
+  {
+    id: 'novidades',
+    nome: 'Novidades',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4" /></svg>
     ),
   },
   {
@@ -1839,6 +1847,8 @@ function App() {
             onIrPerfil={() => irParaAba('perfil')}
           />
         );
+      case 'novidades':
+        return <Novidades config={config} />;
       case 'explorar':
         return (
           <Explorar
@@ -2134,7 +2144,7 @@ function App() {
     );
   }
 
-  // ---------- app com as 13 abas ----------
+  // ---------- app com as 14 abas ----------
   return (
     <>
       <header className="header">

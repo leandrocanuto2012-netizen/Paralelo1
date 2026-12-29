@@ -721,6 +721,75 @@ input[type="range"] { accent-color: var(--verde-apoio); width: 160px; }
   .perfil-capa { margin: -14px -14px 0; }
 }
 
+/* ---------- novidades (órbita do sol ParaLelo) ---------- */
+/* Algo diferente do comum: o sol do Universo ParaLelo no topo e cada
+   novidade como um planeta numa órbita tracejada que desce a tela,
+   alternando os lados. Cartões grandes, texto simples, alto contraste. */
+.novidades-topo { text-align: center; }
+.novidades-sol { position: relative; width: 148px; height: 148px; margin: 0 auto 10px; }
+.novidades-sol-raios {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 193, 7, 0.55) 0deg 5deg, rgba(255, 214, 64, 0.12) 5deg 12deg, transparent 12deg 18deg);
+  -webkit-mask-image: radial-gradient(circle, #000 52%, transparent 72%);
+  mask-image: radial-gradient(circle, #000 52%, transparent 72%);
+  animation: girar-raios-nov 90s linear infinite;
+}
+@keyframes girar-raios-nov { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.novidades-sol-centro {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 92px; height: 92px; border-radius: 50%; border: 4px solid #fff;
+  background: radial-gradient(circle at 32% 28%, #ffec9e 0%, #ffd54a 32%, #ffb300 58%, #ff8f00 82%, #ff6d00 100%);
+  color: #5c2e00; display: grid; place-items: center;
+  font-size: 1.05rem; font-weight: 800;
+  box-shadow: 0 0 0 5px rgba(255, 193, 7, 0.5), 0 0 34px rgba(255, 170, 0, 0.6), var(--sombra-hover);
+}
+.novidades-acoes { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.novidades-acoes .btn { min-height: 52px; }
+.novidades-aviso { margin-top: 12px; font-weight: 700; color: var(--verde-escuro); }
+
+.nov-orbita { list-style: none; margin: 0; padding: 6px 0 0; position: relative; }
+/* O caminho da órbita: linha tracejada verde descendo pelo meio. */
+.nov-orbita::before {
+  content: ''; position: absolute; top: 0; bottom: 24px; left: 27px;
+  border-left: 3px dashed var(--verde-apoio); opacity: 0.55;
+}
+.nov-orbita-item { position: relative; padding-left: 72px; margin-bottom: 20px; }
+.nov-planeta {
+  position: absolute; left: 0; top: 14px; width: 56px; height: 56px; border-radius: 50%;
+  border: 3px solid #fff; display: grid; place-items: center; text-align: center;
+  background: radial-gradient(circle at 32% 28%, #7bf0a8 0%, var(--verde) 45%, var(--verde-apoio) 78%, var(--verde-escuro) 100%);
+  box-shadow: 0 0 0 3px rgba(37, 211, 102, 0.35), var(--sombra-hover);
+  z-index: 1;
+}
+.nov-orbita-item-dir .nov-planeta {
+  background: radial-gradient(circle at 32% 28%, #b8f4d2 0%, #25d366 40%, #128c7e 75%, #075e54 100%);
+}
+.nov-planeta-nome { color: #fff; font-size: 0.62rem; font-weight: 800; line-height: 1.1; padding: 2px; text-shadow: 0 1px 3px rgba(7, 94, 84, 0.7); }
+.novidade-cartao { margin-bottom: 0; border-top: 5px solid var(--verde); }
+.nov-orbita-item-dir .novidade-cartao { border-top-color: var(--verde-escuro); }
+.novidade-data {
+  display: inline-block; background: var(--verde-escuro); color: #fff;
+  font-size: 0.85rem; font-weight: 800; border-radius: 999px; padding: 4px 12px; margin-bottom: 10px;
+}
+.novidade-cartao h3 { font-size: 1.25rem; margin-bottom: 8px; }
+.novidade-texto { font-size: 1.08rem; margin-bottom: 16px; }
+.novidade-ouvir { min-height: 52px; width: 100%; font-size: 1.02rem; }
+
+/* Telas largas: a órbita desce pelo meio e os planetas alternam os lados. */
+@media (min-width: 861px) {
+  .nov-orbita::before { left: 50%; }
+  .nov-orbita-item { width: 50%; padding-left: 0; padding-right: 56px; }
+  .nov-orbita-item .nov-planeta { left: auto; right: -28px; }
+  .nov-orbita-item-dir { margin-left: 50%; padding-right: 0; padding-left: 56px; }
+  .nov-orbita-item-dir .nov-planeta { right: auto; left: -28px; }
+}
+
+/* Alto contraste: órbita e planetas em preto/branco, sem perder o caminho. */
+body.alto-contraste .novidade-cartao { border: 2px solid #000; border-top: 5px solid #000; box-shadow: none; }
+body.alto-contraste .nov-orbita::before { border-left-color: #000; opacity: 1; }
+body.alto-contraste .nov-planeta { background: #000; border-color: #fff; box-shadow: 0 0 0 3px #000; }
+body.alto-contraste .novidade-data { background: #000; }
+
 /* movimento reduzido: sem animação/transição desnecessária */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
