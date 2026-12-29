@@ -7,20 +7,31 @@
   --verde: #25d366;
   --verde-escuro: #075e54;
   --verde-apoio: #128c7e;
+  /* Texto sobre o verde vivo: branco sobre #25D366 tem contraste 1,98
+     (ilegível); este verde bem escuro sobre o mesmo verde dá 5,96. */
+  --verde-texto: #063f39;
+  /* Verde de ação/link sobre branco: contraste 5,22 (o apoio dava 4,14). */
+  --verde-acao: #0e7a6d;
   --verde-claro: #dcf8c6;
   --verde-fundo: #e9f9ef;
-  --bg: #f6f8f7;
+  --bg: #f4f7f5;
   --card: #ffffff;
   --texto: #1d2b26;
-  --muted: #5f6f6a;
-  --borda: #e4ede8;
-  --borda-forte: #c9d8d0;
-  --sombra: 0 6px 20px rgba(7, 94, 84, 0.07);
-  --sombra-hover: 0 12px 32px rgba(7, 94, 84, 0.12);
-  --raio: 18px;
-  --raio-sm: 12px;
+  --muted: #4d5f59;
+  --borda: #dbe7df;
+  --borda-forte: #b7cdc0;
+  --sombra: 0 1px 2px rgba(7, 94, 84, 0.05), 0 8px 24px rgba(7, 94, 84, 0.07);
+  --sombra-hover: 0 2px 4px rgba(7, 94, 84, 0.06), 0 16px 36px rgba(7, 94, 84, 0.13);
+  --raio: 20px;
+  --raio-sm: 14px;
   --vermelho: #c0392b;
   --ambar: #d9a400;
+  /* Respiro único da página e dos painéis: margem lateral cresce com a
+     tela, painel tem o mesmo respiro interno em todo o app. */
+  --margem-pagina: clamp(16px, 3vw, 28px);
+  --respiro-painel: clamp(20px, 2.4vw, 24px);
+  --gap-layout: 28px;
+  --largura-app: 1280px;
 }
 
 * { box-sizing: border-box; }
@@ -799,3 +810,94 @@ body.alto-contraste .novidade-data { background: #000; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- masterização visual: margens, painéis, cores, imagens ----------
+   Uma camada só, por cima das telas existentes (nada de função muda):
+   respiro alinhado entre cabeçalho, conteúdo e painéis; cores com
+   contraste medido; foto sem a margem padrão do navegador e sem corte. */
+
+/* margens da página: cabeçalho, ferramentas e conteúdo na mesma régua */
+.header-inner, .ferramentas, .app-shell {
+  max-width: var(--largura-app);
+  padding-left: var(--margem-pagina);
+  padding-right: var(--margem-pagina);
+}
+.app-shell {
+  padding-top: clamp(20px, 3vw, 32px);
+  gap: var(--gap-layout);
+}
+.sidebar { width: 248px; top: 96px; }
+.right-rail { width: 308px; top: 96px; gap: 22px; }
+.main-col { max-width: 740px; }
+
+/* painéis: mesmo respiro interno, canto e sombra em todo o app */
+.card, .post-card, .composer {
+  padding: var(--respiro-painel);
+  margin-bottom: 22px;
+  border-radius: var(--raio);
+}
+.sidebar-card { padding: 14px; border-radius: var(--raio); }
+.tela-card { padding: clamp(24px, 4vw, 36px) clamp(20px, 4vw, 32px); border-radius: 24px; }
+.lista-item { padding: 16px 6px; }
+.card > :last-child, .post-card > :last-child, .composer > :last-child { margin-bottom: 0; }
+/* capa do perfil encosta nas bordas do painel em qualquer largura */
+.perfil-capa {
+  margin: calc(-1 * var(--respiro-painel)) calc(-1 * var(--respiro-painel)) 0;
+  border-radius: var(--raio) var(--raio) 0 0;
+}
+
+/* cores: identidade igual (#25D366/#075E54/branco), texto legível */
+a { color: var(--verde-acao); }
+.btn { background: var(--verde); color: var(--verde-texto); }
+.btn:hover { background: #20c25e; }
+.btn.escuro { background: var(--verde-escuro); color: #fff; }
+.btn.escuro:hover { background: #0a6e63; }
+.btn.secundario { background: #fff; color: var(--verde-escuro); }
+.abas-login button.ativa, .reacao-btn.ativa {
+  background: var(--verde); border-color: var(--verde); color: var(--verde-texto);
+}
+.acess-btn.ativo { color: var(--verde-texto); }
+:focus-visible { outline: 3px solid var(--verde-acao); outline-offset: 3px; }
+::selection { background: var(--verde-claro); color: var(--verde-texto); }
+body.alto-contraste .btn, body.alto-contraste .abas-login button.ativa,
+body.alto-contraste .reacao-btn.ativa { background: #000; color: #fff; border: 2px solid #000; }
+
+/* imagens: sem margem herdada, sem corte, sem distorção, sem salto */
+figure { margin: 0; }
+img { height: auto; image-rendering: auto; -webkit-user-drag: none; }
+.avatar img, .momento-circulo img, .perfil-avatar img,
+.passaporte-foto img, .convite-login-foto img, .sol-avatar img {
+  height: 100%; object-fit: cover; object-position: center;
+}
+/* Foto do post ocupa a largura inteira do painel (sangria), inteira:
+   contain não corta nada da foto de ninguém; fundo suave no respiro. */
+.post-foto {
+  margin: 16px calc(-1 * var(--respiro-painel)) 0;
+  border: none; border-top: 1px solid var(--borda); border-bottom: 1px solid var(--borda);
+  border-radius: 0; overflow: hidden;
+  background: linear-gradient(180deg, #eef4f0, #e4efe8);
+}
+.post-foto img {
+  width: 100%; max-height: min(72vh, 640px);
+  object-fit: contain; object-position: center;
+}
+.post-foto figcaption { padding: 10px var(--respiro-painel); background: #fbfdfc; }
+video {
+  width: 100%; max-height: min(72vh, 640px);
+  border-radius: var(--raio-sm); background: #0b3d2e;
+}
+body.alto-contraste .post-foto { border-top: 2px solid #000; border-bottom: 2px solid #000; background: #fff; }
+
+@media (max-width: 860px) {
+  :root { --respiro-painel: 18px; --margem-pagina: 14px; }
+  .app-shell { padding-top: 16px; gap: 0; }
+  .card, .post-card, .composer { margin-bottom: 16px; border-radius: 18px; }
+  .perfil-capa { height: 104px; border-radius: 18px 18px 0 0; }
+  .post-foto img, video { max-height: 64vh; }
+}
+@media (max-width: 380px) {
+  :root { --respiro-painel: 16px; --margem-pagina: 12px; }
+  .card, .post-card, .composer { margin-bottom: 14px; }
+}
+/* cartão da órbita de Novidades: quem espaça é o item da órbita */
+.novidade-cartao { margin-bottom: 0; }
