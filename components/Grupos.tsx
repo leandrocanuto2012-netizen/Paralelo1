@@ -7,7 +7,7 @@
 // Vozes nunca misturadas: leitura da tela/itens = voz de descrição do
 // aparelho (descrever); confirmação curta = voz de conversa (falar).
 import { useState } from 'react';
-import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGrupo, TipoGrupo } from '../lib/types';
+import type { Acessibilidade, CorPost, GrupoParaLelo, PapelMembro, PrivacidadeGrupo, TipoGrupo, TipoPublicacao } from '../lib/types';
 import { CORES_POST } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
@@ -31,7 +31,7 @@ interface Props {
   onConfirmarMembro: (grupoId: string, membroId: string) => string | null;
   onRemoverMembro: (grupoId: string, membroId: string) => string | null;
   onAlterarPapel: (grupoId: string, membroId: string, papel: PapelMembro) => string | null;
-  onPublicar: (grupoId: string, input: { texto: string; autor: string }) => string | null;
+  onPublicar: (grupoId: string, input: { texto?: string; autor: string; tipo?: TipoPublicacao; titulo?: string; descricao?: string; url?: string }) => string | null;
   onExcluirGrupo: (grupoId: string) => void;
 }
 
@@ -61,7 +61,7 @@ export default function Grupos({
   const titulo = canal ? 'Canais' : 'Comunidades';
   const singular = canal ? 'canal' : 'comunidade';
   const descricao = canal
-    ? 'Tela Canais. Canal é transmissão: só o dono e os admins publicam, e os assinantes acompanham. Para criar, escreva o nome, a descrição, escolha a foto, a cor, se é público ou privado e as regras. Dentro do canal, você convida assinantes e admins, exclui quem quiser e transmite avisos.'
+    ? 'Tela Canais. Canal é transmissão: só o dono e os admins publicam, e os assinantes acompanham. Para criar, escreva o nome, a descrição, escolha a foto, a cor, se é público ou privado e as regras. Dentro do canal, você convida assinantes e admins, exclui quem quiser e publica mensagem, vídeo e podcast para os assinantes verem e ouvirem.'
     : 'Tela Comunidades. Na comunidade, todos os membros participam e publicam. Para criar, escreva o nome, a descrição, escolha a foto, a cor, se é pública ou privada e as regras. Dentro da comunidade, você convida membros, exclui quem quiser e publica para todos.';
 
   const [nome, setNome] = useState('');
@@ -76,6 +76,11 @@ export default function Grupos({
   const [convidadoContato, setConvidadoContato] = useState('');
   const [convidadoPapel, setConvidadoPapel] = useState<PapelMembro>(canal ? 'assinante' : 'membro');
   const [publicacao, setPublicacao] = useState('');
+  const [tipoPub, setTipoPub] = useState<TipoPublicacao>('mensagem');
+  const [pubTitulo, setPubTitulo] = useState('');
+  const [pubDescricao, setPubDescricao] = useState('');
+  const [pubUrl, setPubUrl] = useState('');
+  const [pubArquivoNome, setPubArquivoNome] = useState('');
 
   useAnuncioTela(descricao, config);
 
@@ -121,16 +126,52 @@ export default function Grupos({
     window.open(`https://wa.me/${destino}?text=${texto}`, '_blank');
   };
 
+  const escolherArquivo = (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    if (arquivo.size > 4 * 1024 * 1024) {
+      setErro('Arquivo grande demais para guardar no aparelho. Cole o link do vídeo ou do podcast.');
+      return;
+    }
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      setPubUrl(String(leitor.result || ''));
+      setPubArquivoNome(arquivo.name);
+      setErro(null);
+    };
+    leitor.onerror = () => setErro('Não consegui ler o arquivo. Cole o link.');
+    leitor.readAsDataURL(arquivo);
+  };
+
   const publicar = () => {
     if (!aberto) return;
-    const msg = onPublicar(aberto.id, { texto: publicacao, autor: dono });
+    const msg = onPublicar(aberto.id, {
+      texto: publicacao,
+      autor: dono,
+      tipo: canal ? tipoPub : 'mensagem',
+      titulo: pubTitulo,
+      descricao: pubDescricao,
+      url: pubUrl,
+    });
     if (msg) {
       setErro(msg);
       return;
     }
     setErro(null);
     setPublicacao('');
-    void falar(canal ? 'Aviso transmitido no canal!' : 'Publicado na comunidade!', config);
+    setPubTitulo('');
+    setPubDescricao('');
+    setPubUrl('');
+    setPubArquivoNome('');
+    void falar(
+      canal
+        ? tipoPub === 'video'
+          ? 'Vídeo publicado no canal!'
+          : tipoPub === 'podcast'
+            ? 'Podcast publicado no canal!'
+            : 'Mensagem transmitida no canal!'
+        : 'Publicado na comunidade!',
+      config,
+    );
   };
 
   const corDoGrupo = (g: GrupoParaLelo) => CORES_POST.find((c) => c.id === g.cor) || CORES_POST[0];
@@ -271,35 +312,113 @@ export default function Grupos({
           )}
 
           <h3 style={{ margin: '8px 0 10px' }}>
-            {canal ? 'Transmitir aviso' : 'Publicar na comunidade'}
+            {canal ? 'Publicar no canal' : 'Publicar na comunidade'}
           </h3>
-          <div className="campo">
-            <label htmlFor={`grupo-${tipo}-publicacao`}>{canal ? 'Aviso do canal' : 'Sua publicação'}</label>
-            <input
-              id={`grupo-${tipo}-publicacao`}
-              type="text"
-              value={publicacao}
-              onChange={(e) => setPublicacao(e.target.value)}
-              placeholder={canal ? 'Ex.: Amanhã tem encontro na praça' : 'Ex.: Bom dia, pessoal!'}
-            />
-          </div>
+          {canal && (
+            <div className="campo">
+              <label>O que você quer publicar?</label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Tipo de publicação do canal">
+                {(
+                  [
+                    ['mensagem', '💬 Mensagem'],
+                    ['video', '🎬 Vídeo'],
+                    ['podcast', '🎙️ Podcast'],
+                  ] as [TipoPublicacao, string][]
+                ).map(([valor, rotulo]) => (
+                  <button
+                    key={valor}
+                    type="button"
+                    className={`btn pequeno ${tipoPub === valor ? '' : 'secundario'}`}
+                    aria-pressed={tipoPub === valor}
+                    onClick={() => setTipoPub(valor)}
+                    style={{ minHeight: 52 }}
+                  >
+                    {rotulo}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {canal && tipoPub !== 'mensagem' ? (
+            <>
+              <div className="campo">
+                <label htmlFor={`grupo-${tipo}-pub-titulo`}>
+                  Título do {tipoPub === 'video' ? 'vídeo' : 'podcast'}
+                </label>
+                <input id={`grupo-${tipo}-pub-titulo`} type="text" value={pubTitulo} onChange={(e) => setPubTitulo(e.target.value)} placeholder={tipoPub === 'video' ? 'Ex.: Passeio na praça' : 'Ex.: Conversa da semana'} />
+              </div>
+              <div className="campo">
+                <label htmlFor={`grupo-${tipo}-pub-descricao`}>Descrição (a voz do aparelho lê para quem não vê)</label>
+                <input id={`grupo-${tipo}-pub-descricao`} type="text" value={pubDescricao} onChange={(e) => setPubDescricao(e.target.value)} placeholder="Conte em uma frase o que tem no conteúdo" />
+              </div>
+              <div className="campo">
+                <label htmlFor={`grupo-${tipo}-pub-url`}>Link do {tipoPub === 'video' ? 'vídeo' : 'podcast/áudio'}</label>
+                <input id={`grupo-${tipo}-pub-url`} type="url" value={pubUrl.startsWith('data:') ? '' : pubUrl} onChange={(e) => { setPubUrl(e.target.value); setPubArquivoNome(''); }} placeholder="Cole o link aqui" />
+              </div>
+              <div className="campo">
+                <label htmlFor={`grupo-${tipo}-pub-arquivo`}>
+                  Ou escolha o arquivo {pubArquivoNome ? `(escolhido: ${pubArquivoNome})` : '(fica guardado neste aparelho)'}
+                </label>
+                <input
+                  id={`grupo-${tipo}-pub-arquivo`}
+                  type="file"
+                  accept={tipoPub === 'video' ? 'video/*' : 'audio/*'}
+                  onChange={(e) => escolherArquivo(e.target.files?.[0])}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="campo">
+              <label htmlFor={`grupo-${tipo}-publicacao`}>{canal ? 'Mensagem do canal' : 'Sua publicação'}</label>
+              <input
+                id={`grupo-${tipo}-publicacao`}
+                type="text"
+                value={publicacao}
+                onChange={(e) => setPublicacao(e.target.value)}
+                placeholder={canal ? 'Ex.: Amanhã tem encontro na praça' : 'Ex.: Bom dia, pessoal!'}
+              />
+            </div>
+          )}
           <button type="button" className="btn" onClick={publicar}>
-            {canal ? 'Transmitir' : 'Publicar'}
+            {canal ? 'Publicar no canal' : 'Publicar'}
           </button>
           {aberto.publicacoes.length === 0 ? (
             <p style={{ color: 'var(--muted)', marginTop: 12 }}>
-              Ainda não tem {canal ? 'nenhum aviso transmitido' : 'nenhuma publicação'} aqui.
+              Ainda não tem {canal ? 'nenhuma publicação' : 'nenhuma publicação'} aqui.
+              {canal ? ' Publique a primeira mensagem, vídeo ou podcast acima.' : ''}
             </p>
           ) : (
             aberto.publicacoes.map((pub) => (
-              <div key={pub.id} className="lista-item">
-                <div className="lista-item-corpo">
-                  <div className="lista-item-titulo">{pub.texto}</div>
-                  <div className="lista-item-sub">{pub.autor}</div>
+              <div key={pub.id} className="card" style={{ marginTop: 12 }}>
+                <div className="lista-item-titulo">
+                  {pub.tipo === 'video' ? '🎬 ' : pub.tipo === 'podcast' ? '🎙️ ' : '💬 '}
+                  {pub.titulo || pub.texto}
                 </div>
-                <button type="button" className="btn secundario pequeno" onClick={() => void descrever(`${pub.autor} publicou: ${pub.texto}`, config)}>
-                  Ouvir
-                </button>
+                <div className="lista-item-sub">
+                  {pub.autor}
+                  {pub.tipo === 'video' ? ' · Vídeo' : pub.tipo === 'podcast' ? ' · Podcast' : ' · Mensagem'}
+                </div>
+                {pub.descricao && <p style={{ margin: '8px 0' }}>{pub.descricao}</p>}
+                {pub.tipo === 'video' && pub.url && (
+                  <video controls src={pub.url} style={{ width: '100%', maxWidth: 560, borderRadius: 12, background: '#000' }} aria-label={pub.titulo || 'Vídeo do canal'} />
+                )}
+                {pub.tipo === 'podcast' && pub.url && (
+                  <audio controls src={pub.url} style={{ width: '100%', maxWidth: 560 }} aria-label={pub.titulo || 'Podcast do canal'} />
+                )}
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn secundario pequeno"
+                    onClick={() =>
+                      void descrever(
+                        `${pub.autor} publicou ${pub.tipo === 'video' ? 'um vídeo' : pub.tipo === 'podcast' ? 'um podcast' : 'uma mensagem'}: ${pub.titulo || pub.texto}.${pub.descricao ? ` ${pub.descricao}` : ''}`,
+                        config,
+                      )
+                    }
+                  >
+                    Ouvir descrição
+                  </button>
+                </div>
               </div>
             ))
           )}

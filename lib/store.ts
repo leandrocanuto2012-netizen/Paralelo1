@@ -25,6 +25,7 @@ import {
   PapelMembro,
   PrivacidadeGrupo,
   TipoGrupo,
+  TipoPublicacao,
   FiltroFeed,
   Laudo,
   LinkExterno,
@@ -578,10 +579,28 @@ export function podePublicarNoGrupo(grupo: GrupoParaLelo, membro: MembroGrupo): 
 export function publicarNoGrupo(
   grupos: GrupoParaLelo[],
   grupoId: string,
-  input: { texto: string; autor: string },
+  input: {
+    texto?: string;
+    autor: string;
+    tipo?: TipoPublicacao;
+    titulo?: string;
+    descricao?: string;
+    url?: string;
+  },
 ): GrupoParaLelo[] {
   const grupo = acharGrupo(grupos, grupoId);
-  if (!input.texto.trim()) throw new Error('Escreva a publicação.');
+  const tipo: TipoPublicacao = input.tipo || 'mensagem';
+  if (tipo === 'mensagem' && !input.texto?.trim()) throw new Error('Escreva a mensagem.');
+  if (tipo !== 'mensagem') {
+    if (!input.titulo?.trim()) {
+      throw new Error(`Escreva o título do ${tipo === 'video' ? 'vídeo' : 'podcast'}.`);
+    }
+    if (!input.url?.trim()) {
+      throw new Error(
+        `Cole o link ou escolha o arquivo do ${tipo === 'video' ? 'vídeo' : 'podcast/áudio'}.`,
+      );
+    }
+  }
   const autor = grupo.membros.find(
     (m) => m.nome.trim().toLowerCase() === input.autor.trim().toLowerCase(),
   );
@@ -592,7 +611,16 @@ export function publicarNoGrupo(
         : 'Só membro ativo publica na comunidade.',
     );
   }
-  const publicacao = { id: novoId(), texto: input.texto.trim(), autor: autor.nome, criadoEm: Date.now() };
+  const publicacao = {
+    id: novoId(),
+    tipo,
+    titulo: input.titulo?.trim() || undefined,
+    descricao: input.descricao?.trim() || undefined,
+    url: input.url?.trim() || undefined,
+    texto: (input.texto || input.titulo || '').trim(),
+    autor: autor.nome,
+    criadoEm: Date.now(),
+  };
   return grupos.map((g) =>
     g.id === grupoId ? { ...g, publicacoes: [publicacao, ...g.publicacoes] } : g,
   );

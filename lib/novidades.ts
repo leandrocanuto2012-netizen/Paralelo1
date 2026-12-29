@@ -16,6 +16,16 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    id: 'canal-video-podcast-2026-12-28',
+    data: '28 de dezembro de 2026',
+    titulo: 'Vídeo, mensagem e podcast no Canal',
+    texto:
+      'No seu canal, agora você publica mensagem, vídeo e podcast. ' +
+      'É só abrir o canal, escolher o que quer publicar, escrever o título e a descrição, ' +
+      'colar o link ou escolher o arquivo. Os assinantes veem e ouvem ali mesmo.',
+    planeta: 'Canal',
+  },
+  {
     id: 'convenios-parceiros-2026-12-28',
     data: '28 de dezembro de 2026',
     titulo: 'Convênios e Parceiros',

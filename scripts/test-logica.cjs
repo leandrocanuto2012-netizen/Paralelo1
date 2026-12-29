@@ -333,6 +333,15 @@ test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publ
   grupos = store.publicarNoGrupo(grupos, canal.id, { texto: 'Aviso importante', autor: 'Leandro' });
   canalAtual = grupos.find((g) => g.id === canal.id);
   eq(canalAtual.publicacoes.length, 1);
+  // Canal publica vídeo e podcast (dono/admin); assinante não.
+  joga(() => store.publicarNoGrupo(grupos, canal.id, { autor: 'Leandro', tipo: 'video', titulo: 'Passeio' }));
+  joga(() => store.publicarNoGrupo(grupos, canal.id, { autor: 'João', tipo: 'podcast', titulo: 'Conversa', url: 'https://exemplo.com/audio.mp3' }));
+  grupos = store.publicarNoGrupo(grupos, canal.id, { autor: 'Leandro', tipo: 'video', titulo: 'Passeio na praça', descricao: 'Vídeo do passeio', url: 'https://exemplo.com/video.mp4' });
+  grupos = store.publicarNoGrupo(grupos, canal.id, { autor: 'Leandro', tipo: 'podcast', titulo: 'Conversa da semana', url: 'https://exemplo.com/audio.mp3' });
+  canalAtual = grupos.find((g) => g.id === canal.id);
+  eq(canalAtual.publicacoes.length, 3);
+  eq(canalAtual.publicacoes[0].tipo, 'podcast');
+  eq(canalAtual.publicacoes[1].tipo, 'video');
   grupos = store.excluirGrupo(grupos, canal.id);
   eq(grupos.length, 1);
   joga(() => store.excluirGrupo(grupos, 'inexistente'));

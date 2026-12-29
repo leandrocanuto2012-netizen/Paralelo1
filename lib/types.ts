@@ -47,9 +47,18 @@ export interface MembroGrupo {
   criadoEm: number;
 }
 
+// Publicação de comunidade/canal. No canal, o dono/admin transmite
+// mensagem de texto, vídeo ou podcast/áudio; os assinantes veem/ouvem.
+// Publicações antigas só têm texto (tipo ausente = mensagem).
+export type TipoPublicacao = 'mensagem' | 'video' | 'podcast';
+
 export interface PublicacaoGrupo {
   id: string;
-  texto: string;
+  tipo?: TipoPublicacao;
+  titulo?: string; // título do vídeo/podcast
+  descricao?: string; // descrição do vídeo/podcast (lida pela voz do aparelho)
+  url?: string; // link do vídeo/áudio ou arquivo guardado no aparelho (data URL)
+  texto: string; // texto da mensagem (ou o título, nas publicações antigas)
   autor: string;
   criadoEm: number;
 }
