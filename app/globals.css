@@ -1119,3 +1119,216 @@ body.alto-contraste .modo-card, body.alto-contraste .ferramenta-btn {
   :root { --gap-painel: 14px; --respiro-interno: 14px; }
   .card, .post-card, .composer { margin-bottom: var(--gap-painel); }
 }
+
+/* ---------- verde aveludado em degradê, mais moderno ----------
+   Pedido do Leandro 28/12 noite: sensação aveludada no verde, estilo
+   meio degradê, mais moderno. Só camada visual sobre a identidade
+   #25D366/#075E54/branco: fundo com brilho suave, cabeçalho em veludo
+   verde profundo, painéis com luz de cima e sombra macia, botão com
+   degradê vivo. Contraste conferido: texto escuro #063f39 sobre o
+   ponto mais escuro do botão (#19bd5b) = 4,77; branco sobre o ponto
+   mais claro do cabeçalho (#0b7a68) = 5,25. Alto contraste apaga o
+   degradê inteiro e volta ao preto/branco chapado. */
+:root {
+  --veludo-profundo: #043f38;
+  --veludo: #075e54;
+  --veludo-luz: #0b7a68;
+  --degrade-botao: linear-gradient(135deg, #3be37f 0%, #25d366 52%, #19bd5b 100%);
+  --degrade-veludo: linear-gradient(120deg, #043f38 0%, #075e54 55%, #0b7a68 100%);
+  --degrade-painel: linear-gradient(180deg, #ffffff 0%, #fbfefc 55%, #f3faf5 100%);
+  --degrade-suave: linear-gradient(135deg, #eefaf2 0%, #dcf6e6 100%);
+  --sombra-aveludada: inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(4, 63, 56, 0.05), 0 12px 32px rgba(7, 94, 84, 0.09);
+  --sombra-aveludada-hover: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(4, 63, 56, 0.06), 0 20px 44px rgba(7, 94, 84, 0.15);
+}
+
+/* fundo: véu verde clarinho com dois brilhos macios, sem pesar a leitura */
+body {
+  background:
+    radial-gradient(900px 480px at 12% -80px, rgba(37, 211, 102, 0.16), rgba(37, 211, 102, 0) 62%),
+    radial-gradient(820px 520px at 92% 0%, rgba(18, 140, 126, 0.12), rgba(18, 140, 126, 0) 60%),
+    linear-gradient(180deg, #eef7f1 0%, #f6faf7 340px, #f4f7f5 100%);
+  background-attachment: fixed;
+}
+
+/* cabeçalho em veludo verde: luz no canto, profundidade embaixo */
+.header {
+  background:
+    radial-gradient(560px 180px at 8% -40px, rgba(59, 227, 127, 0.28), rgba(59, 227, 127, 0) 65%),
+    var(--degrade-veludo);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -18px 32px rgba(2, 36, 31, 0.28), 0 10px 28px rgba(4, 63, 56, 0.22);
+}
+.logo-icone, .logo-img, .tela-logo-img {
+  box-shadow: 0 6px 18px rgba(2, 36, 31, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+.acess-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.1));
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+}
+.acess-btn:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.16)); }
+.acess-btn.ativo {
+  background: var(--degrade-botao); color: var(--verde-texto);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 6px 16px rgba(25, 189, 91, 0.35);
+}
+
+/* painéis aveludados: luz de cima, borda verde macia, sombra difusa */
+.card, .post-card, .composer, .sidebar-card, .tela-card {
+  background: var(--degrade-painel);
+  border-color: rgba(18, 140, 126, 0.16);
+  box-shadow: var(--sombra-aveludada);
+}
+.post-card:hover, .modo-card:hover, .ferramenta-btn:hover {
+  box-shadow: var(--sombra-aveludada-hover);
+}
+.meeting-card, .passaporte, .confirmar-box, .whats-box,
+.acessibilidade-card, .termo-caixa, .convite-login {
+  background: linear-gradient(180deg, #ffffff 0%, #f2faf4 100%);
+  border: 1px solid rgba(18, 140, 126, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 22px rgba(7, 94, 84, 0.07);
+}
+
+/* botão principal: degradê vivo que desliza no toque, brilho de veludo */
+.btn {
+  background: var(--degrade-botao); background-size: 160% 160%; background-position: 0% 0%;
+  color: var(--verde-texto);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -10px 18px rgba(6, 63, 57, 0.14), 0 10px 24px rgba(25, 189, 91, 0.32);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background-position 0.35s ease;
+}
+.btn:hover {
+  background-position: 90% 90%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 -10px 18px rgba(6, 63, 57, 0.12), 0 14px 30px rgba(25, 189, 91, 0.4);
+}
+.btn:active { transform: translateY(0); }
+.btn.escuro {
+  background: var(--degrade-veludo); background-size: 160% 160%; color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 24px rgba(4, 63, 56, 0.3);
+}
+.btn.escuro:hover { background-position: 90% 90%; }
+.btn.secundario {
+  background: linear-gradient(180deg, #ffffff, #eefaf2);
+  box-shadow: inset 0 1px 0 #ffffff, 0 6px 16px rgba(7, 94, 84, 0.08);
+}
+.btn.secundario:hover { background: var(--degrade-suave); }
+.btn.perigo { background: linear-gradient(180deg, #ffffff, #fdf1f0); box-shadow: none; }
+
+/* estados ativos no mesmo degradê, sem texto branco ilegível */
+.abas-login button.ativa, .reacao-btn.ativa {
+  background: var(--degrade-botao); border-color: rgba(18, 140, 126, 0.35);
+  color: var(--verde-texto);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 20px rgba(25, 189, 91, 0.3);
+}
+.nav-item { transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }
+.nav-item:hover { background: linear-gradient(90deg, #eefaf2, rgba(238, 250, 242, 0.35)); }
+.nav-item.ativo {
+  background: linear-gradient(90deg, #d9f5e4 0%, #eefaf2 78%);
+  box-shadow: inset 4px 0 0 var(--verde), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+.bottom-nav {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(238, 250, 242, 0.94));
+  backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(18, 140, 126, 0.18);
+  box-shadow: 0 -12px 32px rgba(4, 63, 56, 0.12);
+}
+.bottom-nav-item.ativo { background: var(--degrade-suave); }
+
+/* cartões de escolha e ícones com o mesmo véu */
+.modo-card, .ferramenta-btn {
+  background: var(--degrade-painel);
+  border-color: rgba(18, 140, 126, 0.2);
+  box-shadow: var(--sombra-aveludada);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.modo-card.selecionado, .ferramenta-btn:hover {
+  background: linear-gradient(160deg, #ffffff 0%, #e4f8ec 100%);
+  border-color: var(--verde);
+}
+.modo-icone, .ferramenta-icone {
+  background: var(--degrade-suave);
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -8px 14px rgba(18, 140, 126, 0.12);
+}
+.chip, .sucesso, .whats-box, .ouvir-destaque { background: var(--degrade-suave); }
+.avatar, .perfil-avatar {
+  background: linear-gradient(145deg, #128c7e, #075e54);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 16px rgba(7, 94, 84, 0.22);
+}
+.momento-circulo { box-shadow: 0 8px 20px rgba(7, 94, 84, 0.16); }
+.perfil-capa {
+  background:
+    radial-gradient(420px 160px at 12% 0%, rgba(59, 227, 127, 0.4), rgba(59, 227, 127, 0) 65%),
+    linear-gradient(120deg, #043f38 0%, #075e54 52%, #128c7e 100%);
+  box-shadow: inset 0 -22px 36px rgba(2, 36, 31, 0.3);
+}
+.campo input:focus, .campo textarea:focus, .campo select:focus {
+  border-color: var(--verde-acao);
+  outline: 3px solid rgba(37, 211, 102, 0.32);
+  box-shadow: 0 0 0 6px rgba(37, 211, 102, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .modo-card, .ferramenta-btn, .nav-item { transition: none; }
+  .btn:hover, .modo-card:hover { transform: none; }
+}
+@media (max-width: 860px) {
+  body { background-attachment: scroll; }
+}
+
+/* selos, interruptor e data no mesmo veludo */
+.logo-mark, .passaporte-carimbo-selo { background: var(--degrade-botao); color: var(--verde-texto); }
+.switch input:checked + .trilho {
+  background: var(--degrade-botao);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 4px 12px rgba(25, 189, 91, 0.35);
+}
+.planeta-confirmado::after, .novidade-data, .convite-login-foto {
+  background: var(--degrade-veludo); color: #fff;
+}
+
+/* alto contraste: sem degradê, sem véu, preto/branco chapado */
+body.alto-contraste {
+  background: #ffffff; background-attachment: scroll;
+}
+body.alto-contraste .header {
+  background: #000; border-bottom: 2px solid #000; box-shadow: none;
+}
+body.alto-contraste .card, body.alto-contraste .post-card,
+body.alto-contraste .composer, body.alto-contraste .sidebar-card,
+body.alto-contraste .tela-card, body.alto-contraste .modo-card,
+body.alto-contraste .ferramenta-btn, body.alto-contraste .meeting-card,
+body.alto-contraste .passaporte, body.alto-contraste .confirmar-box,
+body.alto-contraste .whats-box, body.alto-contraste .acessibilidade-card,
+body.alto-contraste .termo-caixa, body.alto-contraste .convite-login {
+  background: #ffffff; border: 2px solid #000; box-shadow: none;
+}
+body.alto-contraste .btn, body.alto-contraste .btn.escuro,
+body.alto-contraste .abas-login button.ativa,
+body.alto-contraste .reacao-btn.ativa, body.alto-contraste .acess-btn.ativo {
+  background: #000; color: #fff; border: 2px solid #000; box-shadow: none;
+}
+body.alto-contraste .btn.secundario, body.alto-contraste .btn.perigo,
+body.alto-contraste .acess-btn, body.alto-contraste .chip,
+body.alto-contraste .sucesso, body.alto-contraste .ouvir-destaque {
+  background: #ffffff; color: #000; border: 2px solid #000; box-shadow: none;
+}
+body.alto-contraste .nav-item.ativo, body.alto-contraste .bottom-nav-item.ativo,
+body.alto-contraste .modo-card.selecionado {
+  background: #ffffff; color: #000; box-shadow: inset 4px 0 0 #000;
+}
+body.alto-contraste .bottom-nav {
+  background: #ffffff; backdrop-filter: none; border-top: 2px solid #000; box-shadow: none;
+}
+body.alto-contraste .perfil-capa { background: #000; box-shadow: none; }
+body.alto-contraste .logo-mark, body.alto-contraste .passaporte-carimbo-selo,
+body.alto-contraste .planeta-confirmado::after, body.alto-contraste .novidade-data,
+body.alto-contraste .convite-login-foto,
+body.alto-contraste .switch input:checked + .trilho,
+body.alto-contraste .avatar, body.alto-contraste .perfil-avatar,
+body.alto-contraste .modo-icone, body.alto-contraste .ferramenta-icone {
+  background: #000; color: #fff; box-shadow: none;
+}
