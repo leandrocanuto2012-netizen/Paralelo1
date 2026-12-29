@@ -65,7 +65,8 @@ export function textoBoasVindas(data = new Date()): string {
 export function textoLogin(data = new Date()): string {
   return (
     `Olá, ${saudacaoPorHora(data)}! Você está na tela de entrada do ParaLelo. ` +
-    'Aqui você entra com o seu usuário e senha. Conta nova só abre com link de convite válido. ' +
+    'Aqui você entra com o seu usuário e senha. Conta pessoal nova só abre com link de convite válido. ' +
+    'Conta empresarial ou de clínica abre sem convite, com cadastro completo e exigente. ' +
     'Tem os campos usuário e senha, o botão entrar, o botão criar conta, ' +
     'e também a opção de entrar com WhatsApp. Se quiser ouvir de novo, toque no botão Ouvir.'
   );
@@ -74,7 +75,7 @@ export function textoLogin(data = new Date()): string {
 export function textoCriarPerfil(data = new Date()): string {
   return (
     `Olá, ${saudacaoPorHora(data)}! Esta é a tela de cadastro do ParaLelo. ` +
-    'Você entrou com convite. Primeiro escolha: conta pessoal ou conta empresarial, para clínica ou empresa. ' +
+    'Primeiro escolha: conta pessoal, só com convite, ou conta empresarial, para clínica ou empresa, que abre sem convite. ' +
     'O cadastro é completo e exigente: campos com asterisco são obrigatórios e nada é salvo incompleto. ' +
     'Empresa precisa de CNPJ, razão social, responsável, endereço completo, horários e acessibilidade do local. ' +
     'Clínica e saúde precisam também do registro do responsável técnico.'

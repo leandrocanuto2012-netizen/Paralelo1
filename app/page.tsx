@@ -378,6 +378,8 @@ function App() {
 
   const [perfil, setPerfil] = useState<Perfil>(perfilPadrao());
   const [perfilExiste, setPerfilExiste] = useState(false);
+  // Opção empresarial sem convite escolhida na tela de cadastro/login.
+  const [cadastroEmpresarial, setCadastroEmpresarial] = useState(false);
   const [posts, setPosts] = useState<Post[]>(postsPadrao());
   const [momentos, setMomentos] = useState<Momento[]>([]);
   const [memberships, setMemberships] = useState<string[]>(membershipsPadrao());
@@ -748,10 +750,11 @@ function App() {
 
   const salvarPerfil = useCallback(
     (p: Perfil) => {
-      // Sem convite válido não abre conta: cadastro NOVO (pessoal ou
-      // empresarial/clínica) só salva com link de convite válido.
-      // Editar perfil de quem já está dentro continua normal.
-      if (!perfilExiste && !conviteAtivo) {
+      // Cadastro NOVO pessoal só salva com convite válido; o
+      // EMPRESARIAL/clínica abre SEM convite (regra do Leandro,
+      // 2026-12-28), com o cadastro completo e exigente. Editar
+      // perfil de quem já está dentro continua normal.
+      if (!perfilExiste && !conviteAtivo && p.tipoConta !== 'empresarial') {
         setTela('criar-perfil');
         return;
       }
@@ -782,7 +785,9 @@ function App() {
     async (usuario: string, senha: string, confirmar: string): Promise<string | null> => {
       if (!autorizado) return 'Você precisa autorizar o ParaLelo a gravar os seus dados para criar a conta.';
       if (!consentido) return 'Você precisa concordar com o Termo de Uso e Privacidade para criar a conta.';
-      // Só com convite: criar conta nova exige um link de convite válido.
+      // Conta pessoal nova exige convite válido; a EMPRESARIAL/clínica
+      // (perfil empresarial já cadastrado neste aparelho) cria o
+      // usuário+senha sem convite.
       // O token é autocontido (quem convidou + validade de 24h na URL),
       // então vale no aparelho do convidado sem a lista local. A validação
       // no servidor (/api/convite-validar) manda sobre a local quando
@@ -811,14 +816,15 @@ function App() {
           // 'nao-configurado' mantêm o veredicto local.
         }
       }
-      if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido })) {
+      const empresarial = perfilExiste && perfil.tipoConta === 'empresarial';
+      if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido, empresarial })) {
         if (veredictoServidor?.estado === 'revogado') {
           return 'Este convite foi revogado por quem convidou. Peça um convite novo.';
         }
         if (veredictoServidor?.estado === 'forjado') {
           return 'Este convite não é válido. Peça um convite novo para alguém que já está no ParaLelo.';
         }
-        return 'Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.';
+        return 'Conta pessoal só abre com link de convite válido do ParaLelo. Empresa ou clínica pode criar a conta empresarial sem convite.';
       }
       try {
         const novas = await criarConta(contas, { usuario, senha, confirmar });
@@ -855,7 +861,7 @@ function App() {
         return e instanceof Error ? e.message : 'Não consegui criar a conta.';
       }
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos, veredictoServidor],
+    [contas, persistir, consentido, autorizado, iniciarSessao, conviteToken, convitesLink, carimbos, veredictoServidor, perfilExiste, perfil.tipoConta],
   );
 
   const entrarSemSenha = useCallback(() => {
@@ -2381,28 +2387,33 @@ function App() {
             <AcessibilidadeBar config={config} onChange={setConfig} compacto />
           </div>
         </header>
-        {!perfilExiste && !conviteAtivo ? (
+        {!perfilExiste && !conviteAtivo && !cadastroEmpresarial ? (
           <div className="tela-centro">
             <div className="tela-card">
               <div className="tela-logo">
                 <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
-                <h1 className="tela-titulo">Cadastro só com convite</h1>
-                <p className="tela-sub">O ParaLelo é uma rede fechada, para proteger a comunidade.</p>
+                <h1 className="tela-titulo">Cadastro no ParaLelo</h1>
+                <p className="tela-sub">Conta pessoal é fechada, para proteger a comunidade. Empresa e clínica entram direto.</p>
               </div>
               <div className="aviso" role="alert">
-                <strong>Sem convite válido, não abre conta</strong> — nem pessoal, nem empresarial ou de clínica.
+                <strong>Conta pessoal só abre com convite válido.</strong>{' '}
+                <strong>Conta empresarial/clínica não precisa de convite</strong> — o cadastro é
+                completo e exigente (CNPJ, razão social, responsável, acessibilidade do local).
                 {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
                 {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
                 {conviteEstado === 'inexistente' && conviteToken && ' Este link de convite não é válido. Confira o link ou peça um convite novo.'}
                 {!conviteToken && ' Peça um link de convite para alguém que já está no ParaLelo e abra o cadastro por esse link.'}
               </div>
-              <button type="button" className="btn grande" onClick={() => setTela('login')}>
+              <button type="button" className="btn grande" onClick={() => setCadastroEmpresarial(true)}>
+                🏥 Criar conta empresarial / clínica — sem convite
+              </button>
+              <button type="button" className="btn secundario grande" style={{ marginTop: 12 }} onClick={() => setTela('login')}>
                 Já tenho conta — entrar
               </button>
             </div>
           </div>
         ) : (
-          <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} />
+          <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} semConvite={!perfilExiste && !conviteAtivo} />
         )}
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>
@@ -2447,6 +2458,8 @@ function App() {
           convite={conviteAtivo}
           conviteEstado={conviteEstado}
           contasProntas={hidratado}
+          empresarialSemConvite={perfilExiste && perfil.tipoConta === 'empresarial'}
+          onCriarEmpresarial={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}
         />
         <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
       </>

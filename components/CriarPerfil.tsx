@@ -25,10 +25,16 @@ interface Props {
   config: Acessibilidade;
   perfilInicial: Perfil;
   onSalvar: (p: Perfil) => void;
+  // Sem convite válido: só a conta EMPRESARIAL/clínica abre (regra do
+  // Leandro, 2026-12-28). Pessoal continua só com convite, então o
+  // botão pessoal fica travado com o aviso na tela.
+  semConvite?: boolean;
 }
 
-export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) {
-  const [tipoConta, setTipoConta] = useState<TipoConta>(perfilInicial.tipoConta || 'pessoal');
+export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvite }: Props) {
+  const [tipoConta, setTipoConta] = useState<TipoConta>(
+    semConvite ? 'empresarial' : perfilInicial.tipoConta || 'pessoal',
+  );
   const perfilSemente = perfilInicial.bio === 'Primeiro post do ParaLelo';
   const [nome, setNome] = useState(perfilSemente ? '' : perfilInicial.nome);
   const [usuario, setUsuario] = useState(perfilSemente ? '' : perfilInicial.usuario);
@@ -218,10 +224,12 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
               type="button"
               className={`btn ${tipoConta === 'pessoal' ? '' : 'secundario'}`}
               aria-pressed={tipoConta === 'pessoal'}
-              onClick={() => { setTipoConta('pessoal'); setErros({}); }}
-              style={{ flex: '1 1 160px', minHeight: 56 }}
+              onClick={() => { if (!semConvite) { setTipoConta('pessoal'); setErros({}); } }}
+              disabled={semConvite}
+              aria-disabled={semConvite}
+              style={{ flex: '1 1 160px', minHeight: 56, opacity: semConvite ? 0.55 : 1 }}
             >
-              👤 Conta pessoal
+              👤 Conta pessoal{semConvite ? ' — só com convite' : ''}
             </button>
             <button
               type="button"
@@ -230,9 +238,16 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar }: Props) 
               onClick={() => { setTipoConta('empresarial'); setErros({}); }}
               style={{ flex: '1 1 160px', minHeight: 56 }}
             >
-              🏥 Empresarial / Clínica
+              🏥 Empresarial / Clínica{semConvite ? ' — sem convite' : ''}
             </button>
           </div>
+          {semConvite && (
+            <p className="ajuda" role="status">
+              Você está sem convite: a conta empresarial/clínica abre direto, com o cadastro
+              completo e exigente abaixo (CNPJ, razão social, responsável e acessibilidade do
+              local). Conta pessoal só com link de convite de quem já está no ParaLelo.
+            </p>
+          )}
         </div>
 
         {Object.keys(erros).length > 0 && (

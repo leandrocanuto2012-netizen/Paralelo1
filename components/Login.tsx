@@ -18,19 +18,23 @@ interface Props {
   onCriarConta: (usuario: string, senha: string, confirmar: string) => Promise<string | null>;
   onEntrarWhatsApp: () => void;
   onEntrarDireto: () => void;
-  // Convite por link: criar conta nova só com um link válido, sem
-  // exceção — nem a primeira conta do aparelho. Sem convite o cadastro
-  // é recusado (quem já tem conta/perfil entra normalmente).
+  // Convite por link: conta PESSOAL nova só com link válido. Conta
+  // EMPRESARIAL/clínica abre sem convite (regra do Leandro,
+  // 2026-12-28): empresarialSemConvite = perfil empresarial já
+  // cadastrado neste aparelho, criando o usuário+senha dele;
+  // onCriarEmpresarial leva ao cadastro empresarial completo.
   convite: ConviteLink | null;
+  empresarialSemConvite?: boolean;
+  onCriarEmpresarial?: () => void;
   conviteEstado: EstadoConvite;
   // As contas chegam depois de hidratar: antes disso contas é [] e a aba
   // inicial nasceria sempre 'criar'. Com esta flag a aba se corrige.
   contasProntas: boolean;
 }
 
-export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas }: Props) {
+export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas, empresarialSemConvite, onCriarEmpresarial }: Props) {
   const [modo, setModo] = useState<'entrar' | 'criar'>(() =>
-    abaInicialLogin({ convite: Boolean(convite), contasProntas: false, totalContas: contas.length }),
+    abaInicialLogin({ convite: Boolean(convite), contasProntas: false, totalContas: contas.length, empresarial: empresarialSemConvite }),
   );
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState('');
@@ -45,8 +49,8 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   // sempre 'criar' com o botão travado. A escolha manual do usuário
   // não é refeita (o efeito só roda quando as dependências mudam).
   useEffect(() => {
-    setModo(abaInicialLogin({ convite: Boolean(convite), contasProntas, totalContas: contas.length }));
-  }, [contasProntas, convite, contas.length]);
+    setModo(abaInicialLogin({ convite: Boolean(convite), contasProntas, totalContas: contas.length, empresarial: empresarialSemConvite }));
+  }, [contasProntas, convite, contas.length, empresarialSemConvite]);
 
   // Acessibilidade automática desde a entrada: voz + Libras + descrição.
   // Só depois do termo: enquanto o termo está na tela, é ele que se anuncia.
@@ -75,9 +79,9 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   };
 
   const criar = async () => {
-    // Sem convite válido não abre conta, nem a primeira do aparelho.
-    if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite) })) {
-      setErro('Para criar uma conta, você precisa de um link de convite válido do ParaLelo. Peça um convite para alguém que já está na rede.');
+    // Pessoal sem convite não abre; empresarial/clínica abre sem convite.
+    if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite), empresarial: empresarialSemConvite })) {
+      setErro('Conta pessoal só abre com link de convite válido do ParaLelo. Empresa ou clínica pode criar a conta empresarial sem convite, no botão abaixo.');
       return;
     }
     setCarregando(true);
@@ -119,13 +123,26 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             </div>
           </div>
         )}
-        {modo === 'criar' && !convite && (
+        {modo === 'criar' && !convite && empresarialSemConvite && (
+          <div className="aviso" role="status">
+            <strong>Conta empresarial/clínica: não precisa de convite.</strong>{' '}
+            Crie o usuário e a senha da empresa para entrar.
+          </div>
+        )}
+        {modo === 'criar' && !convite && !empresarialSemConvite && (
           <div className="aviso" role="alert">
-            <strong>Para criar uma conta, você precisa de um link de convite do ParaLelo.</strong>
+            <strong>Conta pessoal só abre com link de convite do ParaLelo.</strong>{' '}
+            <strong>Empresa ou clínica não precisa de convite</strong> — crie a conta empresarial
+            com o cadastro completo e exigente.
             {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
             {' '}Quem já tem conta entra normalmente na aba Entrar.
+            {onCriarEmpresarial && (
+              <button type="button" className="btn grande" style={{ marginTop: 12 }} onClick={onCriarEmpresarial}>
+                🏥 Criar conta empresarial / clínica — sem convite
+              </button>
+            )}
           </div>
         )}
 
@@ -188,7 +205,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {carregando ? 'Entrando…' : 'Entrar'}
           </button>
         ) : (
-          <button type="button" className="btn grande" onClick={criar} disabled={carregando || !podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite) })}>
+          <button type="button" className="btn grande" onClick={criar} disabled={carregando || !podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite), empresarial: empresarialSemConvite })}>
             {carregando ? 'Criando…' : 'Criar usuário e senha'}
           </button>
         )}

@@ -175,15 +175,19 @@ export function precisaTrocarSenhaAdmin(conta: ContaAdmin, agora = Date.now()): 
 }
 
 // ---------- Regras da tela de login (erro de logon, 2026-12-07) ----------
-// Criar conta exige convite válido, SEM exceção (regra do Leandro,
-// 2026-12-28: "sem convite não abre conta"). Antes a primeira conta do
-// aparelho abria sem convite — qualquer aparelho novo entrava. Quem já
-// tem perfil/conta neste aparelho entra normalmente; conta NOVA (pessoal,
-// empresarial ou usuário+senha) só com link de convite válido. Quem já
-// está dentro gera o convite no Passaporte para quem vai entrar.
-export function podeCriarContaAgora(input: { totalContas: number; conviteValido: boolean }): boolean {
+// Criar conta: pessoal exige convite válido; EMPRESARIAL/clínica abre
+// SEM convite (regra do Leandro, 2026-12-28: "precisa ter opção
+// empresarial, não precisa de convite") — o cadastro empresarial
+// completo e exigente (CNPJ com dígito, razão social, responsável,
+// registro em saúde) é a trava dela. Pessoal sem convite não abre, nem
+// a primeira conta do aparelho. Quem já tem perfil/conta entra normal.
+export function podeCriarContaAgora(input: {
+  totalContas: number;
+  conviteValido: boolean;
+  empresarial?: boolean;
+}): boolean {
   void input.totalContas;
-  return input.conviteValido;
+  return input.conviteValido || Boolean(input.empresarial);
 }
 
 // Aba inicial da tela de login. Antes, a aba nascia de `contas` no
@@ -197,8 +201,9 @@ export function abaInicialLogin(input: {
   convite: boolean;
   contasProntas: boolean;
   totalContas: number;
+  empresarial?: boolean;
 }): 'entrar' | 'criar' {
   void input.contasProntas;
   void input.totalContas;
-  return input.convite ? 'criar' : 'entrar';
+  return input.convite || input.empresarial ? 'criar' : 'entrar';
 }
