@@ -1581,3 +1581,39 @@ body.alto-contraste .tela-extra-topo { background: #000; color: #fff; }
 body.alto-contraste .tela-extra-fechar { background: #fff; color: #000; border: 2px solid #000; }
 body.alto-contraste .ferramenta-extra-palco { background: #000; color: #fff; border: 2px solid #000; }
 body.alto-contraste .ferramenta-extra-resposta { color: #000; }
+
+/* App instalável (PWA): convite de instalação/atualização acima da barra inferior. */
+.instalar-app {
+  position: fixed; left: 14px; right: 14px; bottom: calc(96px + env(safe-area-inset-bottom));
+  z-index: 60; display: flex; align-items: center; gap: 12px;
+  max-width: 620px; margin: 0 auto; padding: 12px 14px;
+  border: 1px solid rgba(18,140,126,.28); border-radius: 20px;
+  background: linear-gradient(160deg, rgba(255,255,255,.97), rgba(238,250,242,.97));
+  box-shadow: 0 18px 44px rgba(4,63,56,.22); color: #043f38;
+}
+.instalar-app img { width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto; }
+.instalar-app-texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.instalar-app-texto strong { font-size: 1rem; }
+.instalar-app-texto span { font-size: .92rem; line-height: 1.35; }
+.instalar-app-botao {
+  min-height: 52px; border: 0; border-radius: 999px; padding: 12px 18px;
+  background: linear-gradient(135deg, #3be37f, #25d366, #19bd5b);
+  color: #043f38; font: inherit; font-weight: 800; cursor: pointer; flex: 0 0 auto;
+}
+.instalar-app-fechar {
+  width: 48px; height: 48px; border: 1px solid rgba(18,140,126,.35); border-radius: 999px;
+  background: #fff; color: #075e54; font: inherit; font-weight: 800; cursor: pointer; flex: 0 0 auto;
+}
+.instalar-app-botao:focus-visible, .instalar-app-fechar:focus-visible {
+  outline: 3px solid #075e54; outline-offset: 2px;
+}
+@media (min-width: 861px) {
+  .instalar-app { left: auto; right: 22px; bottom: 22px; margin: 0; }
+}
+@media (max-width: 520px) {
+  .instalar-app { align-items: flex-start; }
+  .instalar-app-botao { padding: 12px 14px; }
+}
+body.alto-contraste .instalar-app { background: #fff; border: 2px solid #000; box-shadow: none; color: #000; }
+body.alto-contraste .instalar-app-botao { background: #000; color: #fff; }
+body.alto-contraste .instalar-app-fechar { border: 2px solid #000; color: #000; }
