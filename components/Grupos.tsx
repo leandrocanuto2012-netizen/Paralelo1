@@ -12,6 +12,7 @@ import { CORES_POST, REACOES } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 import IconeRede from './IconeRede';
+import LiveTransmissao from './LiveTransmissao';
 
 interface Props {
   tipo: TipoGrupo;
@@ -97,12 +98,12 @@ export default function Grupos({
   const [liveTitulo, setLiveTitulo] = useState('');
   const [liveDescricao, setLiveDescricao] = useState('');
   const [chatTexto, setChatTexto] = useState('');
-  const [cameraLigada, setCameraLigada] = useState(false);
+  // Assistir live de outro aparelho pelo código que quem transmite passa.
+  const [codigoAssistir, setCodigoAssistir] = useState('');
+  const [assistindoCodigo, setAssistindoCodigo] = useState<string | null>(null);
   // Erro da live fica junto do botão da live (não no topo da tela,
   // onde no celular parecia que o botão não fez nada).
   const [erroLive, setErroLive] = useState<{ grupoId: string; msg: string } | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
   const abertoRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<HTMLDivElement | null>(null);
   const liveTituloRef = useRef<HTMLInputElement | null>(null);
@@ -251,26 +252,6 @@ export default function Grupos({
     void falar('Live aberta no canal! Chat e presença funcionando.', config);
   };
 
-  // Prévia da câmera NESTE aparelho (não transmite): serve para testar
-  // enquadramento enquanto o serviço de transmissão não é conectado.
-  const testarCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
-      setCameraLigada(true);
-      setErro(null);
-    } catch {
-      setErro('Não consegui abrir a câmera neste aparelho. Verifique a permissão da câmera.');
-    }
-  };
-  const desligarCamera = () => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCameraLigada(false);
-  };
-
   return (
     <div>
       <div className="card">
@@ -289,6 +270,63 @@ export default function Grupos({
         >
           Ouvir esta tela
         </button>
+
+        {canal && (
+          <div className="card" style={{ marginBottom: 16 }}>
+            <h3 style={{ margin: '4px 0 10px' }}>🔴 Assistir live com código</h3>
+            <p className="card-sub">
+              Recebeu o código de uma live de um canal? Digite aqui para assistir o vídeo ao vivo
+              neste aparelho, mesmo sem o canal guardado aqui.
+            </p>
+            <div className="campo">
+              <label htmlFor="live-codigo-assistir">Código da live</label>
+              <input
+                id="live-codigo-assistir"
+                type="text"
+                value={codigoAssistir}
+                onChange={(e) => setCodigoAssistir(e.target.value)}
+                placeholder="Ex.: a1b2c3d4e5"
+                autoComplete="off"
+              />
+            </div>
+            {assistindoCodigo ? (
+              <>
+                <LiveTransmissao
+                  key={assistindoCodigo}
+                  codigo={assistindoCodigo}
+                  podeTransmitir={false}
+                  nome={dono}
+                  onFalar={(t) => void falar(t, config)}
+                />
+                <button
+                  type="button"
+                  className="btn secundario"
+                  style={{ marginTop: 8 }}
+                  onClick={() => setAssistindoCodigo(null)}
+                >
+                  Fechar live do código
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: 56 }}
+                onClick={() => {
+                  const codigo = codigoAssistir.toLowerCase().replace(/[^a-z0-9]/g, '');
+                  if (codigo.length < 6) {
+                    setErro('Confira o código da live: ele tem letras e números, sem espaço.');
+                    return;
+                  }
+                  setErro(null);
+                  setAssistindoCodigo(codigo);
+                }}
+              >
+                ▶ Entrar na live pelo código
+              </button>
+            )}
+          </div>
+        )}
 
         <h3 style={{ margin: '4px 0 10px' }}>Criar {canal ? 'um canal' : 'uma comunidade'}</h3>
         <div className="campo">
@@ -442,9 +480,9 @@ export default function Grupos({
                     está online, conversam no chat e reagem com Amei, Curti e Boa ideia.
                   </p>
                   <div className="aviso" role="note">
-                    Atenção: a transmissão de vídeo ao vivo para todos ainda depende de conectar um
-                    serviço de transmissão. A tela, o chat, a presença e as reações já funcionam;
-                    o vídeo ainda não está sendo transmitido para os assinantes.
+                    Transmissão de vídeo conectada: depois de iniciar a live, toque em
+                    “Transmitir vídeo ao vivo” para abrir câmera e microfone. Os assinantes
+                    assistem aqui no canal ou de outro aparelho com o código da live.
                   </div>
                   <div className="campo">
                     <label htmlFor="live-titulo">Título da live (opcional — vazio abre com “Live no canal {aberto.nome}”)</label>
@@ -474,29 +512,20 @@ export default function Grupos({
                     🔴 AO VIVO — {aberto.live.titulo}
                   </p>
                   {aberto.live.descricao && <p className="card-sub">{aberto.live.descricao}</p>}
-                  <div className="aviso" role="note">
-                    Chat, presença e reações funcionando. A transmissão de vídeo para todos ainda
-                    depende de conectar um serviço de transmissão — por enquanto, o vídeo não está
-                    chegando aos assinantes.
-                  </div>
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    style={{ width: '100%', maxWidth: 560, borderRadius: 12, background: '#000', display: cameraLigada ? 'block' : 'none' }}
-                    aria-label="Prévia da sua câmera neste aparelho"
+                  <LiveTransmissao
+                    key={aberto.live.id}
+                    codigo={aberto.live.id}
+                    podeTransmitir={
+                      aberto.dono === dono ||
+                      aberto.membros.some(
+                        (m) => m.nome === dono && m.status === 'ativo' && (m.papel === 'dono' || m.papel === 'admin'),
+                      )
+                    }
+                    nome={dono}
+                    tituloLive={aberto.live.titulo}
+                    onFalar={(t) => void falar(t, config)}
                   />
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '10px 0' }}>
-                    {!cameraLigada ? (
-                      <button type="button" className="btn secundario" onClick={() => void testarCamera()}>
-                        Testar câmera neste aparelho
-                      </button>
-                    ) : (
-                      <button type="button" className="btn secundario" onClick={desligarCamera}>
-                        Desligar câmera
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="btn secundario"
@@ -602,7 +631,6 @@ export default function Grupos({
                       className="btn"
                       style={{ minHeight: 56, flex: '1 1 200px' }}
                       onClick={() => {
-                        desligarCamera();
                         const msg = onEncerrarLive(aberto.id, true);
                         if (msg) setErroLive({ grupoId: aberto.id, msg });
                         else void falar('Live encerrada e salva no canal.', config);
@@ -615,7 +643,6 @@ export default function Grupos({
                       className="btn perigo"
                       style={{ minHeight: 56, flex: '1 1 200px' }}
                       onClick={() => {
-                        desligarCamera();
                         const msg = onEncerrarLive(aberto.id, false);
                         if (msg) setErroLive({ grupoId: aberto.id, msg });
                         else void falar('Live encerrada e descartada.', config);

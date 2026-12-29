@@ -36,6 +36,7 @@ const supabase = require('/tmp/paralelo-test/supabase.js');
 const voz = require('/tmp/paralelo-test/voz.js');
 const conviteServidor = require('/tmp/paralelo-test/convite-servidor.js');
 const convitesCliente = require('/tmp/paralelo-test/convites-cliente.js');
+const liveTransmissao = require('/tmp/paralelo-test/live-transmissao.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -413,6 +414,30 @@ test('grupos: criar comunidade/canal, convidar, confirmar, excluir membro e publ
   grupos = store.excluirGrupo(grupos, canal.id);
   eq(grupos.length, 1);
   joga(() => store.excluirGrupo(grupos, 'inexistente'));
+});
+
+// ---------- Transmissão de vídeo da live do canal ----------
+test('live transmissão: código normaliza, tópico e sinal válido', () => {
+  eq(liveTransmissao.normalizarCodigoLive(' A1-B2 c3 '), 'a1b2c3');
+  eq(liveTransmissao.codigoLiveValido('a1b2c3'), true);
+  eq(liveTransmissao.codigoLiveValido('abc'), false);
+  eq(liveTransmissao.codigoLiveValido(''), false);
+  eq(liveTransmissao.topicoLive('A1B2C3'), 'realtime:paralelo-live-a1b2c3');
+  eq(liveTransmissao.LIMITE_ESPECTADORES_LIVE, 12);
+  eq(liveTransmissao.sinalValido({ tipo: 'quero-assistir', de: 'x1', nome: 'João' }), true);
+  eq(liveTransmissao.sinalValido({ tipo: 'oferta', de: 'h1', para: 'x1', sdp: 'v=0' }), true);
+  eq(liveTransmissao.sinalValido({ tipo: 'oferta', de: 'h1', para: 'x1', sdp: '' }), false);
+  eq(liveTransmissao.sinalValido({ tipo: 'candidato', de: 'h1', para: 'x1', candidato: { candidate: 'a' } }), true);
+  eq(liveTransmissao.sinalValido({ tipo: 'live-encerrada', de: 'h1' }), true);
+  eq(liveTransmissao.sinalValido({ tipo: 'desconhecido', de: 'h1' }), false);
+  eq(liveTransmissao.sinalValido(null), false);
+  eq(liveTransmissao.sinalValido({ tipo: 'quero-assistir', nome: 'Sem id' }), false);
+  const url = liveTransmissao.urlRealtime({ url: 'https://projeto.supabase.co', chave: 'chave publica' });
+  eq(url.startsWith('wss://projeto.supabase.co/realtime/v1/websocket?apikey='), true);
+  eq(url.includes('chave%20publica'), true);
+  const ice = liveTransmissao.servidoresIce();
+  eq(ice.length >= 1, true);
+  eq(String(ice[0].urls).includes('stun:'), true);
 });
 
 // ---------- Convênios e Parceiros ----------

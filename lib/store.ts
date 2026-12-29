@@ -730,9 +730,9 @@ export function excluirGrupo(grupos: GrupoParaLelo[], grupoId: string): GrupoPar
 
 // ---------- Live dentro do Canal ----------
 // Só no canal, iniciada pelo dono/admin. Chat, presença e reações
-// funcionam na estrutura atual (neste aparelho). A transmissão de
-// vídeo ao vivo para todos depende de serviço externo ainda não
-// conectado — a tela avisa, sem fingir transmissão.
+// ficam neste aparelho; o vídeo ao vivo é transmitido de verdade
+// (WebRTC + sinalização Supabase Realtime, lib/live-transmissao.ts)
+// usando o id desta live como código para assistir de outro aparelho.
 export function iniciarLiveCanal(
   grupos: GrupoParaLelo[],
   grupoId: string,

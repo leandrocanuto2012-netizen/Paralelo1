@@ -1479,3 +1479,30 @@ body.alto-contraste .paralook-fechar { background: #fff; color: #000; border: 2p
 @media (max-width: 480px) {
   .acao-btn { flex-basis: 118px; padding: 10px 6px; gap: 5px; }
 }
+
+/* ---------- transmissão de vídeo da live do canal ----------
+   Vídeo ao vivo (WebRTC) dentro do painel da live: largura inteira
+   do painel, sem corte, teto de altura para não empurrar o chat
+   para fora da tela no celular. Alto contraste: borda visível. */
+.live-transmissao { margin: 10px 0; }
+.live-transmissao-video {
+  width: 100%;
+  max-width: 640px;
+  max-height: 60dvh;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #000;
+  border-radius: 16px;
+}
+.live-codigo {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #cfe8d8);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .live-transmissao-video { max-height: 48dvh; border-radius: 12px; }
+}
+body.alto-contraste .live-transmissao-video { border: 2px solid #000; }
+body.alto-contraste .live-codigo { border: 2px solid #000; background: #fff; }
