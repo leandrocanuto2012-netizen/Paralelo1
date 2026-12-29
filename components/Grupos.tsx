@@ -287,7 +287,7 @@ export default function Grupos({
         </button>
 
         <h3 style={{ margin: '24px 0 6px' }}>
-          {canal ? 'Meus canais' : 'Minhas comunidades'} ({meus.length})
+          {`${canal ? 'Canais que você criou' : 'Comunidades que você criou'} (${meus.length})`}
         </h3>
         {meus.length === 0 && (
           <div className="vazio">

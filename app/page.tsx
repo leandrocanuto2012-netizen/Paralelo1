@@ -1607,8 +1607,21 @@ function App() {
 
   const irParaAba = useCallback((nova: Aba) => {
     setAba(nova);
+    // Recarregar a página volta para esta aba (sessionStorage: só nesta
+    // sessão do navegador; abertura nova continua no Metaverso).
+    try { sessionStorage.setItem('paralelo-ultima-aba', nova); } catch { /* sem storage, segue */ }
     const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({ top: 0, behavior: reduzMovimento ? 'auto' : 'smooth' });
+  }, []);
+
+  // Recarregou a página já dentro do app: volta à última aba da sessão.
+  useEffect(() => {
+    if (abaParam) return;
+    try {
+      const salva = sessionStorage.getItem('paralelo-ultima-aba') as Aba | null;
+      if (salva && ABAS_VALIDAS.has(salva) && salva !== 'admin') setAba(salva);
+    } catch { /* sem storage, abre no Metaverso */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Celular: o menu inferior rola na horizontal — a aba ativa tem que
