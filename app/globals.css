@@ -1448,24 +1448,34 @@ body.alto-contraste .paralook-topo { background: #000; color: #fff; }
 body.alto-contraste .paralook-fechar { background: #fff; color: #000; border: 2px solid #000; }
 
 /* ---------- nome da rede dentro da margem (Telegram e demais) ----------
-   Pedido do Leandro 28/12 noite: o nome do Telegram saía da margem.
-   Causa: a fileira de ações do post forçava os 9 botões numa linha só
-   em colunas iguais; ícone + "Telegram" (e WhatsApp/Facebook) não
-   cabiam na coluna e o nome vazava do botão e do painel. Agora as
-   ações quebram em linhas com coluna mínima que comporta ícone +
-   nome inteiro, todos do mesmo tamanho, sem sair da margem. */
+   Print do Leandro 28/12 23:25: "Telegram" vazando para fora do
+   painel do post e "Comentar (0)" quebrando, com todas as ações
+   espremidas numa linha só. Correção reforçada: a fileira de ações
+   é flex que QUEBRA em linhas dentro da largura do painel; cada
+   botão tem base mínima que comporta ícone + nome inteiro sem
+   quebrar a palavra (nowrap) e nunca passa da margem — se não
+   couber na linha, desce para a linha de baixo. */
+.post-card { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .post-acoes {
+  display: flex;
+  flex-wrap: wrap;
   grid-auto-flow: row;
-  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  gap: 8px;
 }
 .acao-btn {
+  flex: 1 1 118px;
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: break-word;
-  hyphens: auto;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.acao-btn .icone-rede { width: 22px; height: 22px; }
+.acao-btn .icone-rede { width: 22px; height: 22px; flex: 0 0 auto; }
 @media (max-width: 480px) {
-  .post-acoes { grid-template-columns: repeat(2, 1fr); }
-  .acao-btn { padding: 10px 6px; gap: 5px; }
+  .acao-btn { flex-basis: 118px; padding: 10px 6px; gap: 5px; }
 }
