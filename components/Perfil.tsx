@@ -764,9 +764,8 @@ export default function Perfil({
         </div>
         {!adminAutenticado && (
           <p className="card-sub" style={{ marginTop: 8 }}>
-            {adminContaExiste
-              ? 'A área do administrador é só do Leandro — entre com o usuário e a senha do admin.'
-              : 'A área do administrador é só do Leandro — no primeiro acesso, é aqui que ele cria o acesso.'}
+            A área do administrador é só do Leandro — entra com o e-mail e a senha da conta do banco,
+            e só abre para quem o banco reconhece como administrador.
           </p>
         )}
       </div>

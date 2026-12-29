@@ -541,6 +541,74 @@ create policy whatsapp_editar_propria on public.whatsapp_connections
 create policy whatsapp_excluir_propria on public.whatsapp_connections
   for delete to authenticated using ((select auth.uid()) = user_id);
 
+
+-- ---------------------------------------------------------------------
+-- 7b. Filas do Admin no banco (nada local): denúncias, alertas,
+--     bloqueios e acessos. Denúncia/alerta: qualquer logado cria;
+--     ler/resolver/marcar/bloquear: só o administrador (is_admin).
+--     Acessos: logado registra o próprio; só admin lê a lista.
+-- ---------------------------------------------------------------------
+create table if not exists public.denuncias (
+  id text primary key,
+  autor_id uuid references public.profiles(id) on delete set null,
+  alvo_tipo text not null,
+  alvo_id text not null,
+  alvo_texto text not null default '',
+  motivo text not null,
+  detalhe text,
+  status text not null default 'pendente'
+    check (status in ('pendente','resolvida-manter','resolvida-apagar','resolvida-bloquear')),
+  resolvida_em timestamptz,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.alertas_admin (
+  id text primary key,
+  tipo text not null,
+  texto text not null,
+  lido boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.bloqueios (
+  usuario text primary key,
+  motivo text not null default '',
+  created_at timestamptz not null default now()
+);
+create table if not exists public.acessos (
+  id uuid primary key default gen_random_uuid(),
+  usuario text not null,
+  acao text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.denuncias enable row level security;
+alter table public.alertas_admin enable row level security;
+alter table public.bloqueios enable row level security;
+alter table public.acessos enable row level security;
+
+drop policy if exists denuncias_criar_logado on public.denuncias;
+create policy denuncias_criar_logado on public.denuncias
+  for insert to authenticated with check ((select auth.uid()) = autor_id);
+drop policy if exists denuncias_admin on public.denuncias;
+create policy denuncias_admin on public.denuncias
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists alertas_criar_logado on public.alertas_admin;
+create policy alertas_criar_logado on public.alertas_admin
+  for insert to authenticated with check (true);
+drop policy if exists alertas_admin on public.alertas_admin;
+create policy alertas_admin on public.alertas_admin
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists bloqueios_admin on public.bloqueios;
+create policy bloqueios_admin on public.bloqueios
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists bloqueios_leitura_logado on public.bloqueios;
+create policy bloqueios_leitura_logado on public.bloqueios
+  for select to authenticated using (true);
+drop policy if exists acessos_criar_logado on public.acessos;
+create policy acessos_criar_logado on public.acessos
+  for insert to authenticated with check (true);
+drop policy if exists acessos_admin on public.acessos;
+create policy acessos_admin on public.acessos
+  for select to authenticated using (public.is_admin());
+
 -- ---------------------------------------------------------------------
 -- 8. Grants: anon/public sem nada; authenticated com CRUD (quem
 --    filtra linha a linha é o RLS acima); service_role total
@@ -551,28 +619,32 @@ revoke all on table
   public.profiles, public.posts, public.post_reactions, public.comments,
   public.momentos, public.communities, public.memberships,
   public.forum_topics, public.forum_replies, public.service_links,
-  public.whatsapp_connections
+  public.whatsapp_connections, public.denuncias, public.alertas_admin,
+  public.bloqueios, public.acessos
 from anon, public;
 
 revoke all on table
   public.profiles, public.posts, public.post_reactions, public.comments,
   public.momentos, public.communities, public.memberships,
   public.forum_topics, public.forum_replies, public.service_links,
-  public.whatsapp_connections
+  public.whatsapp_connections, public.denuncias, public.alertas_admin,
+  public.bloqueios, public.acessos
 from authenticated;
 
 grant select, insert, update, delete on table
   public.profiles, public.posts, public.post_reactions, public.comments,
   public.momentos, public.communities, public.memberships,
   public.forum_topics, public.forum_replies, public.service_links,
-  public.whatsapp_connections
+  public.whatsapp_connections, public.denuncias, public.alertas_admin,
+  public.bloqueios, public.acessos
 to authenticated;
 
 grant all on table
   public.profiles, public.posts, public.post_reactions, public.comments,
   public.momentos, public.communities, public.memberships,
   public.forum_topics, public.forum_replies, public.service_links,
-  public.whatsapp_connections
+  public.whatsapp_connections, public.denuncias, public.alertas_admin,
+  public.bloqueios, public.acessos
 to service_role;
 
 grant usage on schema public to authenticated, service_role;
@@ -613,7 +685,7 @@ from public.profiles p
 where not exists (select 1 from auth.users u where u.id = p.id)
 order by p.created_at;
 
--- Detalhe 2: políticas vigentes — esperado: 44 linhas, todas com
+-- Detalhe 2: políticas vigentes — esperado: 53 linhas, todas com
 -- roles = {authenticated}, nenhuma leitura "true" em service_links/
 -- whatsapp_connections, nenhuma política para anon/public.
 select tablename, policyname, roles, cmd, qual, with_check
@@ -623,7 +695,7 @@ order by tablename, cmd, policyname;
 
 -- Detalhe 3: grants de anon/authenticated — esperado: NENHUMA linha
 -- com grantee = 'anon' (nem 'PUBLIC'); authenticated com
--- SELECT/INSERT/UPDATE/DELETE nas 11 tabelas.
+-- SELECT/INSERT/UPDATE/DELETE nas tabelas.
 select table_name, grantee, privilege_type
 from information_schema.role_table_grants
 where table_schema = 'public'
@@ -631,8 +703,8 @@ where table_schema = 'public'
 order by table_name, grantee, privilege_type;
 
 -- Resumo (última consulta = o que o SQL Editor mostra):
---   tabelas_com_rls .......... esperado 11
---   politicas ................ esperado 44, todas authenticated
+--   tabelas_com_rls .......... esperado 16 (11 + admins + 4 filas do Admin)
+--   politicas ................ esperado 53, todas authenticated
 --   grants_anon .............. esperado 0
 --   perfis_orfaos ............ esperado 0 (se > 0, ver Detalhe 1)
 --   fk_profiles_validada ..... esperado true
@@ -642,7 +714,8 @@ select
     where n.nspname = 'public' and c.relrowsecurity
       and c.relname in ('profiles','posts','post_reactions','comments',
         'momentos','communities','memberships','forum_topics',
-        'forum_replies','service_links','whatsapp_connections')
+        'forum_replies','service_links','whatsapp_connections',
+        'admins','denuncias','alertas_admin','bloqueios','acessos')
   ) as tabelas_com_rls,
   (select count(*) from pg_policies where schemaname = 'public') as politicas,
   (select count(*) from pg_policies

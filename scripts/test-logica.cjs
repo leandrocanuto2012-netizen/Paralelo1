@@ -622,30 +622,10 @@ test('senha: trocar exige a senha atual correta e a confirmação', async () => 
   const login = await auth.verificarLogin(contas, 'leandro', 'nova123');
   ok(login, 'login funciona com a senha nova');
 });
-test('admin: sem conta criada não abre; criar + login exigem a senha criada por ele', async () => {
-  const nada = await auth.verificarContaAdmin(null, 'admin', 'qualquer');
-  eq(nada, null);
-  const conta = await auth.criarContaAdmin(null, { usuario: 'leandro-admin', senha: 'segredo123', confirmar: 'segredo123' });
-  ok(conta.senhaHash && conta.senhaHash !== 'segredo123', 'guarda só o hash, nunca a senha');
-  const errado = await auth.verificarContaAdmin(conta, 'leandro-admin', 'errada');
-  eq(errado, null);
-  const certo = await auth.verificarContaAdmin(conta, 'leandro-admin', 'segredo123');
-  ok(certo, 'login do admin aceita a senha criada');
-  const segunda = await auth.criarContaAdmin(conta, { usuario: 'outro', senha: 'x', confirmar: 'x' }).then(() => 'não errou', (e) => e.message);
-  ok(segunda.includes('já existe'), 'segunda conta do admin é rejeitada');
-});
-test('admin: lembrete mensal (30 dias sem trocar pede troca)', () => {
-  const antiga = { usuario: 'a', senhaHash: 'h', sal: 's', criadoEm: 1, senhaAlteradaEm: Date.now() - 31 * 24 * 3600 * 1000 };
-  ok(auth.precisaTrocarSenhaAdmin(antiga), '31 dias pede troca');
-  const nova = { ...antiga, senhaAlteradaEm: Date.now() };
-  ok(!auth.precisaTrocarSenhaAdmin(nova), 'senha de hoje não pede troca');
-});
-test('admin: trocar senha do admin exige a atual', async () => {
-  const conta = await auth.criarContaAdmin(null, { usuario: 'adm', senha: 'abc123', confirmar: 'abc123' });
-  const msg = await auth.trocarSenhaAdmin(conta, { senhaAtual: 'errada', novaSenha: 'nova123', confirmar: 'nova123' }).then(() => 'não errou', (e) => e.message);
-  ok(msg.includes('incorreta'), 'senha atual errada é rejeitada');
-  const trocada = await auth.trocarSenhaAdmin(conta, { senhaAtual: 'abc123', novaSenha: 'nova123', confirmar: 'nova123' });
-  ok(trocada.senhaAlteradaEm >= conta.senhaAlteradaEm, 'data de troca atualizada');
+test('admin: nada local — sem conta de admin no aparelho, só banco', () => {
+  eq(typeof auth.criarContaAdmin, 'undefined');
+  eq(typeof auth.verificarContaAdmin, 'undefined');
+  eq(typeof auth.trocarSenhaAdmin, 'undefined');
 });
 
 // ---------- Moderação ----------
@@ -940,10 +920,10 @@ test('meeting: lista encontros de amigos (confirmados) e de convites pendentes (
 });
 
 // ---------- v3: Admin só para o admin + abertura + rodapé ----------
-test('admin: aba escondida do usuário convencional, visível para o admin e no primeiro acesso', () => {
+test('admin: aba escondida do usuário convencional, visível só validado no banco ou via Perfil', () => {
   eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: false }), false);
   eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: true, viaPerfil: false }), true);
-  eq(auth.abaAdminVisivel({ contaExiste: false, autenticado: false, viaPerfil: false }), true);
+  eq(auth.abaAdminVisivel({ contaExiste: false, autenticado: false, viaPerfil: false }), false);
   eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: true }), true);
 });
 test('abertura: app abre direto no Metaverso; rodapé presente', () => {

@@ -10,7 +10,6 @@ import type {
   Carimbo,
   Conexoes,
   Conta,
-  ContaAdmin,
   ConvenioParceiro,
   ConviteAmizade,
   ConviteLink,
@@ -137,7 +136,7 @@ import {
   TEXTO_MARCO_USUARIOS,
 } from '../lib/store';
 import type { AreaSaude, EstadoAmizade, EstadoConvite, PontuacaoConvidador } from '../lib/store';
-import { abaAdminVisivel, criarConta, criarContaAdmin, podeCriarContaAgora, trocarSenha, trocarSenhaAdmin, verificarContaAdmin, verificarLogin } from '../lib/auth';
+import { abaAdminVisivel, criarConta, podeCriarContaAgora, trocarSenha, verificarLogin } from '../lib/auth';
 import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../lib/voz';
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
@@ -164,13 +163,24 @@ import {
 import { ativarLibras, desativarLibras } from '../lib/libras';
 import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
 import {
+  bloquearUsuarioBanco,
   buscarPostsBanco,
   buscarValidacaoEmpresaBanco,
+  desbloquearUsuarioBanco,
+  entrarAdminBanco,
   listarEmpresasBanco,
+  listarFilasAdminBanco,
+  marcarAlertasLidosBanco,
   publicarMomentoBanco,
   publicarPostBanco,
+  registrarAcessoBanco,
+  registrarAlertaBanco,
+  registrarDenunciaBanco,
+  resolverDenunciaBanco,
   resolverValidacaoEmpresaBanco,
   sincronizarPerfilBanco,
+  trocarSenhaAdminBanco,
+  verificarAdminBanco,
 } from '../lib/banco';
 import type { EmpresaBanco } from '../lib/banco';
 import {
@@ -432,7 +442,7 @@ function App() {
   const [alertasAdmin, setAlertasAdmin] = useState<AlertaAdmin[]>([]);
   const [acessos, setAcessos] = useState<RegistroAcesso[]>([]);
   const [bloqueados, setBloqueados] = useState<UsuarioBloqueado[]>([]);
-  const [adminConta, setAdminConta] = useState<ContaAdmin | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [adminAutenticado, setAdminAutenticado] = useState(false);
   const [ultimoBloqueio, setUltimoBloqueio] = useState<string | null>(null);
   const [marcos, setMarcos] = useState<MarcoUsuarios[]>([]);
@@ -528,7 +538,6 @@ function App() {
     setAlertasAdmin(lerJson<AlertaAdmin[]>(CHAVES.alertasAdmin, []));
     setAcessos(lerJson<RegistroAcesso[]>(CHAVES.acessos, []));
     setBloqueados(lerJson<UsuarioBloqueado[]>(CHAVES.bloqueados, []));
-    setAdminConta(lerJson<ContaAdmin | null>(CHAVES.admin, null));
     setMarcos(lerJson<MarcoUsuarios[]>(CHAVES.marcos, []));
     setDescricaoAcessibilidade(lerJson<DescricaoAcessibilidade>(CHAVES.descricaoAcessibilidade, descricaoAcessibilidadePadrao()));
     setLaudo(lerJson<Laudo | null>(CHAVES.laudo, null));
@@ -609,9 +618,9 @@ function App() {
     };
   }, [conviteToken]);
 
-  // Admin: a aba só aparece para o admin (ou para criar o acesso no
-  // primeiro acesso, ou pela entrada discreta no Perfil).
-  const adminVisivel = abaAdminVisivel({ contaExiste: Boolean(adminConta), autenticado: adminAutenticado, viaPerfil: adminViaPerfil });
+  // Admin validado no banco: a aba só aparece para quem o banco
+  // reconheceu como administrador, ou pela entrada discreta no Perfil.
+  const adminVisivel = abaAdminVisivel({ contaExiste: true, autenticado: adminAutenticado, viaPerfil: adminViaPerfil });
   const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
@@ -705,6 +714,7 @@ function App() {
       const novos = registrarAcesso(acessos, usuario, acao);
       setAcessos(novos);
       persistir(CHAVES.acessos, novos);
+      void registrarAcessoBanco(usuario, acao).catch(() => undefined);
       const usuariosUnicos = [...new Set(novos.map((a) => a.usuario))];
       const lista = novosMarcos(usuariosUnicos.length, marcos);
       if (lista.length > 0) {
@@ -1838,6 +1848,11 @@ function App() {
         );
         setAlertasAdmin(novosAlertas);
         persistir(CHAVES.alertasAdmin, novosAlertas);
+        // Banco real: denúncia e alerta gravam no Supabase (fila do
+        // Admin em qualquer aparelho). Sem login no banco, fica o
+        // registro deste aparelho e nada é fingido.
+        void registrarDenunciaBanco(novas[0]).catch(() => undefined);
+        void registrarAlertaBanco(novosAlertas[0]).catch(() => undefined);
       } catch {
         // Denúncia inválida: o componente mostra o erro; aqui não quebra.
       }
@@ -1853,6 +1868,7 @@ function App() {
         const novas = resolverDenuncia(denuncias, id, resolucao);
         setDenuncias(novas);
         persistir(CHAVES.denuncias, novas);
+        void resolverDenunciaBanco(id, resolucao).catch(() => undefined);
         if (resolucao === 'apagar') {
           if (denuncia.alvoTipo === 'post') {
             const novosPosts = excluirPost(posts, denuncia.alvoId);
@@ -1924,6 +1940,7 @@ function App() {
         const novos = bloquearUsuario(bloqueados, usuario, motivo);
         setBloqueados(novos);
         persistir(CHAVES.bloqueados, novos);
+        void bloquearUsuarioBanco(usuario.trim(), motivo).catch(() => undefined);
         setUltimoBloqueio(usuario.trim());
         return null;
       } catch (e) {
@@ -1938,6 +1955,7 @@ function App() {
       const novos = desbloquearUsuario(bloqueados, usuario);
       setBloqueados(novos);
       persistir(CHAVES.bloqueados, novos);
+      void desbloquearUsuarioBanco(usuario.trim()).catch(() => undefined);
       setUltimoBloqueio((u) => (u && u.toLowerCase() === usuario.trim().toLowerCase() ? null : u));
     },
     [bloqueados, persistir],
@@ -1952,6 +1970,7 @@ function App() {
     const novos = marcarAlertasLidos(alertasAdmin);
     setAlertasAdmin(novos);
     persistir(CHAVES.alertasAdmin, novos);
+    void marcarAlertasLidosBanco().catch(() => undefined);
   }, [alertasAdmin, persistir]);
 
   // ---------- Validação de conta empresarial (Admin) ----------
@@ -1964,14 +1983,14 @@ function App() {
         const novo: Perfil = { ...perfil, validacaoEmpresa };
         setPerfil(novo);
         persistir(CHAVES.perfil, novo);
-        registrarAcessoAcao(adminConta?.usuario || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${novo.nome}`);
+        registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${novo.nome}`);
         void sincronizarPerfilBanco(novo).catch(() => undefined);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui registrar a decisão.';
       }
     },
-    [adminAutenticado, perfil, persistir, registrarAcessoAcao, adminConta],
+    [adminAutenticado, perfil, persistir, registrarAcessoAcao, adminEmail],
   );
 
   const atualizarEmpresasBancoAcao = useCallback(async () => {
@@ -1985,12 +2004,12 @@ function App() {
       if (!adminAutenticado) return 'Entre na área Admin para validar a empresa.';
       const r = await resolverValidacaoEmpresaBanco(empresa, decisao, motivo);
       if (r.ok) {
-        registrarAcessoAcao(adminConta?.usuario || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${empresa.nome} no banco`);
+        registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${empresa.nome} no banco`);
         await atualizarEmpresasBancoAcao();
       }
       return r.mensagem;
     },
-    [adminAutenticado, registrarAcessoAcao, adminConta, atualizarEmpresasBancoAcao],
+    [adminAutenticado, registrarAcessoAcao, adminEmail, atualizarEmpresasBancoAcao],
   );
 
   // Tela de aguardando: envia o cadastro para a fila do banco e
@@ -2018,37 +2037,51 @@ function App() {
     }
   }, [perfil, persistir]);
 
-  // ---------- Conta do admin (só o Leandro) ----------
-  const criarContaAdminAcao = useCallback(
-    async (input: { usuario: string; senha: string; confirmar: string }): Promise<string | null> => {
-      // Empresa aguardando validação não cria a conta do admin neste
-      // aparelho: quem valida é o Leandro, não a própria empresa.
-      if (empresaBloqueada)
-        return 'A conta do administrador é só do Leandro. Empresa aguardando validação não cria acesso de admin — aguarde a aprovação.';
-      try {
-        const conta = await criarContaAdmin(adminConta, input);
-        setAdminConta(conta);
-        persistir(CHAVES.admin, conta);
-        setAdminAutenticado(true);
-        registrarAcessoAcao(conta.usuario, 'criou a conta do admin');
-        return null;
-      } catch (e) {
-        return e instanceof Error ? e.message : 'Não consegui criar a conta do admin.';
-      }
-    },
-    [adminConta, persistir, registrarAcessoAcao, empresaBloqueada],
-  );
+  // ---------- Administrador no banco (só o Leandro) ----------
+  // Nada local: entra com e-mail+senha do Supabase e só abre se o
+  // banco reconhecer o usuário na tabela admins (is_admin).
+  const carregarFilasAdminBanco = useCallback(async () => {
+    const filas = await listarFilasAdminBanco();
+    if (!filas.erro) {
+      if (filas.denuncias.length) setDenuncias(filas.denuncias);
+      if (filas.alertas.length) setAlertasAdmin(filas.alertas);
+      if (filas.acessos.length) setAcessos(filas.acessos);
+      if (filas.bloqueados.length) setBloqueados(filas.bloqueados);
+    }
+    await atualizarEmpresasBancoAcao();
+  }, [atualizarEmpresasBancoAcao]);
 
   const loginAdminAcao = useCallback(
-    async (usuario: string, senha: string): Promise<string | null> => {
-      const conta = await verificarContaAdmin(adminConta, usuario, senha);
-      if (!conta) return 'Usuário ou senha do admin incorretos.';
+    async (email: string, senha: string): Promise<string | null> => {
+      if (empresaBloqueada)
+        return 'A área do administrador é só do Leandro. Empresa aguardando validação não entra no Admin — aguarde a aprovação.';
+      const r = await entrarAdminBanco(email, senha);
+      if (!r.admin) return r.erro || 'Não consegui validar o administrador no banco.';
+      setAdminEmail(r.admin.email);
       setAdminAutenticado(true);
-      registrarAcessoAcao(conta.usuario, 'entrou na área Admin');
+      registrarAcessoAcao(r.admin.email, 'entrou na área Admin (validado no banco)');
+      void carregarFilasAdminBanco().catch(() => undefined);
       return null;
     },
-    [adminConta, registrarAcessoAcao],
+    [empresaBloqueada, registrarAcessoAcao, carregarFilasAdminBanco],
   );
+
+  // Sessão do banco já aberta (ex.: entrou em Perfil → Banco): se o
+  // banco reconhecer como administrador, o Admin já abre validado.
+  useEffect(() => {
+    if (!hidratado || adminAutenticado) return;
+    let vivo = true;
+    verificarAdminBanco()
+      .then((r) => {
+        if (vivo && r.admin) {
+          setAdminEmail(r.admin.email);
+          setAdminAutenticado(true);
+          void carregarFilasAdminBanco().catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+    return () => { vivo = false; };
+  }, [hidratado, adminAutenticado, carregarFilasAdminBanco]);
 
   const sairAdminAcao = useCallback(() => {
     setAdminAutenticado(false);
@@ -2057,18 +2090,9 @@ function App() {
   }, []);
 
   const trocarSenhaAdminAcao = useCallback(
-    async (input: { senhaAtual: string; novaSenha: string; confirmar: string }): Promise<string | null> => {
-      if (!adminConta) return 'Não há conta do admin criada.';
-      try {
-        const conta = await trocarSenhaAdmin(adminConta, input);
-        setAdminConta(conta);
-        persistir(CHAVES.admin, conta);
-        return null;
-      } catch (e) {
-        return e instanceof Error ? e.message : 'Não consegui trocar a senha do admin.';
-      }
-    },
-    [adminConta, persistir],
+    async (input: { senhaAtual: string; novaSenha: string; confirmar: string }): Promise<string | null> =>
+      trocarSenhaAdminBanco(input),
+    [],
   );
 
   // ---------- Metaverso e ferramentas de voz ----------
@@ -2419,7 +2443,7 @@ function App() {
             onAnexarLaudo={anexarLaudoAcao}
             carimbos={carimbos}
             pontuacao={pontuacao}
-            adminContaExiste={Boolean(adminConta)}
+            adminContaExiste={true}
             adminAutenticado={adminAutenticado}
             onIrAdmin={irAdminAcao}
           />
@@ -2427,7 +2451,7 @@ function App() {
       case 'admin':
         return (
           <Admin
-            admin={adminConta}
+            adminEmail={adminEmail}
             autenticado={adminAutenticado}
             alertas={alertasAdmin}
             denuncias={denuncias}
@@ -2450,7 +2474,6 @@ function App() {
             erroEmpresasBanco={erroEmpresasBanco}
             onAtualizarEmpresasBanco={() => void atualizarEmpresasBancoAcao()}
             onResolverValidacaoBanco={resolverValidacaoBancoAcao}
-            onCriarAdmin={criarContaAdminAcao}
             onLoginAdmin={loginAdminAcao}
             onSairAdmin={sairAdminAcao}
             onResolver={resolverDenunciaAcao}
@@ -2482,8 +2505,8 @@ function App() {
     cancelarConviteAcao, desfazerAcao, agendarEncontroAcao, cancelarEncontroAcao, editarLugarAmigoAcao,
     editarParentescoAcao, editarLugarFamiliarAcao, navegarRedeAcao,
     salvarPrivacidadeAcao, aplicarModoMestreAcao, sessaoInicio, usuarioLogado, trocarSenhaAcao,
-    adminConta, adminAutenticado, alertasAdmin, denuncias, acessos, bloqueados, ultimoBloqueio,
-    criarContaAdminAcao, loginAdminAcao, sairAdminAcao, resolverDenunciaAcao,
+    adminEmail, adminAutenticado, alertasAdmin, denuncias, acessos, bloqueados, ultimoBloqueio,
+    loginAdminAcao, sairAdminAcao, resolverDenunciaAcao,
     apagarPostAdminAcao, apagarComentarioAdminAcao, removerPessoaAdminAcao,
     bloquearUsuarioAcao, desbloquearUsuarioAcao, desfazerBloqueioAcao,
     marcarAlertasLidosAcao, trocarSenhaAdminAcao,

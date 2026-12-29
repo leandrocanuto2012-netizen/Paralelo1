@@ -2,13 +2,12 @@
 // rede. Sem voz, sem leitura em voz alta, sem animações: só o painel,
 // com monitoramento completo num só lugar — alertas, fila de denúncias,
 // acessos, usuários, posts, comentários, bloqueios, convites e histórico.
-// A conta do admin é criada por ELE no primeiro acesso (sem senha
-// padrão, sem senha no código; guarda só o hash, local).
+// O admin é validado NO BANCO (Supabase Auth + tabela admins do SQL
+// v2): nada de conta local do aparelho. Sem linha em admins, não abre.
 import { useEffect, useState } from 'react';
 import type {
   AlertaAdmin,
   Amigo,
-  ContaAdmin,
   ConviteAmizade,
   Denuncia,
   EventoConvite,
@@ -21,13 +20,12 @@ import type {
 } from '../lib/types';
 import type { NumerosRede, TotaisRede } from '../lib/store';
 import { ROTULOS_MOTIVO_DENUNCIA } from '../lib/types';
-import { precisaTrocarSenhaAdmin } from '../lib/auth';
 import type { Perfil } from '../lib/types';
 import type { EmpresaBanco } from '../lib/banco';
 import { statusValidacaoEmpresa } from '../lib/cadastro';
 
 interface Props {
-  admin: ContaAdmin | null;
+  adminEmail: string | null;
   autenticado: boolean;
   alertas: AlertaAdmin[];
   denuncias: Denuncia[];
@@ -56,8 +54,7 @@ interface Props {
   erroEmpresasBanco: string | null;
   onAtualizarEmpresasBanco: () => void;
   onResolverValidacaoBanco: (empresa: EmpresaBanco, decisao: 'aprovar' | 'rejeitar', motivo: string) => Promise<string>;
-  onCriarAdmin: (input: { usuario: string; senha: string; confirmar: string }) => Promise<string | null>;
-  onLoginAdmin: (usuario: string, senha: string) => Promise<string | null>;
+  onLoginAdmin: (email: string, senha: string) => Promise<string | null>;
   onSairAdmin: () => void;
   onResolver: (id: string, resolucao: 'manter' | 'apagar' | 'bloquear') => void;
   onApagarPost: (postId: string) => void;
@@ -85,7 +82,7 @@ const ROTULO_STATUS_DENUNCIA: Record<Denuncia['status'], string> = {
 
 export default function Admin(props: Props) {
   const {
-    admin,
+    adminEmail,
     autenticado,
     alertas,
     denuncias,
@@ -103,13 +100,10 @@ export default function Admin(props: Props) {
     laudo,
   } = props;
 
-  // Login do admin: o usuário criado NESTE aparelho já vem preenchido
-  // (a conta do admin é local, por aparelho/navegador) — ele só digita
-  // a senha. Sem isso, usuário esquecido/diferente = 'não dá' sem pista.
-  const [usuario, setUsuario] = useState(admin?.usuario ?? '');
+  // Login do admin no banco: e-mail + senha da conta do Supabase.
+  const [usuario, setUsuario] = useState(adminEmail ?? '');
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [senha, setSenha] = useState('');
-  const [confirmar, setConfirmar] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [mostrarTroca, setMostrarTroca] = useState(false);
@@ -122,9 +116,9 @@ export default function Admin(props: Props) {
   const [bloquearMotivo, setBloquearMotivo] = useState('');
 
   useEffect(() => {
-    if (admin && !usuario) setUsuario(admin.usuario);
+    if (adminEmail && !usuario) setUsuario(adminEmail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [admin]);
+  }, [adminEmail]);
 
   const naoLidos = alertas.filter((a) => !a.lido).length;
   const alertasHater = alertas.filter((a) => a.tipo === 'hater');
@@ -134,19 +128,6 @@ export default function Admin(props: Props) {
   const comentarios = posts.flatMap((p) =>
     p.comentarios.map((c) => ({ postId: p.id, postTexto: p.texto, comentario: c })),
   );
-
-  const criar = async () => {
-    const msg = await props.onCriarAdmin({ usuario, senha, confirmar });
-    if (msg) {
-      setErro(msg);
-      return;
-    }
-    setErro(null);
-    setUsuario('');
-    setSenha('');
-    setConfirmar('');
-    setAviso('Conta do admin criada. Guarde bem a sua senha — só você sabe ela.');
-  };
 
   const entrar = async () => {
     const msg = await props.onLoginAdmin(usuario, senha);
@@ -223,54 +204,24 @@ export default function Admin(props: Props) {
     setAviso(msg);
   };
 
-  // ---------- sem conta de admin: criação (primeiro acesso) ----------
-  if (!admin) {
-    return (
-      <div>
-        <div className="card">
-          <h2>Área Admin — criar acesso</h2>
-          <p className="card-sub">
-            Esta área é só do Leandro. Não existe senha padrão: crie agora o usuário e a senha do admin.
-            A senha fica guardada só neste aparelho, com hash — ninguém vê ela, nem vai para o repositório.
-          </p>
-          {erro && <div className="erro" role="alert">{erro}</div>}
-          {aviso && <div className="sucesso" role="status">{aviso}</div>}
-          <div className="campo">
-            <label htmlFor="admin-usuario">Usuário do admin</label>
-            <input id="admin-usuario" name="paralelo-admin-novo-usuario" type="text" value={usuario} onChange={(e) => setUsuario(e.target.value)} placeholder="Ex.: leandro-admin" autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          </div>
-          <div className="campo">
-            <label htmlFor="admin-senha">Senha do admin</label>
-            <input id="admin-senha" name="paralelo-admin-nova-senha" type="password" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="No mínimo 4 caracteres" autoComplete="off" />
-          </div>
-          <div className="campo">
-            <label htmlFor="admin-confirmar">Confirmar a senha</label>
-            <input id="admin-confirmar" name="paralelo-admin-confirmar-senha" type="password" value={confirmar} onChange={(e) => setConfirmar(e.target.value)} placeholder="Digite a senha de novo" autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter') void criar(); }} />
-          </div>
-          <button type="button" className="btn" onClick={() => void criar()}>Criar acesso do admin</button>
-        </div>
-      </div>
-    );
-  }
-
-  // ---------- login do admin ----------
+  // ---------- login do admin (banco) ----------
   if (!autenticado) {
     return (
       <div>
         <div className="card">
           <h2>Área Admin — login</h2>
           <p className="card-sub">
-            Só o Leandro entra aqui. A conta do admin fica guardada <strong>neste aparelho</strong>:
-            o usuário que você criou aqui já está preenchido abaixo — é só digitar a senha do admin
-            (não é a senha do seu perfil da rede).
+            Só o Leandro entra aqui, com o <strong>e-mail e a senha da conta do banco</strong> (Supabase).
+            Quem libera é o banco: só abre para o usuário incluído na tabela de administradores —
+            não existe mais conta de admin guardada neste aparelho.
           </p>
-          {erro && <div className="erro" role="alert">{erro} Confira se a senha é a do admin deste aparelho — use “Mostrar senha” para ver o que digitou.</div>}
+          {erro && <div className="erro" role="alert">{erro}</div>}
           <div className="campo">
-            <label htmlFor="admin-login-usuario">Usuário do admin (criado neste aparelho)</label>
-            <input id="admin-login-usuario" name="paralelo-admin-usuario" type="text" value={usuario} onChange={(e) => setUsuario(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') void entrar(); }} />
+            <label htmlFor="admin-login-usuario">E-mail do administrador (conta do banco)</label>
+            <input id="admin-login-usuario" name="paralelo-admin-email" type="email" placeholder="seu e-mail da conta do banco" value={usuario} onChange={(e) => setUsuario(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') void entrar(); }} />
           </div>
           <div className="campo">
-            <label htmlFor="admin-login-senha">Senha do admin</label>
+            <label htmlFor="admin-login-senha">Senha da conta do banco</label>
             <input
               id="admin-login-senha"
               name="paralelo-admin-senha"
@@ -293,22 +244,15 @@ export default function Admin(props: Props) {
   }
 
   // ---------- painel ----------
-  const precisaTrocar = precisaTrocarSenhaAdmin(admin);
   return (
     <div>
       <div className="card">
         <h2>Área Admin {naoLidos > 0 && <span className="chip" style={{ background: '#c0392b', color: '#fff' }}>{naoLidos} alertas</span>}</h2>
         <p className="card-sub">
-          Painel de administração da rede — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {amigos.length + familiares.length} pessoas, {bloqueados.length} bloqueados.
+          Painel de administração da rede (administrador validado no banco) — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {amigos.length + familiares.length} pessoas, {bloqueados.length} bloqueados.
         </p>
         {erro && <div className="erro" role="alert">{erro}</div>}
         {aviso && <div className="sucesso" role="status">{aviso}</div>}
-        {precisaTrocar && (
-          <div className="aviso">
-            <strong>Lembrete mensal:</strong> já faz mais de 30 dias desde a última troca da senha do admin.
-            Troque a senha todo mês, em “Trocar senha do admin” no fim desta página.
-          </div>
-        )}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="btn secundario" onClick={() => setMostrarTroca((v) => !v)}>
             Trocar senha do admin
@@ -338,7 +282,7 @@ export default function Admin(props: Props) {
 
       <div className="card">
         <h2>Quadro de números</h2>
-        <p className="card-sub">Só números reais, dos registros locais — nada inventado.</p>
+        <p className="card-sub">Só números reais — nada inventado.</p>
         <div className="contadores">
           <div className="contador"><b>{numeros.usuariosOnline}</b><span>Usuários online agora</span></div>
           <div className="contador"><b>{numeros.usuariosOffline}</b><span>Usuários offline</span></div>

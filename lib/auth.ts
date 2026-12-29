@@ -2,7 +2,7 @@
 // A senha nunca é guardada em texto: guardamos SHA-256(sal + ':' + senha).
 // Não há servidor de autenticação — é o login local do app.
 
-import { Conta, ContaAdmin } from './types';
+import { Conta } from './types';
 
 function gerarSal(): string {
   const bytes = new Uint8Array(16);
@@ -110,69 +110,21 @@ export async function trocarSenha(
   return existentes.map((c) => (c.usuario === usuario ? { ...c, senhaHash, sal } : c));
 }
 
-// ---------- Conta do admin (só o Leandro) ----------
-// SEM senha padrão e SEM senha no código: no primeiro acesso, ELE cria
-// o usuário e a senha do admin. Guarda só o hash, local.
+// ---------- Administrador (só o Leandro, validado no banco) ----------
 
-// A aba Admin só aparece para o admin (Leandro): usuário convencional
-// nunca vê a aba. Exceções: (1) ainda não existe conta de admin — a aba
-// fica visível para ele criar o acesso no primeiro acesso; (2) ele
-// chegou pela entrada discreta "Área do administrador" no Perfil.
+// A aba Admin só aparece para o administrador validado NO BANCO
+// (Supabase + tabela admins) ou pela entrada discreta no Perfil, onde
+// ele digita e-mail+senha do banco. Nada de conta local do aparelho.
 export function abaAdminVisivel(input: {
   contaExiste: boolean;
   autenticado: boolean;
   viaPerfil: boolean;
 }): boolean {
-  return input.autenticado || !input.contaExiste || input.viaPerfil;
+  void input.contaExiste;
+  return input.autenticado || input.viaPerfil;
 }
-export async function criarContaAdmin(
-  existente: ContaAdmin | null,
-  input: { usuario: string; senha: string; confirmar: string },
-): Promise<ContaAdmin> {
-  if (existente) throw new Error('A conta do admin já existe. Faça login.');
-  const usuario = input.usuario.trim().toLowerCase();
-  if (usuario.length < 3) throw new Error('O usuário do admin precisa ter pelo menos 3 letras.');
-  if (!/^[a-z0-9._-]+$/.test(usuario)) {
-    throw new Error('O usuário só pode ter letras, números, ponto, underline e hífen.');
-  }
-  if (input.senha.length < 4) throw new Error('A senha precisa ter pelo menos 4 caracteres.');
-  if (input.senha !== input.confirmar) throw new Error('As senhas não são iguais. Confira de novo.');
-  const sal = gerarSal();
-  const senhaHash = await hashSenha(input.senha, sal);
-  const agora = Date.now();
-  return { usuario, senhaHash, sal, criadoEm: agora, senhaAlteradaEm: agora };
-}
-
-export async function verificarContaAdmin(
-  conta: ContaAdmin | null,
-  usuario: string,
-  senha: string,
-): Promise<ContaAdmin | null> {
-  if (!conta) return null;
-  if (conta.usuario !== usuario.trim().toLowerCase()) return null;
-  const hash = await hashSenha(senha, conta.sal);
-  return hash === conta.senhaHash ? conta : null;
-}
-
-export async function trocarSenhaAdmin(
-  conta: ContaAdmin,
-  input: { senhaAtual: string; novaSenha: string; confirmar: string },
-): Promise<ContaAdmin> {
-  const hashAtual = await hashSenha(input.senhaAtual, conta.sal);
-  if (hashAtual !== conta.senhaHash) throw new Error('A senha atual está incorreta.');
-  if (input.novaSenha.length < 4) throw new Error('A senha nova precisa ter pelo menos 4 caracteres.');
-  if (input.novaSenha !== input.confirmar) throw new Error('A senha nova e a confirmação não são iguais.');
-  if (input.novaSenha === input.senhaAtual) throw new Error('A senha nova precisa ser diferente da atual.');
-  const sal = gerarSal();
-  const senhaHash = await hashSenha(input.novaSenha, sal);
-  return { ...conta, senhaHash, sal, senhaAlteradaEm: Date.now() };
-}
-
-// Lembrete mensal: a senha do admin deve ser trocada todo mês.
-export function precisaTrocarSenhaAdmin(conta: ContaAdmin, agora = Date.now()): boolean {
-  const trintaDias = 30 * 24 * 60 * 60 * 1000;
-  return agora - conta.senhaAlteradaEm > trintaDias;
-}
+// Sem criarContaAdmin local: o administrador é a conta do Supabase
+// Auth reconhecida na tabela admins (lib/banco.ts). Nada local.
 
 // ---------- Regras da tela de login (erro de logon, 2026-12-07) ----------
 // Criar conta: pessoal exige convite válido; EMPRESARIAL/clínica abre

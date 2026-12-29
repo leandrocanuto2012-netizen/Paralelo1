@@ -6,7 +6,7 @@
 // nada aqui quebra o uso local-first, e nenhum sucesso é fingido:
 // toda função devolve o erro real do servidor para a tela mostrar.
 
-import type { Momento, Perfil, Post } from './types';
+import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, UsuarioBloqueado } from './types';
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
 
@@ -501,4 +501,205 @@ export async function publicarMomentoBanco(momento: Momento, perfil: Perfil): Pr
   } catch {
     return false;
   }
+}
+
+// ---------- Administrador no banco (nada local) ----------
+// O ADM não é conta local do aparelho: é a conta do Supabase Auth
+// (e-mail + senha) reconhecida na tabela public.admins pelo SQL v2.
+// is_admin() é quem decide — sem linha em admins, não abre, mesmo com
+// e-mail/senha certos. Sem SQL v2 rodado, o erro diz isso, sem fingir.
+export interface AdminBanco {
+  email: string;
+  usuarioId: string;
+}
+
+export async function verificarAdminBanco(): Promise<{ admin: AdminBanco | null; erro: string | null }> {
+  const cfg = base();
+  if (!cfg) return { admin: null, erro: 'Banco não configurado neste ambiente.' };
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { admin: null, erro: null };
+  try {
+    const resp = await fetch(`${cfg.url}/rest/v1/rpc/is_admin`, {
+      method: 'POST',
+      headers: cabecalhos(cfg.chave, sessao.accessToken),
+      body: '{}',
+    });
+    if (!resp.ok) {
+      const texto = await resp.text().catch(() => '');
+      if (/is_admin|PGRST202|schema cache|404/i.test(texto) || resp.status === 404)
+        return { admin: null, erro: 'O banco ainda não reconhece administrador: rode o SQL v2 atualizado no Supabase do ParaLelo e inclua o seu usuário na tabela admins (instrução no próprio SQL).' };
+      return { admin: null, erro: `O banco recusou a conferência de administrador (HTTP ${resp.status}).` };
+    }
+    const ehAdmin = (await resp.json().catch(() => false)) === true;
+    if (!ehAdmin)
+      return { admin: null, erro: 'Este e-mail entrou no banco, mas não é administrador. Só abre para o usuário incluído na tabela admins do banco.' };
+    return { admin: { email: sessao.email, usuarioId: sessao.usuarioId }, erro: null };
+  } catch {
+    return { admin: null, erro: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+  }
+}
+
+export async function entrarAdminBanco(email: string, senha: string): Promise<{ admin: AdminBanco | null; erro: string | null }> {
+  if (!email.trim() || !email.includes('@')) return { admin: null, erro: 'Digite o e-mail da conta do banco do administrador.' };
+  if (!senha) return { admin: null, erro: 'Digite a senha da conta do banco.' };
+  const entrada = await entrarBanco(email, senha);
+  if (!entrada.ok) return { admin: null, erro: entrada.mensagem };
+  return verificarAdminBanco();
+}
+
+// Troca a senha do administrador no banco: confere a atual entrando de
+// novo e só então grava a nova no Supabase Auth.
+export async function trocarSenhaAdminBanco(input: { senhaAtual: string; novaSenha: string; confirmar: string }): Promise<string | null> {
+  const cfg = base();
+  if (!cfg) return 'Banco não configurado neste ambiente.';
+  const sessao = await sessaoBancoValida();
+  if (!sessao?.email) return 'Entre na área Admin com o e-mail e a senha do banco primeiro.';
+  if (input.novaSenha.length < 6) return 'A senha nova do banco precisa ter pelo menos 6 caracteres.';
+  if (input.novaSenha !== input.confirmar) return 'A senha nova e a confirmação não são iguais.';
+  if (input.novaSenha === input.senhaAtual) return 'A senha nova precisa ser diferente da atual.';
+  const confere = await entrarBanco(sessao.email, input.senhaAtual);
+  if (!confere.ok) return 'A senha atual está incorreta.';
+  const novaSessao = await sessaoBancoValida();
+  if (!novaSessao) return 'A sessão do banco venceu. Entre de novo.';
+  try {
+    const resp = await fetch(`${cfg.url}/auth/v1/user`, {
+      method: 'PUT',
+      headers: cabecalhos(cfg.chave, novaSessao.accessToken),
+      body: JSON.stringify({ password: input.novaSenha }),
+    });
+    if (!resp.ok) return await erroDe(resp);
+    return null;
+  } catch {
+    return 'Sem conexão com o banco. Confira a internet e tente de novo.';
+  }
+}
+
+// ---------- Filas do Admin no banco ----------
+// Denúncias, alertas, bloqueios e acessos gravados no Supabase
+// (tabelas do SQL v2). Leitura/gestão só do administrador (RLS);
+// denúncia/alerta qualquer logado cria. Sem tabela (SQL v2 não
+// rodado), devolve erro real — nada de sucesso fingido nem local.
+async function restBanco(caminho: string, init?: RequestInit): Promise<Response | null> {
+  const cfg = base();
+  const sessao = await sessaoBancoValida();
+  if (!cfg || !sessao) return null;
+  try {
+    return await fetch(`${cfg.url}/rest/v1/${caminho}`, {
+      ...init,
+      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), ...(init?.headers || {}) },
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function registrarDenunciaBanco(d: Denuncia): Promise<boolean> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return false;
+  const resp = await restBanco('denuncias', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      id: d.id, autor_id: sessao.usuarioId, alvo_tipo: d.alvoTipo, alvo_id: d.alvoId,
+      alvo_texto: d.alvoTexto, motivo: d.motivo, detalhe: d.detalhe || null, status: d.status,
+    }),
+  });
+  return Boolean(resp?.ok);
+}
+
+export async function registrarAlertaBanco(a: AlertaAdmin): Promise<boolean> {
+  const resp = await restBanco('alertas_admin', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ id: a.id, tipo: a.tipo, texto: a.texto, lido: a.lido }),
+  });
+  return Boolean(resp?.ok);
+}
+
+export async function listarFilasAdminBanco(): Promise<{
+  denuncias: Denuncia[]; alertas: AlertaAdmin[]; acessos: RegistroAcesso[];
+  bloqueados: UsuarioBloqueado[]; erro: string | null;
+}> {
+  const vazio = { denuncias: [], alertas: [], acessos: [], bloqueados: [] };
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ...vazio, erro: 'Entre na área Admin com a conta do banco.' };
+  const ler = async (tabela: string) => {
+    const resp = await restBanco(`${tabela}?select=*&order=created_at.desc&limit=200`);
+    if (!resp) return null;
+    if (!resp.ok) throw new Error(tabela);
+    return (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  };
+  try {
+    const [den, ale, ace, blo] = await Promise.all([
+      ler('denuncias'), ler('alertas_admin'), ler('acessos'), ler('bloqueios'),
+    ]);
+    if (!den || !ale || !ace || !blo) return { ...vazio, erro: 'Sem conexão com o banco.' };
+    return {
+      erro: null,
+      denuncias: den.map((l) => ({
+        id: String(l.id), alvoTipo: l.alvo_tipo as Denuncia['alvoTipo'], alvoId: String(l.alvo_id),
+        alvoTexto: String(l.alvo_texto || ''), motivo: l.motivo as Denuncia['motivo'],
+        detalhe: (l.detalhe as string) || undefined, status: l.status as Denuncia['status'],
+        criadoEm: Date.parse(String(l.created_at)) || 0,
+        resolvidaEm: l.resolvida_em ? Date.parse(String(l.resolvida_em)) : undefined,
+      })),
+      alertas: ale.map((l) => ({
+        id: String(l.id), tipo: l.tipo as AlertaAdmin['tipo'], texto: String(l.texto || ''),
+        lido: Boolean(l.lido), criadoEm: Date.parse(String(l.created_at)) || 0,
+      })),
+      acessos: ace.map((l) => ({
+        id: String(l.id), usuario: String(l.usuario || ''), acao: String(l.acao || ''),
+        criadoEm: Date.parse(String(l.created_at)) || 0,
+      })),
+      bloqueados: blo.map((l) => ({
+        usuario: String(l.usuario || ''), motivo: String(l.motivo || ''),
+        criadoEm: Date.parse(String(l.created_at)) || 0,
+      })),
+    };
+  } catch {
+    return { ...vazio, erro: 'As filas do Admin ainda não existem no banco: rode o SQL v2 atualizado no Supabase do ParaLelo.' };
+  }
+}
+
+export async function resolverDenunciaBanco(id: string, resolucao: 'manter' | 'apagar' | 'bloquear'): Promise<boolean> {
+  const resp = await restBanco(`denuncias?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ status: `resolvida-${resolucao}`, resolvida_em: new Date().toISOString() }),
+  });
+  if (!resp?.ok) return false;
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  return Array.isArray(linhas) && linhas.length > 0;
+}
+
+export async function marcarAlertasLidosBanco(): Promise<boolean> {
+  const resp = await restBanco('alertas_admin?lido=eq.false', {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ lido: true }),
+  });
+  return Boolean(resp?.ok);
+}
+
+export async function bloquearUsuarioBanco(usuario: string, motivo: string): Promise<boolean> {
+  const resp = await restBanco('bloqueios', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ usuario, motivo }),
+  });
+  return Boolean(resp?.ok);
+}
+
+export async function desbloquearUsuarioBanco(usuario: string): Promise<boolean> {
+  const resp = await restBanco(`bloqueios?usuario=eq.${encodeURIComponent(usuario)}`, { method: 'DELETE' });
+  return Boolean(resp?.ok);
+}
+
+export async function registrarAcessoBanco(usuario: string, acao: string): Promise<boolean> {
+  const resp = await restBanco('acessos', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ usuario, acao }),
+  });
+  return Boolean(resp?.ok);
 }
