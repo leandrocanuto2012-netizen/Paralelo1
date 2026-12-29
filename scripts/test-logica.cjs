@@ -832,15 +832,20 @@ test('supabase: payload do post e do momento não levam foto/vídeo', () => {
   const pm = supabase.payloadMomento({ id: 'm', texto: 'Oi', video: VIDEO_PEQUENO, criadoEm: 1 }, null);
   eq(pm.description, 'Oi');
 });
-test('supabase: status descreve conectado / sem permissão / sem configuração', () => {
+test('supabase: status descreve conectado / sem sessão / vencida / erro, sem pedir SQL', () => {
   const semConf = supabase.descricaoStatus({ configurado: false, acessivel: null });
   eq(semConf.titulo, 'Sem configuração');
   ok(semConf.orientacao && semConf.orientacao.includes('NEXT_PUBLIC_SUPABASE_URL'), 'orienta a configurar no Render');
-  const semPerm = supabase.descricaoStatus({ configurado: true, acessivel: false, erro: '401' });
-  eq(semPerm.titulo, 'Sem permissão');
-  ok(semPerm.detalhe.includes('401'), 'mostra o 401');
-  ok(semPerm.orientacao && semPerm.orientacao.includes('leitura_publica'), 'orienta a rodar o SQL de liberação');
-  const okStatus = supabase.descricaoStatus({ configurado: true, acessivel: true });
+  const semSessao = supabase.descricaoStatus({ configurado: true, acessivel: null, estado: 'sem-sessao' });
+  eq(semSessao.titulo, 'Entre para ver o banco');
+  ok(!JSON.stringify(semSessao).includes('SQL'), 'sem sessão não pede SQL de liberação');
+  const vencida = supabase.descricaoStatus({ configurado: true, acessivel: null, estado: 'sessao-vencida', erro: 'venceu' });
+  eq(vencida.titulo, 'Sessão vencida');
+  const erro = supabase.descricaoStatus({ configurado: true, acessivel: false, estado: 'erro', erro: 'HTTP 500' });
+  eq(erro.titulo, 'Erro no banco');
+  ok(erro.detalhe.includes('HTTP 500'), 'erro real aparece resumido');
+  ok(!JSON.stringify(erro).includes('leitura_publica'), 'erro não manda liberar anon');
+  const okStatus = supabase.descricaoStatus({ configurado: true, acessivel: true, estado: 'conectado' });
   eq(okStatus.titulo, 'Conectado');
 });
 
@@ -1880,6 +1885,66 @@ test('volta social: decisão pura e aviso visível na tela de login', () => {
   ok((page.match(/\{avisoVoltaLogin\}/g) || []).length >= 6, 'aviso desenhado nas telas de entrada e no app');
   ok(page.includes('resolverVoltaLoginBanco(volta'), 'volta resolve de ponta a ponta');
 });
+
+// ---------- Leitura do banco sem anon (SQL v2, erro real 29/12) ----------
+// Leandro viu "sem acesso de leitura HTTP 401, rode o SQL de
+// liberação" depois de rodar o v2: o 401 anon é o desenho certo.
+test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida pede entrar', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = {
+    localStorage: global.localStorage,
+    location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' },
+    history: { replaceState: () => {} },
+  };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  delete require.cache[require.resolve('/tmp/paralelo-test/supabase.js')];
+  const banco401 = require('/tmp/paralelo-test/banco.js');
+  const supa401 = require('/tmp/paralelo-test/supabase.js');
+  let chamadas = 0;
+  let ultimaAuth = '';
+  let responder = async () => ({ ok: true, status: 200, json: async () => [], text: async () => '[]' });
+  global.fetch = async (url, init = {}) => {
+    chamadas++;
+    ultimaAuth = (init.headers && init.headers.Authorization) || '';
+    return responder(url, init);
+  };
+  // sem sessão: nenhuma leitura anon, nenhum 401/SQL na tela
+  global.localStorage.clear();
+  global.localStorage.setItem('dado-local', 'preservado');
+  chamadas = 0;
+  let st = await supa401.testarSupabase();
+  eq(st.estado, 'sem-sessao'); eq(st.acessivel, null); eq(chamadas, 0, 'sem sessão não chama leitura anon');
+  ok(!JSON.stringify(st).includes('401') && !JSON.stringify(st).includes('SQL'), 'sem erro de configuração');
+  eq(await banco401.buscarPostsBanco(), [], 'feed sem sessão não lê anon');
+  eq(await supa401.espelharRegistro('posts', { content: 'oi' }), false, 'espelho sem sessão não escreve anon');
+  eq(chamadas, 0, 'nenhuma chamada anon');
+  eq(global.localStorage.getItem('dado-local'), 'preservado', 'dado local preservado');
+  // com sessão válida: lê autenticado com o token da sessão
+  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-sessao', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
+    usuarioId: 'uid-1', email: 'a@exemplo.com',
+  }));
+  chamadas = 0;
+  st = await supa401.testarSupabase();
+  eq(st.estado, 'conectado'); eq(st.acessivel, true); eq(chamadas, 1);
+  eq(ultimaAuth, 'Bearer token-sessao', 'leitura usa a sessão, não a chave anon');
+  // 401 com sessão: pede entrar de novo, sem pedir SQL
+  responder = async () => ({ ok: false, status: 401, json: async () => ({}), text: async () => '{}' });
+  st = await supa401.testarSupabase();
+  eq(st.estado, 'sessao-vencida');
+  ok(st.erro.includes('Entre de novo') && !st.erro.includes('SQL'), '401 autenticado pede entrar de novo');
+  // sessão guardada vencida sem refresh: vencida, sem leitura anon
+  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'velho', refreshToken: '', expiraEm: Date.now() - 1000,
+    usuarioId: 'uid-1', email: 'a@exemplo.com',
+  }));
+  chamadas = 0;
+  st = await supa401.testarSupabase();
+  eq(st.estado, 'sessao-vencida'); eq(chamadas, 0, 'vencida não tenta leitura anon');
+  eq(global.localStorage.getItem('dado-local'), 'preservado', 'dado local segue preservado');
+});
+
 
 // ---------- Resultado ----------
 (async () => {

@@ -14,10 +14,14 @@ import type {
   ServicoLink,
   Topico,
 } from './types';
+import { lerSessaoBanco, sessaoBancoValida } from './banco';
 
 export interface StatusSupabase {
   configurado: boolean;
-  acessivel: boolean | null; // null = ainda não testado
+  acessivel: boolean | null; // null = ainda não testado ou sem sessão do banco
+  // SQL v2 (2026-12-29): leitura de conteúdo é só para authenticated.
+  // Sem sessão não é erro de configuração nem pede SQL: é entrar.
+  estado?: 'sem-sessao' | 'sessao-vencida' | 'conectado' | 'erro';
   erro?: string;
   testadoEm?: number; // epoch ms do último teste — mostra que o botão respondeu
 }
@@ -35,10 +39,11 @@ function base(): { url: string; chave: string } | null {
   return { url, chave };
 }
 
-// Testa leitura na tabela profiles (1 linha). Em 2026-12-03 o anon estava
-// bloqueado (401/42501); enquanto não liberarem o SELECT, volta erro.
-// Carimba testadoEm em todo resultado: antes o botão devolvia o mesmo
-// estado da abertura e nada mudava na tela (observado 2026-12-05).
+// Testa leitura na tabela profiles (1 linha) COM a sessão do banco.
+// O SQL v2 tirou a leitura do papel anon de propósito: conteúdo só
+// para quem entrou na conta do banco. Sem sessão, não chamamos leitura
+// anon nenhuma (o 401 era o desenho funcionando, não erro) e o estado
+// é honesto: entrar para ver o conteúdo do banco, dado local intacto.
 export async function testarSupabase(): Promise<StatusSupabase> {
   const resultado = await testarSupabaseInterno();
   return { ...resultado, testadoEm: Date.now() };
@@ -47,39 +52,47 @@ export async function testarSupabase(): Promise<StatusSupabase> {
 async function testarSupabaseInterno(): Promise<StatusSupabase> {
   const cfg = base();
   if (!cfg) return { configurado: false, acessivel: null };
+  const tinhaSessao = Boolean(lerSessaoBanco());
+  const sessao = await sessaoBancoValida();
+  if (!sessao) {
+    return tinhaSessao
+      ? {
+          configurado: true,
+          acessivel: null,
+          estado: 'sessao-vencida',
+          erro: 'Sua sessão do banco venceu. Entre de novo na conta do banco para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
+        }
+      : { configurado: true, acessivel: null, estado: 'sem-sessao' };
+  }
   try {
     const resp = await fetch(`${cfg.url}/rest/v1/profiles?select=id&limit=1`, {
       headers: {
         apikey: cfg.chave,
-        Authorization: `Bearer ${cfg.chave}`,
+        Authorization: `Bearer ${sessao.accessToken}`,
         'Content-Type': 'application/json',
       },
     });
-    if (resp.ok) return { configurado: true, acessivel: true };
-    if (resp.status === 401) {
+    if (resp.ok) return { configurado: true, acessivel: true, estado: 'conectado' };
+    if (resp.status === 401 || resp.status === 403) {
       return {
         configurado: true,
         acessivel: false,
-        erro: 'HTTP 401 — a leitura para o papel anon não está liberada. Rode o SQL de liberação no Supabase.',
-      };
-    }
-    if (resp.status === 403) {
-      return {
-        configurado: true,
-        acessivel: false,
-        erro: 'HTTP 403 — o papel anon não tem permissão de leitura no Supabase.',
+        estado: 'sessao-vencida',
+        erro: 'Sua sessão do banco não foi aceita. Entre de novo na conta do banco para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
       };
     }
     return {
       configurado: true,
       acessivel: false,
-      erro: `HTTP ${resp.status} — libere o SELECT para o papel anon no Supabase.`,
+      estado: 'erro',
+      erro: `O banco recusou a leitura (HTTP ${resp.status}). Tente de novo; os dados deste aparelho continuam aqui.`,
     };
   } catch (e) {
     return {
       configurado: true,
       acessivel: false,
-      erro: e instanceof Error ? e.message : 'Sem conexão com o Supabase.',
+      estado: 'erro',
+      erro: e instanceof Error ? e.message : 'Sem conexão com o banco.',
     };
   }
 }
@@ -92,12 +105,14 @@ export async function espelharRegistro(
 ): Promise<boolean> {
   const cfg = base();
   if (!cfg) return false;
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return false; // sem sessão não tenta escrita anon (RLS v2)
   try {
     const resp = await fetch(`${cfg.url}/rest/v1/${tabela}`, {
       method: 'POST',
       headers: {
         apikey: cfg.chave,
-        Authorization: `Bearer ${cfg.chave}`,
+        Authorization: `Bearer ${sessao.accessToken}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates',
       },
@@ -118,12 +133,14 @@ export async function espelharERetornar(
 ): Promise<Record<string, unknown> | null> {
   const cfg = base();
   if (!cfg) return null;
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return null; // sem sessão não tenta escrita anon (RLS v2)
   try {
     const resp = await fetch(`${cfg.url}/rest/v1/${tabela}`, {
       method: 'POST',
       headers: {
         apikey: cfg.chave,
-        Authorization: `Bearer ${cfg.chave}`,
+        Authorization: `Bearer ${sessao.accessToken}`,
         'Content-Type': 'application/json',
         Prefer: 'return=representation,resolution=merge-duplicates',
       },
@@ -142,8 +159,8 @@ export async function espelharERetornar(
 // As 11 tabelas do paralelo-banco.sql. Os inserts omitem o id (o banco
 // gera o uuid) e nunca mandam foto nem número completo. O id do perfil
 // remoto, quando existir, vai como author_id/user_id.
-// HONESTO: a escrita com a chave anon é recusada pelo RLS atual
-// (escrita_autenticada exige papel authenticated), e os inserts de posts,
+// HONESTO: a escrita usa a sessão autenticada (o SQL v2 tirou o anon);
+// sem sessão nem tentamos. Os inserts de posts,
 // comentários etc. exigem author_id. Sem um perfil remoto ligado e sem
 // escrita liberada, o espelho retorna false e o dado local continua
 // valendo — o app nunca quebra por causa disso.
@@ -280,29 +297,43 @@ export function descricaoStatus(status: StatusSupabase): DescricaoStatusSupabase
     return {
       titulo: 'Sem configuração',
       detalhe:
-        'O Supabase não está configurado neste ambiente. Os dados ficam só no seu navegador — o app funciona inteiro assim.',
+        'O banco não está configurado neste ambiente. Os dados ficam só no seu navegador — o app funciona inteiro assim.',
       orientacao:
-        'Para ligar o espelho, configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY no painel do Render (nunca coloque os valores no repositório).',
+        'Para ligar o banco, configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY no painel do Render (nunca coloque os valores no repositório).',
+    };
+  }
+  if (status.estado === 'sem-sessao') {
+    return {
+      titulo: 'Entre para ver o banco',
+      detalhe:
+        'O conteúdo gravado no banco só aparece para quem entrou na conta do banco. Os dados deste aparelho continuam aqui e nada se perde.',
+      orientacao: 'Entre na conta do banco aqui no Perfil para ver e gravar o conteúdo do banco.',
+    };
+  }
+  if (status.estado === 'sessao-vencida') {
+    return {
+      titulo: 'Sessão vencida',
+      detalhe: status.erro || 'Sua sessão do banco venceu. Entre de novo na conta do banco.',
+      orientacao: 'Entre de novo na conta do banco aqui no Perfil.',
     };
   }
   if (status.acessivel === true) {
     return {
       titulo: 'Conectado',
-      detalhe: 'Leitura liberada. Os dados locais também são espelhados quando a escrita permite.',
+      detalhe: 'Você entrou no banco e a leitura autenticada funcionou. Os dados também são espelhados quando a escrita permite.',
       orientacao: null,
     };
   }
   if (status.acessivel === false) {
     return {
-      titulo: 'Sem permissão',
-      detalhe: status.erro || 'Sem acesso de leitura ao Supabase.',
-      orientacao:
-        'Rode o SQL de liberação no Supabase: o paralelo-banco.sql já cria a política leitura_publica para as 11 tabelas, ou rode o arquivo paralelo-liberar-leitura-anon.sql. Enquanto isso, os dados continuam só no seu navegador e nada se perde.',
+      titulo: 'Erro no banco',
+      detalhe: status.erro || 'O banco recusou a leitura.',
+      orientacao: 'Tente de novo. Os dados deste aparelho continuam aqui e nada se perde.',
     };
   }
   return {
     titulo: 'Não testado',
     detalhe: 'A conexão ainda não foi testada neste aparelho.',
-    orientacao: 'Toque em “Testar conexão Supabase”.',
+    orientacao: 'Toque em “Testar conexão”.',
   };
 }

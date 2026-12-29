@@ -489,6 +489,7 @@ export async function buscarPostsBanco(limite = 50): Promise<Post[]> {
   const cfg = base();
   if (!cfg) return [];
   const sessao = await sessaoBancoValida();
+  if (!sessao) return []; // SQL v2: sem sessão não lê como anon (401 esperado)
   try {
     const resp = await fetch(
       `${cfg.url}/rest/v1/posts?select=id,author_id,content,image_description,created_at,profiles(name,handle)&order=created_at.desc&limit=${limite}`,

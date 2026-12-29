@@ -586,12 +586,20 @@ export default function Perfil({
           </p>
         )}
         {statusSupabase.configurado && statusSupabase.acessivel === true && (
-          <p className="card-sub">Supabase conectado. Os dados também são espelhados (fotos nunca saem do app).</p>
+          <p className="card-sub">Banco conectado com a sua conta. Os dados também são espelhados (fotos nunca saem do app).</p>
         )}
-        {statusSupabase.configurado && statusSupabase.acessivel === false && (
+        {statusSupabase.configurado && statusSupabase.estado === 'sem-sessao' && (
+          <p className="card-sub">
+            Entre na conta do banco aqui embaixo para ver e gravar o conteúdo gravado nele. Os dados deste
+            aparelho continuam aqui e nada se perde.
+          </p>
+        )}
+        {statusSupabase.configurado && statusSupabase.estado === 'sessao-vencida' && (
+          <div className="aviso">{statusSupabase.erro || 'Sua sessão do banco venceu. Entre de novo na conta do banco.'}</div>
+        )}
+        {statusSupabase.configurado && statusSupabase.acessivel === false && statusSupabase.estado === 'erro' && (
           <div className="aviso">
-            Supabase configurado, mas sem acesso de leitura ({statusSupabase.erro || 'verifique as permissões'}).
-            Os dados continuam só no seu navegador e nada se perde.
+            {statusSupabase.erro || 'O banco recusou a leitura.'} Os dados deste aparelho continuam aqui e nada se perde.
           </div>
         )}
         {statusSupabase.configurado && (
@@ -609,9 +617,13 @@ export default function Perfil({
                 Último teste às {new Date(statusSupabase.testadoEm).toLocaleTimeString('pt-BR')} —{' '}
                 {statusSupabase.acessivel === true
                   ? 'conectado ✓'
-                  : statusSupabase.acessivel === false
-                    ? 'sem acesso'
-                    : 'não testado'}
+                  : statusSupabase.estado === 'sem-sessao'
+                    ? 'entre na conta do banco'
+                    : statusSupabase.estado === 'sessao-vencida'
+                      ? 'sessão vencida, entre de novo'
+                      : statusSupabase.acessivel === false
+                        ? 'erro no banco'
+                        : 'não testado'}
               </p>
             ) : null}
           </>
