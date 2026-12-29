@@ -74,8 +74,31 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   }
 
   const entrar = async () => {
-    if (!usuario.trim() || !senha) {
-      setErro('Digite o usuário e a senha.');
+    const identificador = usuario.trim();
+    if (!identificador) {
+      setErro('Digite o seu usuário ou o seu e-mail.');
+      return;
+    }
+    // Administrador (print 29/12): e-mail digitado aqui, sem senha,
+    // NÃO é erro nem login local — é pedido do link de entrada do
+    // banco. Envia para ESTE e-mail (o campo do link abaixo nasce
+    // vazio e confundia) e avisa no topo, onde ele está olhando.
+    if (identificador.includes('@') && !senha) {
+      setEmailLink(identificador);
+      setCarregando(true);
+      const r = await enviarLinkEmailBanco(identificador);
+      setCarregando(false);
+      if (r.ok) {
+        setErro(null);
+        setAvisoLink(`${r.mensagem} Depois de tocar no link, você volta para cá e, se o banco reconhecer o administrador, a área Admin abre direto.`);
+      } else {
+        setAvisoLink(null);
+        setErro(r.mensagem);
+      }
+      return;
+    }
+    if (!senha) {
+      setErro('Digite a senha. Se você é o administrador, digite o seu e-mail no campo acima e toque em Entrar sem senha para receber o link.');
       return;
     }
     setCarregando(true);
@@ -177,17 +200,24 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         </div>
 
         {erro && <div className="erro" role="alert">{erro}</div>}
+        {avisoLink && <div className="sucesso" role="status">{avisoLink}</div>}
 
         <div className="campo">
-          <label htmlFor="login-usuario">Usuário</label>
+          <label htmlFor="login-usuario">Usuário ou e-mail do administrador</label>
           <input
             id="login-usuario"
             type="text"
             value={usuario}
-            onChange={(e) => setUsuario(e.target.value)}
-            placeholder="Seu nome de usuário"
+            onChange={(e) => { setUsuario(e.target.value); if (e.target.value.includes('@')) setEmailLink(e.target.value.trim()); }}
+            placeholder="Seu usuário ou seu e-mail"
             autoComplete="username"
           />
+          {modo === 'entrar' && (
+            <p className="ajuda">
+              Administrador: digite o seu e-mail e toque em Entrar <strong>sem senha</strong> para
+              receber o link de entrada, ou digite e-mail + senha da conta do banco para abrir a área Admin.
+            </p>
+          )}
         </div>
         <div className="campo">
           <label htmlFor="login-senha">Senha</label>
@@ -223,7 +253,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
 
         {modo === 'entrar' ? (
           <button type="button" className="btn grande" onClick={entrar} disabled={carregando}>
-            {carregando ? 'Entrando…' : 'Entrar'}
+            {carregando ? 'Entrando…' : usuario.trim().includes('@') && !senha ? 'Receber link no meu e-mail' : 'Entrar'}
           </button>
         ) : (
           <button type="button" className="btn grande" onClick={criar} disabled={carregando || !podeCriarContaAgora({ totalContas: contas.length, conviteValido: Boolean(convite), empresarial: empresarialSemConvite })}>
@@ -257,7 +287,6 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             <label htmlFor="login-email-link">Ou receba um link no e-mail (sem senha)</label>
             <input id="login-email-link" type="email" value={emailLink} onChange={(e) => setEmailLink(e.target.value)} placeholder="seu@email.com" autoComplete="email" />
           </div>
-          {avisoLink && <div className="sucesso" role="status">{avisoLink}</div>}
           <button
             type="button"
             className="btn btn-block"

@@ -832,7 +832,26 @@ function App() {
       if (!autorizado) return 'Você precisa autorizar o ParaLelo a gravar os seus dados para entrar.';
       if (!consentido) return 'Você precisa concordar com o Termo de Uso e Privacidade para entrar.';
       const conta = await verificarLogin(contas, usuario, senha);
-      if (!conta) return 'Usuário ou senha incorretos. Confira e tente de novo.';
+      if (!conta) {
+        // E-mail + senha na tela de login (print 29/12): valida o
+        // ADMINISTRADOR no banco e abre a área Admin direto, sem
+        // precisar entrar na rede e caçar a entrada no Perfil.
+        // Sem linha em admins / SQL v2 não rodado, devolve o erro
+        // real do banco — nada de sucesso fingido.
+        if (usuario.trim().includes('@')) {
+          const r = await entrarAdminBanco(usuario, senha);
+          if (!r.admin) return r.erro || 'Usuário ou senha incorretos. Confira e tente de novo.';
+          setAdminEmail(r.admin.email);
+          setAdminAutenticado(true);
+          setAdminViaPerfil(true);
+          persistir(CHAVES.sessao, 'dentro');
+          iniciarSessao(perfil.usuario || r.admin.email);
+          setAba('admin');
+          setTela('app');
+          return null;
+        }
+        return 'Usuário ou senha incorretos. Confira e tente de novo.';
+      }
       persistir(CHAVES.sessao, 'dentro');
       iniciarSessao(conta.usuario);
       setAba(ABA_ABERTURA);
@@ -841,7 +860,7 @@ function App() {
       setTela(empresaBloqueada ? 'aguardando-validacao' : 'app');
       return null;
     },
-    [contas, persistir, consentido, autorizado, iniciarSessao, empresaBloqueada],
+    [contas, persistir, consentido, autorizado, iniciarSessao, empresaBloqueada, perfil.usuario],
   );
 
   const criarContaEEntrar = useCallback(
@@ -2081,11 +2100,23 @@ function App() {
           setAdminEmail(r.admin.email);
           setAdminAutenticado(true);
           void carregarFilasAdminBanco().catch(() => undefined);
+          // Voltou do link do e-mail / login social: abre a área
+          // Admin direto. Antes a sessão era capturada e ele ficava
+          // parado na tela de login, como se não tivesse entrado.
+          if (volta.entrou) {
+            setAdminViaPerfil(true);
+            persistir(CHAVES.sessao, 'dentro');
+            setAba('admin');
+            setTela('app');
+            setAvisoLoginRede('Administrador validado no banco. Área Admin aberta. ✓');
+          }
+        } else if (vivo && volta.entrou && r.erro) {
+          setAvisoLoginRede(r.erro);
         }
       })
       .catch(() => undefined);
     return () => { vivo = false; };
-  }, [hidratado, adminAutenticado, carregarFilasAdminBanco]);
+  }, [hidratado, adminAutenticado, carregarFilasAdminBanco, persistir]);
 
   const sairAdminAcao = useCallback(() => {
     setAdminAutenticado(false);
