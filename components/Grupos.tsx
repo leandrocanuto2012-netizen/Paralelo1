@@ -13,6 +13,7 @@ import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 import IconeRede from './IconeRede';
 import LiveTransmissao from './LiveTransmissao';
+import { buscarComunidadesBanco, entrarComunidadeBanco, type ComunidadeBanco } from '../lib/banco';
 
 interface Props {
   tipo: TipoGrupo;
@@ -100,6 +101,24 @@ export default function Grupos({
   const [chatTexto, setChatTexto] = useState('');
   // Assistir live de outro aparelho pelo código que quem transmite passa.
   const [codigoAssistir, setCodigoAssistir] = useState('');
+  const [termoBuscaComunidade, setTermoBuscaComunidade] = useState('');
+  const [resultadosComunidades, setResultadosComunidades] = useState<ComunidadeBanco[] | null>(null);
+  const [avisoBuscaComunidades, setAvisoBuscaComunidades] = useState<string | null>(null);
+  const [buscandoComunidades, setBuscandoComunidades] = useState(false);
+  const buscarComunidades = async () => {
+    setBuscandoComunidades(true);
+    const r = await buscarComunidadesBanco(termoBuscaComunidade);
+    setBuscandoComunidades(false);
+    if (r.estado === 'sem-sessao') { setResultadosComunidades(null); setAvisoBuscaComunidades('Entre na conta do banco para buscar comunidades de verdade.'); return; }
+    if (r.estado === 'erro') { setResultadosComunidades(null); setAvisoBuscaComunidades(r.mensagem || 'O banco recusou a busca agora.'); return; }
+    setResultadosComunidades(r.comunidades);
+    setAvisoBuscaComunidades(r.comunidades.length ? null : 'Nenhuma comunidade pública encontrada com esse nome ou tema. A busca não cria comunidade.');
+  };
+  const entrarComunidade = async (c: ComunidadeBanco) => {
+    const r = await entrarComunidadeBanco(c.id);
+    setAvisoBuscaComunidades(r.mensagem);
+    if (r.ok) setResultadosComunidades((atual) => (atual || []).map((x) => x.id === c.id ? { ...x, jaMembro: true, membros: x.membros + 1 } : x));
+  };
   const [assistindoCodigo, setAssistindoCodigo] = useState<string | null>(null);
   // Erro da live fica junto do botão da live (não no topo da tela,
   // onde no celular parecia que o botão não fez nada).
@@ -270,6 +289,44 @@ export default function Grupos({
         >
           Ouvir esta tela
         </button>
+
+        {!canal && (
+          <div className="card" style={{ marginBottom: 16 }}>
+            <h3 style={{ margin: '4px 0 10px' }}>🔎 Buscar comunidades</h3>
+            <p className="card-sub">Comunidades públicas reais do banco, por nome, tema ou descrição. Comunidade privada não aparece na busca.</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                value={termoBuscaComunidade}
+                onChange={(e) => setTermoBuscaComunidade(e.target.value)}
+                placeholder="Ex.: acessibilidade, mães, esporte…"
+                aria-label="Buscar comunidades por nome, tema ou descrição"
+                style={{ flex: '1 1 220px', minHeight: 48 }}
+              />
+              <button type="button" className="btn" disabled={buscandoComunidades} onClick={() => void buscarComunidades()}>
+                {buscandoComunidades ? 'Buscando…' : 'Buscar'}
+              </button>
+            </div>
+            {avisoBuscaComunidades && <p className="card-sub" role="status" style={{ marginTop: 10 }}>{avisoBuscaComunidades}</p>}
+            {(resultadosComunidades || []).map((c) => (
+              <div key={c.id} className="lista-item">
+                <div className="avatar" style={{ background: '#25D366' }} aria-hidden="true">👥</div>
+                <div className="lista-item-corpo">
+                  <div className="lista-item-titulo">{c.nome}</div>
+                  <div className="lista-item-sub">
+                    {[c.tema, c.descricao, `${c.membros} ${c.membros === 1 ? 'membro' : 'membros'}`].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                {c.jaMembro ? (
+                  <span className="selo-verificado">✓ Você participa</span>
+                ) : c.solicitacaoPendente ? (
+                  <span className="selo-verificado">⏳ Solicitação pendente</span>
+                ) : (
+                  <button type="button" className="btn pequeno" onClick={() => void entrarComunidade(c)}>Entrar</button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {canal && (
           <div className="card" style={{ marginBottom: 16 }}>

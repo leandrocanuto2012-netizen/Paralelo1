@@ -2447,3 +2447,16 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
     console.log('Tudo certo.');
   }
 })();
+
+test('comunidades: busca só pública real, privada fora, tema/nome parcial, vazio honesto', () => {
+  const lista = [
+    { id: '1', nome: 'Acessibilidade SJP', descricao: 'Mobilidade', tema: 'inclusão', membros: 3, jaMembro: false, solicitacaoPendente: false, publica: true },
+    { id: '2', nome: 'Grupo fechado', descricao: 'privado', membros: 9, jaMembro: false, solicitacaoPendente: false, publica: false },
+    { id: '3', nome: 'Mães atípicas', descricao: 'Apoio', membros: 0, jaMembro: true, solicitacaoPendente: false, publica: true },
+  ];
+  eq(metaverso.filtrarComunidadesBusca(lista, '').length, 2);
+  eq(metaverso.filtrarComunidadesBusca(lista, 'inclusao')[0].id, '1');
+  eq(metaverso.filtrarComunidadesBusca(lista, 'fechado').length, 0);
+  eq(metaverso.filtrarComunidadesBusca(lista, 'xyz').length, 0);
+  eq(metaverso.filtrarComunidadesBusca([], 'a').length, 0);
+});

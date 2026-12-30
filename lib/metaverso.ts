@@ -165,3 +165,33 @@ export function conexoesComSessaoBanco(conexoes: Conexoes, sessao: SessaoRedesBa
   }
   return resultado;
 }
+
+// ---------- Buscar comunidades (ordem do Leandro, 2026-12-30) ----------
+// Só comunidade pública real do banco aparece; privada nunca entra
+// na busca. Membros = contagem real de memberships ativas, nunca
+// inventada. Entrar em pública grava membership; privada é por
+// convite/solicitação fora da busca.
+export interface ComunidadeBusca {
+  id: string;
+  nome: string;
+  descricao?: string;
+  tema?: string;
+  membros: number;
+  jaMembro: boolean;
+  solicitacaoPendente: boolean;
+}
+export function filtrarComunidadesBusca(
+  comunidades: (ComunidadeBusca & { publica?: boolean })[],
+  termo: string,
+): ComunidadeBusca[] {
+  const t = termo.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  return comunidades
+    .filter((c) => c.publica !== false)
+    .filter((c) => {
+      if (!t) return true;
+      const texto = `${c.nome} ${c.descricao || ''} ${c.tema || ''}`
+        .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      return texto.includes(t);
+    })
+    .map(({ publica: _publica, ...resto }) => resto);
+}

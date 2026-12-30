@@ -2359,6 +2359,7 @@ function App() {
             usuario: pb.usuario || perfil.usuario,
             email: pb.email,
             tipoConta: pb.tipoConta,
+            visivelNaRede: pb.visivelNaRede,
             empresa: pb.empresa || perfil.empresa,
             validacaoEmpresa: pb.validacao || perfil.validacaoEmpresa,
           };

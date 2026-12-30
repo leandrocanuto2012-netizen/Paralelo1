@@ -10,6 +10,7 @@ import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, Usua
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
 import { decidirVoltaLogin, sanitizarErroProvedor } from './volta-login';
+import { filtrarComunidadesBusca } from './metaverso';
 import type { DecisaoVoltaLogin } from './volta-login';
 
 export interface SessaoBanco {
@@ -287,6 +288,7 @@ export interface PerfilBanco {
   statusEmpresa: StatusValidacaoEmpresa | null;
   validacao: ValidacaoEmpresa | null;
   empresa: DadosEmpresa | null;
+  visivelNaRede: boolean;
 }
 
 export async function buscarPerfilBanco(): Promise<{
@@ -311,6 +313,7 @@ export async function buscarPerfilBanco(): Promise<{
       statusEmpresa: validacao?.status || null,
       validacao,
       empresa: (linha.business_data as DadosEmpresa) || null,
+      visivelNaRede: linha.visivel_na_rede === true,
     },
     erro: null,
     sessao,
@@ -359,6 +362,7 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     : null;
   const completo = {
     ...basico,
+    visivel_na_rede: perfil.visivelNaRede === true,
     account_type: perfil.tipoConta || 'pessoal',
     business_data: empresaPublica,
     business_status: perfil.tipoConta === 'empresarial' ? validacao?.status || 'pendente' : 'pendente',
@@ -385,6 +389,7 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     // Só o administrador muda o status no banco (trigger da v2): se a
     // gravação do status foi recusada, grava o resto sem o status —
     // a decisão que vale é a que já está no banco.
+    if (/visivel_na_rede/i.test(texto)) return false;
     if (/validacao|business_status|business_validation|PGRST204|schema cache/i.test(texto)) {
       const respSemStatus = await enviar(semStatus);
       if (respSemStatus.ok) return true;
@@ -1369,14 +1374,14 @@ export async function buscarAmigosBanco(
     const padrao = encodeURIComponent(`*${limpo}*`);
     const [linhas, bloqueios] = await Promise.all([
       linhasBanco<Record<string, unknown>>(
-        `profiles?select=id,name,handle,bio,avatar_url&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
+        `profiles?select=id,name,handle,bio,avatar_url&visivel_na_rede=eq.true&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
       ),
       linhasBanco<{ bloqueador_id: string; bloqueado_id: string }>(
         `direct_bloqueios?select=bloqueador_id,bloqueado_id&or=(bloqueador_id.eq.${encodeURIComponent(sessao.usuarioId)},bloqueado_id.eq.${encodeURIComponent(sessao.usuarioId)})`,
       ).catch(() => [] as { bloqueador_id: string; bloqueado_id: string }[]),
     ]);
     if (linhas === null) {
-      return { estado: 'erro', pessoas: [], mensagem: 'O banco recusou a busca agora. Tente de novo em instantes.' };
+      return { estado: 'erro', pessoas: [], mensagem: 'A busca ainda não está ligada no banco (falta rodar o SQL de visibilidade na rede). Nada foi fingido.' };
     }
     const bloqueados = new Set<string>();
     for (const b of bloqueios || []) {
@@ -1478,7 +1483,7 @@ export async function buscarEmpresasBanco(
     const [linhas, bloqueados] = await Promise.all([
       linhasBanco<Record<string, unknown>>(
         'profiles?select=id,name,handle,bio,avatar_url,account_type,business_data,business_status' +
-          '&account_type=eq.empresarial&business_status=eq.aprovada&order=name.asc&limit=100',
+          '&account_type=eq.empresarial&business_status=eq.aprovada&visivel_na_rede=eq.true&order=name.asc&limit=100',
       ),
       idsBloqueadosBanco(sessao.usuarioId),
     ]);
@@ -1551,7 +1556,7 @@ export async function buscarMentoresBanco(
   try {
     const [linhas, bloqueados] = await Promise.all([
       linhasBanco<Record<string, unknown>>(
-        'profiles?select=id,name,handle,bio,avatar_url,mentor,mentor_area&mentor=eq.true&order=name.asc&limit=100',
+        'profiles?select=id,name,handle,bio,avatar_url,mentor,mentor_area&mentor=eq.true&visivel_na_rede=eq.true&order=name.asc&limit=100',
       ),
       idsBloqueadosBanco(sessao.usuarioId),
     ]);
@@ -1767,4 +1772,87 @@ export async function excluirMuralBanco(id: string): Promise<boolean> {
   if (!resp || !resp.ok) return false;
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   return Array.isArray(linhas) && linhas.length > 0;
+}
+
+// ---------- Ficar visível na rede + Buscar comunidades ----------
+// Ordem do Leandro (2026-12-30): check no início do cadastro; só
+// visível aparece em busca pública. Alterar depois grava no banco.
+export async function salvarVisibilidadeRedeBanco(visivel: boolean): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para mudar sua visibilidade. Nada foi fingido.' };
+  const resp = await restBanco(`profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ visivel_na_rede: visivel }),
+  });
+  if (!resp?.ok) {
+    return { ok: false, mensagem: 'O banco não gravou sua visibilidade. Confira se o SQL de visibilidade na rede já rodou — nada foi fingido.' };
+  }
+  return {
+    ok: true,
+    mensagem: visivel
+      ? 'Você está visível na rede e isso foi gravado no banco. Quem procurar pode te encontrar. ✓'
+      : 'Você saiu das buscas da rede e isso foi gravado no banco.',
+  };
+}
+
+export interface ComunidadeBanco {
+  id: string;
+  nome: string;
+  descricao?: string;
+  tema?: string;
+  membros: number;
+  jaMembro: boolean;
+  solicitacaoPendente: boolean;
+}
+export async function buscarComunidadesBanco(
+  termo: string,
+): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; comunidades: ComunidadeBanco[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', comunidades: [] };
+  try {
+    const [comunidades, membros] = await Promise.all([
+      linhasBanco<Record<string, unknown>>(
+        'communities?select=id,name,description,tema,publica&publica=eq.true&order=name.asc&limit=100',
+      ),
+      linhasBanco<Record<string, unknown>>('memberships?select=community_id,user_id,status&limit=1000'),
+    ]);
+    if (comunidades === null) {
+      return {
+        estado: 'erro', comunidades: [],
+        mensagem: 'A busca de comunidades ainda não está ligada no banco (falta rodar o SQL de visibilidade/comunidades). Nada foi fingido.',
+      };
+    }
+    const contagem = new Map<string, number>();
+    const meuStatus = new Map<string, string>();
+    for (const m of membros || []) {
+      const cid = String(m.community_id);
+      if (m.status !== 'pendente') contagem.set(cid, (contagem.get(cid) || 0) + 1);
+      if (String(m.user_id) === sessao.usuarioId) meuStatus.set(cid, String(m.status || 'ativo'));
+    }
+    const todas = comunidades.map((c): ComunidadeBanco & { publica?: boolean } => ({
+      id: String(c.id),
+      nome: String(c.name || 'Comunidade do ParaLelo'),
+      descricao: typeof c.description === 'string' && c.description ? c.description : undefined,
+      tema: typeof c.tema === 'string' && c.tema ? c.tema : undefined,
+      membros: contagem.get(String(c.id)) || 0,
+      jaMembro: meuStatus.get(String(c.id)) === 'ativo',
+      solicitacaoPendente: meuStatus.get(String(c.id)) === 'pendente',
+      publica: c.publica !== false,
+    }));
+    return { estado: 'ok', comunidades: filtrarComunidadesBusca(todas, termo).slice(0, 30) };
+  } catch {
+    return { estado: 'erro', comunidades: [], mensagem: 'Sem conexão com o banco para buscar comunidades agora. Tente de novo.' };
+  }
+}
+export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para entrar na comunidade. Nada foi fingido.' };
+  const resp = await restBanco('memberships', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ community_id: comunidadeId, user_id: sessao.usuarioId, status: 'ativo' }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: 'O banco não gravou sua entrada na comunidade. Tente de novo — nada foi fingido.' };
+  return { ok: true, mensagem: 'Você entrou na comunidade e isso foi gravado no banco. ✓' };
 }

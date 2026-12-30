@@ -449,6 +449,10 @@ export interface Perfil {
   foto?: string;
   // Conta pessoal ou empresarial/clínica (escolhida no cadastro).
   tipoConta?: 'pessoal' | 'empresarial';
+  // "Ficar visível na rede" (check no início do cadastro, ordem do
+  // Leandro 2026-12-30): só quem marca aparece em busca pública da
+  // rede. Nasce desmarcado; alterar no Perfil grava no banco.
+  visivelNaRede?: boolean;
   email?: string;
   whatsapp?: string;
   uf?: string;

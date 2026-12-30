@@ -11,6 +11,7 @@ import ConfigurarPermissoes from './ConfigurarPermissoes';
 import { CHAVES, gravarJson } from '../lib/store';
 import { registroPermissoes } from '../lib/permissoes';
 import ContaBanco from './ContaBanco';
+import { salvarVisibilidadeRedeBanco } from '../lib/banco';
 import { statusValidacaoEmpresa, validarCadastroEmpresarial } from '../lib/cadastro';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
@@ -781,6 +782,29 @@ export default function Perfil({
             </div>
           )}
         </div>
+      </div>
+
+      <div className="card">
+        <h2>Ficar visível na rede</h2>
+        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 44 }}>
+          <input
+            type="checkbox"
+            checked={perfil.visivelNaRede === true}
+            onChange={async (e) => {
+              const visivel = e.target.checked;
+              const r = await salvarVisibilidadeRedeBanco(visivel);
+              if (r.ok) onSalvarPerfil({ ...perfil, visivelNaRede: visivel });
+              void falar(r.mensagem, config);
+              window.alert(r.mensagem);
+            }}
+            style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }}
+          />
+          <span>
+            <strong>Ficar visível na rede</strong> — marcando, você aparece nas buscas do
+            ParaLelo (pessoas, comunidades e áreas, conforme o tipo da sua conta).
+            Sem marcar, seu perfil não aparece em busca pública.
+          </span>
+        </label>
       </div>
 
       <div className="card">

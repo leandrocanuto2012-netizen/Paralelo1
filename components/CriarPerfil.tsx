@@ -66,6 +66,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
   const [horarios, setHorarios] = useState(emp?.horarios || '');
   const [site, setSite] = useState(emp?.site || '');
   const [declaracao, setDeclaracao] = useState(Boolean(emp?.declaracaoResponsabilidade));
+  const [visivelNaRede, setVisivelNaRede] = useState(Boolean(perfilInicial.visivelNaRede));
   const [erros, setErros] = useState<ErrosCadastro>({});
   const [ouvindo, setOuvindo] = useState(false);
   const inputFoto = useRef<HTMLInputElement>(null);
@@ -154,6 +155,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
       tipoConta,
       empresa,
       foto,
+      visivelNaRede,
     });
   };
 
@@ -257,6 +259,24 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
               veracidade dos dados — o uso da rede só é liberado depois da aprovação.
             </p>
           )}
+        </div>
+
+        <div className="campo">
+          <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 44 }}>
+            <input
+              id="cadastro-visivel-na-rede"
+              type="checkbox"
+              checked={visivelNaRede}
+              onChange={(e) => setVisivelNaRede(e.target.checked)}
+              style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }}
+            />
+            <span>
+              <strong>Ficar visível na rede</strong> — marcando, você aparece nas buscas do
+              ParaLelo (pessoas, comunidades e áreas, conforme o tipo da sua conta) para
+              quem já está na rede te encontrar. Sem marcar, seu perfil não aparece em
+              busca pública. Você pode mudar isso depois no Perfil.
+            </span>
+          </label>
         </div>
 
         {tipoConta === 'empresarial' && (
