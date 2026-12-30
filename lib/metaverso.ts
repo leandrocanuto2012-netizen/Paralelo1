@@ -113,3 +113,55 @@ export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
     rede('x', 'X'),
   ];
 }
+
+// Sessão real do banco (Supabase Auth): o provedor que autenticou a
+// pessoa comprova a conexão. Facebook e Instagram entram pela mesma
+// conta Meta/Facebook — não existe provedor Instagram separado aqui,
+// e a tela declara isso. Salvo à mão continua NÃO conectado; sem
+// provedor na sessão, nada é inventado.
+export interface SessaoRedesBanco {
+  provedores?: string[] | null;
+  nome?: string | null;
+  email?: string | null;
+}
+
+export function conexoesComSessaoBanco(conexoes: Conexoes, sessao: SessaoRedesBanco | null): Conexoes {
+  const provedores = new Set(
+    (sessao?.provedores || []).map((p) => String(p || '').trim().toLowerCase()).filter(Boolean),
+  );
+  if (!provedores.size) return conexoes;
+  const nome = (sessao?.nome || '').trim() || (sessao?.email || '').trim() || 'Conta confirmada';
+  let resultado = conexoes;
+  if (provedores.has('facebook') || provedores.has('meta') || provedores.has('instagram')) {
+    resultado = {
+      ...resultado,
+      facebook: {
+        ...(resultado.facebook || { nome, usuario: '' }),
+        nome: resultado.facebook?.nome || nome,
+        usuario: resultado.facebook?.usuario || '',
+        origem: 'oauth',
+        confirmado: true,
+      },
+      instagram: {
+        ...(resultado.instagram || { nome, usuario: 'via Meta/Facebook' }),
+        nome: resultado.instagram?.nome || nome,
+        usuario: resultado.instagram?.usuario || 'via Meta/Facebook',
+        origem: 'oauth',
+        confirmado: true,
+      },
+    };
+  }
+  if (provedores.has('twitter') || provedores.has('x')) {
+    resultado = {
+      ...resultado,
+      x: {
+        ...(resultado.x || { nome, usuario: '' }),
+        nome: resultado.x?.nome || nome,
+        usuario: resultado.x?.usuario || '',
+        origem: 'oauth',
+        confirmado: true,
+      },
+    };
+  }
+  return resultado;
+}

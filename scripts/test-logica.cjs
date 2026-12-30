@@ -1209,6 +1209,37 @@ test('metaverso: whatsapp salvo orbita sem confirmação; facebook salvo à mão
   ok(face2.conectado, 'facebook com login orbita');
   ok(face2.detalhe.includes('Conectado ✓'), 'detalhe mostra Conectado com selo');
 });
+test('metaverso: sessão Meta real conecta Facebook e Instagram; sem provedor não inventa', () => {
+  const base = {
+    whatsapp: { numeroMascarado: '**** 5913', confirmado: false },
+    facebook: { nome: 'Leandro manual', usuario: '@manual', origem: 'manual', confirmado: false },
+    instagram: null,
+    x: null,
+  };
+  const semSessao = metaverso.redesDoMetaverso(metaverso.conexoesComSessaoBanco(base, null));
+  ok(!semSessao.find((r) => r.chave === 'facebook').conectado, 'sem sessão facebook manual não conecta');
+  ok(!semSessao.find((r) => r.chave === 'instagram').conectado, 'sem sessão instagram não conecta');
+  const google = metaverso.redesDoMetaverso(
+    metaverso.conexoesComSessaoBanco(base, { provedores: ['google'], nome: 'Leandro', email: 'leandro@exemplo.com' }),
+  );
+  ok(!google.find((r) => r.chave === 'facebook').conectado, 'google não vira facebook');
+  const meta = metaverso.conexoesComSessaoBanco(base, {
+    provedores: ['facebook', 'facebook'],
+    nome: 'Leandro Canuto',
+    email: 'leandro@exemplo.com',
+  });
+  const redesMeta = metaverso.redesDoMetaverso(meta);
+  ok(redesMeta.find((r) => r.chave === 'facebook').conectado, 'sessão facebook conecta facebook');
+  ok(redesMeta.find((r) => r.chave === 'instagram').conectado, 'sessão Meta conecta instagram via Meta');
+  ok(meta.instagram.usuario.includes('Meta/Facebook'), 'instagram declara via Meta/Facebook');
+  eq(meta.facebook.usuario, '@manual', 'duplicado/manual preserva usuário salvo');
+  ok(!redesMeta.find((r) => r.chave === 'x').conectado, 'meta não inventa X');
+  const vazio = metaverso.conexoesComSessaoBanco(
+    { whatsapp: null, facebook: null, instagram: null, x: null },
+    { provedores: ['facebook'], nome: '', email: '' },
+  );
+  ok(vazio.facebook.nome.length > 0, 'nome vazio ganha rótulo honesto');
+});
 test('oauth: sem chaves os botões ficam "a configurar"; com chaves as URLs saem certas', () => {
   const vazio = oauth.configOAuth({});
   eq(oauth.oauthConfigurado(vazio, 'facebook'), false);
@@ -1925,7 +1956,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   // com sessão válida: lê autenticado com o token da sessão
   global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'token-sessao', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
-    usuarioId: 'uid-1', email: 'a@exemplo.com',
+    usuarioId: 'uid-1', email: 'a@exemplo.com', provedores: ['email'],
   }));
   chamadas = 0;
   st = await supa401.testarSupabase();
@@ -1945,6 +1976,24 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   st = await supa401.testarSupabase();
   eq(st.estado, 'sessao-vencida'); eq(chamadas, 0, 'vencida não tenta leitura anon');
   eq(global.localStorage.getItem('dado-local'), 'preservado', 'dado local segue preservado');
+  // sessão antiga sem provedor guardado: completa no banco e reconhece Meta
+  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-meta', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
+    usuarioId: 'uid-meta', email: 'meta@exemplo.com',
+  }));
+  responder = async () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      id: 'uid-meta', email: 'meta@exemplo.com',
+      app_metadata: { provider: 'facebook', providers: ['facebook'] },
+      identities: [{ provider: 'facebook' }],
+      user_metadata: { full_name: 'Leandro Canuto' },
+    }),
+    text: async () => '{}',
+  });
+  const sessaoMeta = await banco401.sessaoBancoValida();
+  eq(sessaoMeta.provedores, ['facebook'], 'sessão antiga completa provedor Meta no banco');
+  eq(sessaoMeta.nomeProvedor, 'Leandro Canuto');
 });
 
 

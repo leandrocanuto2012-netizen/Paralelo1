@@ -139,7 +139,8 @@ import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
 import { descricaoDaAba } from '../lib/telas';
-import { centroFicaColorido, redesDoMetaverso } from '../lib/metaverso';
+import { centroFicaColorido, conexoesComSessaoBanco, redesDoMetaverso } from '../lib/metaverso';
+import type { SessaoRedesBanco } from '../lib/metaverso';
 import type { ChaveRede } from '../lib/metaverso';
 import { configOAuth } from '../lib/oauth';
 import type { ConfigOAuth } from '../lib/oauth';
@@ -184,8 +185,10 @@ import {
   registrarDenunciaBanco,
   resolverDenunciaBanco,
   resolverValidacaoEmpresaBanco,
+  entrarComProvedorBanco,
   resolverVoltaLoginBanco,
   sairBanco,
+  sessaoBancoValida,
   sincronizarPerfilBanco,
   trocarSenhaAdminBanco,
 } from '../lib/banco';
@@ -439,6 +442,7 @@ function App() {
   const [grupos, setGrupos] = useState<GrupoParaLelo[]>([]);
   const [topicos, setTopicos] = useState<Topico[]>([]);
   const [conexoes, setConexoes] = useState<Conexoes>(conexoesPadrao());
+  const [sessaoRedesBanco, setSessaoRedesBanco] = useState<SessaoRedesBanco | null>(null);
   const [externos, setExternos] = useState<LinkExterno[]>([]);
   const [servicos, setServicos] = useState<ServicoLink[]>([]);
   const [amigos, setAmigos] = useState<Amigo[]>([]);
@@ -515,6 +519,14 @@ function App() {
         NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
       }),
     [],
+  );
+
+  // Conexões efetivas: o que está salvo no aparelho + provedor real
+  // da sessão do banco. Facebook/Instagram só aparecem conectados
+  // se a sessão Meta comprovar — nunca pelo nome salvo à mão.
+  const conexoesEfetivas = useMemo(
+    () => conexoesComSessaoBanco(conexoes, sessaoRedesBanco),
+    [conexoes, sessaoRedesBanco],
   );
 
   // Carrega o que está guardado no navegador (seed quando é a primeira vez).
@@ -1357,11 +1369,19 @@ function App() {
 
   const salvarConexoes = useCallback(
     (c: Conexoes) => {
-      setConexoes(c);
-      persistir(CHAVES.conexoes, c);
-      if (c.whatsapp) espelhar('whatsapp_connections', payloadWhatsApp(c, null));
+      // A conexão derivada da sessão Meta não vira registro local
+      // permanente: se sair da conta do banco, ela some da órbita.
+      const provedores = new Set((sessaoRedesBanco?.provedores || []).map((p) => p.toLowerCase()));
+      const paraSalvar: Conexoes = { ...c };
+      if (provedores.has('facebook') || provedores.has('meta') || provedores.has('instagram')) {
+        if (!(conexoes.facebook?.origem === 'oauth' && conexoes.facebook.confirmado)) paraSalvar.facebook = conexoes.facebook;
+        if (!(conexoes.instagram?.origem === 'oauth' && conexoes.instagram.confirmado)) paraSalvar.instagram = conexoes.instagram;
+      }
+      setConexoes(paraSalvar);
+      persistir(CHAVES.conexoes, paraSalvar);
+      if (paraSalvar.whatsapp) espelhar('whatsapp_connections', payloadWhatsApp(paraSalvar, null));
     },
-    [persistir, espelhar],
+    [persistir, espelhar, conexoes, sessaoRedesBanco],
   );
 
   // ---------- Minha acessibilidade + laudo ----------
@@ -2273,6 +2293,28 @@ function App() {
     [empresaBloqueada, registrarAcessoAcao, carregarFilasAdminBanco],
   );
 
+  // Lê o provedor real da sessão do banco (completando sessão antiga
+  // em /auth/v1/user) para Metaverso/Redes mostrarem conectado só
+  // com prova da sessão Meta.
+  useEffect(() => {
+    if (!hidratado) return;
+    // Volta OAuth na URL é resolvida pelo efeito seguinte, que
+    // grava/limpa a sessão e atualiza este estado sem corrida.
+    if (window.location.hash.includes('access_token=') || window.location.search.includes('error')) return;
+    let vivo = true;
+    sessaoBancoValida()
+      .then((sessao) => {
+        if (!vivo) return;
+        setSessaoRedesBanco(
+          sessao
+            ? { provedores: sessao.provedores || [], nome: sessao.nomeProvedor || '', email: sessao.email }
+            : null,
+        );
+      })
+      .catch(() => undefined);
+    return () => { vivo = false; };
+  }, [hidratado]);
+
   // Volta do login social/link por e-mail (Google, Facebook/Instagram,
   // X, magic link) e sessão do banco já aberta: resolve de ponta a
   // ponta no banco (sessão + is_admin + perfil) e aplica o destino.
@@ -2302,7 +2344,17 @@ function App() {
         // do banco esquecida no aparelho não abre a rede sozinha.
         if (!volta.entrou && !volta.erro && r.destino !== 'admin') return;
         setAvisoLoginRede(r.aviso);
-        if (r.limparSessao) await sairBanco().catch(() => undefined);
+        if (r.sessao && !r.limparSessao) {
+          setSessaoRedesBanco({
+            provedores: r.sessao.provedores || [],
+            nome: r.sessao.nomeProvedor || '',
+            email: r.sessao.email,
+          });
+        }
+        if (r.limparSessao) {
+          setSessaoRedesBanco(null);
+          await sairBanco().catch(() => undefined);
+        }
         // Perfil que veio do banco vira o perfil deste aparelho
         // (conta existente em aparelho novo entra como ela mesma,
         // não como perfil padrão/seed).
@@ -2328,7 +2380,7 @@ function App() {
           setAdminViaPerfil(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(perfil.usuario || r.sessao.email);
-          setAba('admin');
+          setAba(abaParam === 'metaverso' || abaParam === 'redes' ? abaParam : 'admin');
           setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);
           return;
@@ -2415,10 +2467,20 @@ function App() {
   // para a área de WhatsApp existente, na aba Redes). As preferências
   // de acessibilidade salvas continuam valendo na navegação.
   const navegarRedeAcao = useCallback(
-    (_rede: ChaveRede) => {
+    (rede: ChaveRede) => {
+      const planeta = redesDoMetaverso(conexoesEfetivas).find((p) => p.chave === rede);
+      if ((rede === 'facebook' || rede === 'instagram') && !planeta?.conectado) {
+        const destino = `${window.location.origin}${window.location.pathname}?aba=metaverso`;
+        const erroLogin = entrarComProvedorBanco('facebook', destino);
+        if (erroLogin) {
+          setAvisoLoginRede(erroLogin);
+          irParaAba('redes');
+        }
+        return;
+      }
       irParaAba('redes');
     },
-    [irParaAba],
+    [irParaAba, conexoesEfetivas],
   );
 
   // Descrição da tela atual, para o ParaTela ler com a voz robótica.
@@ -2440,9 +2502,9 @@ function App() {
         comunidades: COMUNIDADES.length,
         minhasComunidades: grupos.filter((g) => g.tipo === 'comunidade').length,
         meusCanais: grupos.filter((g) => g.tipo === 'canal').length,
-        redesConectadas: redesDoMetaverso(conexoes).filter((p) => p.conectado).length,
+        redesConectadas: redesDoMetaverso(conexoesEfetivas).filter((p) => p.conectado).length,
       }),
-    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, convenios, grupos, mentor, conexoes, externos],
+    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, convenios, grupos, mentor, conexoesEfetivas, externos],
   );
 
   // Executa o comando de voz do ParaFala. A resposta falada é a voz de
@@ -2639,7 +2701,7 @@ function App() {
       case 'redes':
         return (
           <Redes
-            conexoes={conexoes}
+            conexoes={conexoesEfetivas}
             externos={externos}
             config={config}
             oauthConfig={oauthConfig}
@@ -2729,7 +2791,7 @@ function App() {
         return (
           <Metaverso
             perfil={perfil}
-            conexoes={conexoes}
+            conexoes={conexoesEfetivas}
             privacidade={privacidade}
             config={config}
             fotoColorida={fotoColorida}
@@ -2816,7 +2878,7 @@ function App() {
         );
     }
   }, [
-    aba, perfil, posts, momentos, config, memberships, topicos, conexoes, externos, servicos, statusSupabase,
+    aba, perfil, posts, momentos, config, memberships, topicos, conexoesEfetivas, externos, servicos, statusSupabase,
     consentimento, apagarDados, amigos, familiares, medicos, mentor, orientacoesMentor,
     criarPostAcao, criarMomentoAcao, reagir, comentar, salvar, excluir, alternarMembershipAcao,
     criarTopicoAcao, responderAcao, excluirTopicoAcao, salvarConexoes, adicionarExternoAcao, removerExterno,

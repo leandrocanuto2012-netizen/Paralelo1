@@ -1,11 +1,12 @@
 // Aba Redes — conexões DE VERDADE (nada de "conectado" falso).
 // WhatsApp: o número fica salvo (primeiro passo) e depois é
 // CONFIRMADO — pela confirmação no wa.me (grátis) ou pelo código da
-// API do WhatsApp Business. Facebook/Instagram/X: dá para salvar o
-// nome/@ à mão (só "Salvo"), e a conexão de verdade é o login oficial
-// (OAuth do Meta / do X). Sem as chaves do Meta/X, os botões mostram
-// "a configurar" — nunca um sucesso falso. As chaves ainda não foram
-// fornecidas; o fluxo funciona assim que forem ligadas (ver README).
+// API do WhatsApp Business. Facebook/Instagram: conexão de verdade é
+// o login oficial Meta pelo banco do ParaLelo (Supabase Auth), o
+// mesmo já provado na tela de login — Instagram entra pela conta
+// Meta/Facebook, sem provedor separado. Salvar nome/@ à mão continua
+// só "Salvo". X ficou de lado por decisão do Leandro e segue
+// honestamente "a configurar".
 import { useEffect, useState } from 'react';
 import type { Acessibilidade, Conexoes, LinkExterno } from '../lib/types';
 import {
@@ -13,19 +14,8 @@ import {
   estadoWhatsApp,
   salvarWhatsApp,
 } from '../lib/conexoes';
-import { gravarConfirmacaoWhatsAppBanco, lerSessaoBanco } from '../lib/banco';
-import {
-  CHAVE_ESTADO_OAUTH,
-  CHAVE_REDE_OAUTH,
-  CHAVE_VERIFIER_OAUTH,
-  estadoBotaoOAuth,
-  gerarCodeChallenge,
-  gerarCodeVerifier,
-  gerarEstadoOAuth,
-  urlLoginOAuth,
-  type ConfigOAuth,
-  type RedeOAuth,
-} from '../lib/oauth';
+import { entrarComProvedorBanco, gravarConfirmacaoWhatsAppBanco, lerSessaoBanco } from '../lib/banco';
+import type { ConfigOAuth } from '../lib/oauth';
 import { descrever, falar } from '../lib/voz';
 import IconeRede, { chaveIconeRede } from './IconeRede';
 
@@ -49,11 +39,11 @@ type ChaveRede = (typeof REDES)[number]['chave'];
 
 const ROTULO_OAUTH: Record<ChaveRede, string> = {
   facebook: 'Entrar com Facebook',
-  instagram: 'Entrar com Instagram',
+  instagram: 'Entrar com Instagram (Meta)',
   x: 'Entrar com X',
 };
 
-export default function Redes({ conexoes, externos, config, oauthConfig, onSalvarConexoes, onAdicionarExterno, onRemoverExterno }: Props) {
+export default function Redes({ conexoes, externos, config, onSalvarConexoes, onAdicionarExterno, onRemoverExterno }: Props) {
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -196,23 +186,18 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
     }
   };
 
-  // Login oficial (OAuth): sai para o provedor e volta com o código.
-  const iniciarOAuth = async (rede: RedeOAuth) => {
-    try {
-      const estado = gerarEstadoOAuth();
-      sessionStorage.setItem(CHAVE_ESTADO_OAUTH, estado);
-      sessionStorage.setItem(CHAVE_REDE_OAUTH, rede);
-      if (rede === 'x') {
-        const verifier = gerarCodeVerifier();
-        sessionStorage.setItem(CHAVE_VERIFIER_OAUTH, verifier);
-        const challenge = await gerarCodeChallenge(verifier);
-        window.location.href = urlLoginOAuth(oauthConfig, rede, estado, challenge);
-      } else {
-        window.location.href = urlLoginOAuth(oauthConfig, rede, estado);
-      }
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui abrir o login.');
+  // Login oficial Facebook/Instagram: mesmo OAuth Meta pelo banco
+  // do ParaLelo já provado na tela de login. A volta cai no
+  // Metaverso; sem convite/perfil, o aviso aparece na tela (nunca
+  // volta calado). X de lado: não chama provedor não configurado.
+  const iniciarOAuth = (rede: ChaveRede) => {
+    if (rede === 'x') {
+      setErro('O login do X está de lado por enquanto e ainda não foi ligado.');
+      return;
     }
+    const destino = `${window.location.origin}${window.location.pathname}?aba=metaverso`;
+    const erroLogin = entrarComProvedorBanco('facebook', destino);
+    if (erroLogin) setErro(erroLogin);
   };
 
   const salvarRede = (chave: ChaveRede) => {
@@ -369,7 +354,6 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
           const c = conexoes[r.chave];
           const f = redeForm[r.chave] || { nome: c?.nome || '', usuario: c?.usuario || '', url: c?.url || '' };
           const oauthConectado = Boolean(c?.origem === 'oauth' && c.confirmado);
-          const estadoBotao = estadoBotaoOAuth(oauthConfig, r.chave);
           return (
             <div key={r.chave} style={{ borderTop: '1px solid var(--borda)', paddingTop: 14, marginTop: 14 }}>
               <div className="lista-item" style={{ padding: 0, border: 'none' }}>
@@ -384,17 +368,21 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
                         : 'Não conectado'}
                   </div>
                 </div>
-                {c ? (
+                {oauthConectado ? (
+                  <span className="chip">✓ Conectado</span>
+                ) : c ? (
                   <button type="button" className="btn secundario pequeno" onClick={() => desconectarRede(r.chave)}>Desconectar</button>
+                ) : r.chave === 'x' ? (
+                  <span className="chip cinza">A configurar</span>
                 ) : (
-                  <button type="button" className="btn pequeno" onClick={() => salvarRede(r.chave)}>Conectar</button>
+                  <button type="button" className="btn pequeno" onClick={() => iniciarOAuth(r.chave)}>Conectar</button>
                 )}
               </div>
 
               {/* Login oficial (OAuth) — a conexão de verdade. */}
               <div style={{ marginTop: 12 }}>
-                {estadoBotao === 'pronto' ? (
-                  <button type="button" className="btn escuro" onClick={() => void iniciarOAuth(r.chave)}>
+                {r.chave !== 'x' ? (
+                  <button type="button" className="btn escuro" onClick={() => iniciarOAuth(r.chave)}>
                     <IconeRede rede={r.chave} /> {ROTULO_OAUTH[r.chave]}
                   </button>
                 ) : (
@@ -403,18 +391,22 @@ export default function Redes({ conexoes, externos, config, oauthConfig, onSalva
                       <IconeRede rede={r.chave} /> {ROTULO_OAUTH[r.chave]}
                     </button>
                     <p className="nota-honesta">
-                      A configurar — o administrador ainda não ligou o login do {r.nome}.
-                      (Falta a chave do app {r.chave === 'x' ? 'do X' : 'Meta'}.)
+                      A configurar — o login do X ficou de lado por enquanto e ainda não foi ligado.
                     </p>
                   </>
                 )}
                 {oauthConectado && (
                   <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginTop: 8 }}>
-                    ✓ Conta confirmada pelo login oficial do {r.nome}.
+                    ✓ Conta confirmada pelo login oficial{r.chave === 'instagram' ? ' Meta/Facebook' : ` do ${r.nome}`}.
                   </p>
                 )}
               </div>
 
+              {!oauthConectado && r.chave !== 'x' && (
+                <p className="nota-honesta">
+                  Login oficial pelo banco do ParaLelo{r.chave === 'instagram' ? ' — Instagram entra pela conta Meta/Facebook' : ''}. Depois de autorizar, você volta para o Metaverso já conectado.
+                </p>
+              )}
               {!oauthConectado && (
                 <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                   <input type="text" placeholder="Nome" value={f.nome} onChange={(e) => setRedeForm((s) => ({ ...s, [r.chave]: { ...f, nome: e.target.value } }))} aria-label={`Nome no ${r.nome}`} style={{ flex: 1, minWidth: 120, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />

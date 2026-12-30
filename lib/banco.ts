@@ -18,6 +18,37 @@ export interface SessaoBanco {
   expiraEm: number; // epoch ms
   usuarioId: string; // auth.users.id (uuid)
   email: string;
+  // Provedores reais que autenticaram no Supabase Auth
+  // (app_metadata/identities): facebook, google, twitter, email...
+  // É isto que prova Facebook/Instagram conectado no Metaverso —
+  // sessão antiga sem este campo é completada em /auth/v1/user.
+  provedores?: string[];
+  nomeProvedor?: string;
+}
+
+function provedoresDeUsuario(usuario: Record<string, unknown>): string[] {
+  const achados = new Set<string>();
+  const appMeta = (usuario.app_metadata || {}) as Record<string, unknown>;
+  const principal = String(appMeta.provider || '').trim().toLowerCase();
+  if (principal) achados.add(principal);
+  if (Array.isArray(appMeta.providers)) {
+    for (const p of appMeta.providers) {
+      const v = String(p || '').trim().toLowerCase();
+      if (v) achados.add(v);
+    }
+  }
+  if (Array.isArray(usuario.identities)) {
+    for (const identidade of usuario.identities as Record<string, unknown>[]) {
+      const v = String(identidade?.provider || '').trim().toLowerCase();
+      if (v) achados.add(v);
+    }
+  }
+  return [...achados];
+}
+
+function nomeDeUsuario(usuario: Record<string, unknown>): string {
+  const meta = (usuario.user_metadata || {}) as Record<string, unknown>;
+  return String(meta.full_name || meta.name || meta.preferred_username || meta.user_name || '').trim();
 }
 
 const CHAVE_SESSAO = 'paralelo-banco-sessao-v1';
@@ -94,6 +125,8 @@ function sessaoDe(dados: Record<string, unknown>): SessaoBanco | null {
     expiraEm,
     usuarioId: String(usuario.id),
     email: String(usuario.email || ''),
+    provedores: provedoresDeUsuario(usuario),
+    nomeProvedor: nomeDeUsuario(usuario),
   };
 }
 
@@ -171,8 +204,12 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
   const cfg = base();
   const sessao = lerSessaoBanco();
   if (!cfg || !sessao) return null;
-  if (!sessao.usuarioId) return completarSessaoBanco();
-  if (sessao.expiraEm > Date.now() + 60_000) return sessao;
+  if (sessao.expiraEm > Date.now() + 60_000) {
+    // Sessão antiga (antes de guardar o provedor) é completada no
+    // banco para o Metaverso reconhecer Facebook/Instagram reais.
+    if (!sessao.usuarioId || sessao.provedores === undefined) return completarSessaoBanco();
+    return sessao;
+  }
   if (!sessao.refreshToken) {
     gravarSessaoBanco(null);
     return null;
@@ -887,10 +924,10 @@ export async function registrarAcessoBanco(usuario: string, acao: string): Promi
 // (magic link) usa o e-mail já configurado no Supabase.
 export type ProvedorBanco = 'google' | 'facebook' | 'twitter';
 
-export function entrarComProvedorBanco(provedor: ProvedorBanco): string | null {
+export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string): string | null {
   const cfg = base();
   if (!cfg) return 'Banco não configurado neste ambiente.';
-  const volta = `${window.location.origin}${window.location.pathname}`;
+  const volta = destino || `${window.location.origin}${window.location.pathname}`;
   window.location.href = `${cfg.url}/auth/v1/authorize?provider=${provedor}&redirect_to=${encodeURIComponent(volta)}`;
   return null;
 }
@@ -927,7 +964,12 @@ function limparUrlVolta(): void {
   try {
     const q = new URLSearchParams(window.location.search);
     const convite = q.get('convite');
-    const busca = convite ? `?convite=${encodeURIComponent(convite)}` : '';
+    const aba = q.get('aba');
+    const partes = [
+      convite ? `convite=${encodeURIComponent(convite)}` : '',
+      aba === 'metaverso' || aba === 'redes' ? `aba=${aba}` : '',
+    ].filter(Boolean);
+    const busca = partes.length ? `?${partes.join('&')}` : '';
     window.history.replaceState(null, '', window.location.pathname + busca);
   } catch {
     /* limpar é cosmético; a decisão da volta não depende disso */
@@ -985,26 +1027,31 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
   const cfg = base();
   const sessao = lerSessaoBanco();
   if (!cfg || !sessao?.accessToken) return null;
-  if (sessao.usuarioId && sessao.email) return sessaoBancoValida();
+  if (sessao.usuarioId && sessao.email && sessao.provedores !== undefined) return sessao;
   try {
     const resp = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: cabecalhos(cfg.chave, sessao.accessToken),
     });
     if (!resp.ok) {
+      // Sessão já identificada não é destruída só porque a leitura
+      // do provedor falhou; sem id, não há sessão aproveitável.
+      if (sessao.usuarioId) return sessao;
       gravarSessaoBanco(null);
       return null;
     }
     const usuario = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!usuario.id) return null;
+    if (!usuario.id) return sessao.usuarioId ? sessao : null;
     const completa: SessaoBanco = {
       ...sessao,
       usuarioId: String(usuario.id),
-      email: String(usuario.email || ''),
+      email: String(usuario.email || sessao.email || ''),
+      provedores: provedoresDeUsuario(usuario),
+      nomeProvedor: nomeDeUsuario(usuario) || sessao.nomeProvedor || '',
     };
-    if (!gravarSessaoBanco(completa)) return null;
+    if (!gravarSessaoBanco(completa)) return completa;
     return completa;
   } catch {
-    return null;
+    return sessao.usuarioId ? sessao : null;
   }
 }
 
