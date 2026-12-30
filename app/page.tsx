@@ -486,6 +486,7 @@ function App() {
   // 'falha' quando a rota não respondeu (não é convite inválido).
   const [conferenciaConvite, setConferenciaConvite] = useState<'sem-token' | 'verificando' | 'pronto' | 'falha'>('sem-token');
   const [tentativaConvite, setTentativaConvite] = useState(0);
+  const [pessoaDirectInicial, setPessoaDirectInicial] = useState<{ id: string; nome: string; usuario?: string } | null>(null);
   // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
   const [adminViaPerfil, setAdminViaPerfil] = useState(false);
   // Fila de validação empresarial gravada no banco (Admin).
@@ -2632,6 +2633,7 @@ function App() {
       case 'direct':
         return (
           <Direct
+            pessoaInicial={pessoaDirectInicial}
             config={config}
             onDenunciar={denunciarAcao}
             onIrPerfil={() => irParaAba('perfil')}
@@ -2649,19 +2651,18 @@ function App() {
             config={config}
             onAdicionar={adicionarAmigoAcao}
             onRemover={removerAmigoAcao}
-            onEnviarConvite={enviarConviteAcao}
             onAceitarConvite={aceitarConviteAcao}
             onRecusarConvite={recusarConviteAcao}
             onCancelarConvite={cancelarConviteAcao}
             onDesfazer={desfazerAcao}
             onAgendarEncontro={agendarEncontroAcao}
             onCancelarEncontro={cancelarEncontroAcao}
-            onEditarLugar={editarLugarAmigoAcao}
             onDenunciar={denunciarAcao}
             convitesLink={convitesLink}
             carimbos={carimbos}
             pontuacao={pontuacao}
             verificado={verificado}
+            onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }}
             onCriarConviteLink={criarConviteLinkAcao}
             onRevogarConviteLink={revogarConviteLinkAcao}
           />

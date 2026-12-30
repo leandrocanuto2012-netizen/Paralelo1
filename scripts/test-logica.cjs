@@ -692,7 +692,8 @@ test('moderação: bloquear esconde o usuário e desbloquear restaura (com desfa
 
 // ---------- Números da rede e Total da rede ----------
 test('números: usuários on/off, acessos do dia e posts por usuário batem com os registros', () => {
-  const agora = Date.now();
+  const meioDia = new Date(); meioDia.setHours(12, 0, 0, 0);
+  const agora = meioDia.getTime();
   const acessos = [
     { id: '1', usuario: '@leandro', acao: 'entrou no app', criadoEm: agora - 5 * 60 * 1000 },
     { id: '2', usuario: '@leandro', acao: 'entrou no app', criadoEm: agora - 2 * 24 * 3600 * 1000 },
@@ -1978,6 +1979,63 @@ test('convite caminho completo: gerar, registrar, validar, aceitar; espera/falha
   ok(passaporte.includes('linkVale') && passaporte.includes('barraria quem recebesse'), 'link antigo não compartilha');
   const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convites.sql'), 'utf8');
   ok(sql.includes('grant select, insert on table') && sql.includes('public.convites_revogados'), 'grants só das tabelas de convite');
+});
+
+
+// ---------- Procurar amigo: só pessoa real do banco, sem lugar/cadastro por nome ----------
+test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, bloqueado fora', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoBusca = require('/tmp/paralelo-test/banco.js');
+  eq(bancoBusca.classificarTermoBusca('@L'), 'nome');
+  eq(bancoBusca.classificarTermoBusca('maria@exemplo.com'), 'email');
+  eq(bancoBusca.classificarTermoBusca('(41) 99999-9999'), 'telefone');
+  const pessoas = [
+    { id: 'u-leandro', name: 'Leandro', handle: 'leandro', bio: 'oi', avatar_url: null },
+    { id: 'u-lara', name: 'Lara', handle: 'lara', bio: null, avatar_url: null },
+    { id: 'u-bloq', name: 'Lúcia Bloqueada', handle: 'lucia', bio: null, avatar_url: null },
+  ];
+  let chamadas = 0;
+  global.fetch = async (url, init = {}) => {
+    chamadas++;
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados) });
+    if (url.includes('/rpc/buscar_pessoa_contato_exato')) {
+      const termo = JSON.parse(init.body).p_termo;
+      return json(termo.includes('@') || termo.replace(/\D/g, '').length >= 10 ? [pessoas[0]] : []);
+    }
+    if (url.includes('direct_bloqueios')) return json([{ bloqueador_id: 'eu', bloqueado_id: 'u-bloq' }]);
+    if (url.includes('/rest/v1/profiles')) {
+      const u = decodeURIComponent(url).toLowerCase();
+      return json(pessoas.filter((p) => u.includes('*le*') ? p.handle.includes('le') : p.name.toLowerCase().includes('l') || p.handle.includes('l')));
+    }
+    if (url.includes('/rest/v1/amizades')) return json({}, 201);
+    return json({}, 404);
+  };
+  global.localStorage.clear();
+  chamadas = 0;
+  let r = await bancoBusca.buscarAmigosBanco('@L');
+  eq(r.estado, 'sem-sessao'); eq(chamadas, 0, 'sem sessão não busca nem finge');
+  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'eu', email: 'eu@exemplo.com',
+  }));
+  r = await bancoBusca.buscarAmigosBanco('@L');
+  eq(r.pessoas.map((p) => p.usuario), ['@leandro', '@lara'], '@L puxa quem tem L, bloqueada fora');
+  r = await bancoBusca.buscarAmigosBanco('@LE');
+  eq(r.pessoas.map((p) => p.usuario), ['@leandro'], '@LE refina');
+  r = await bancoBusca.buscarAmigosBanco('leandro@exemplo.com');
+  eq(r.pessoas.length, 1); ok(!JSON.stringify(r.pessoas).includes('@exemplo.com'), 'e-mail não é exposto');
+  r = await bancoBusca.buscarAmigosBanco('(41) 99999-9999');
+  eq(r.pessoas.length, 1); ok(!JSON.stringify(r.pessoas).includes('99999'), 'telefone não é exposto');
+  const add = await bancoBusca.adicionarAmigoBanco('u-leandro');
+  eq(add.ok, true, 'adicionar pessoa localizada grava no banco');
+  const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
+  ok(amigos.includes('Procurar amigo / Localizar pessoa'), 'busca existe');
+  ok(!amigos.includes('amigo-nome') && !amigos.includes('Mandar convite de amizade'), 'sem cadastrar amigo por nome');
+  ok(!amigos.includes('amigo-lugar') && !amigos.includes('MapaLugar') && !amigos.includes('Editar lugar'), 'sem lugar/localização em amigos');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-busca-amigos.sql'), 'utf8');
+  ok(sql.includes('localizar_email') && sql.includes('buscar_pessoa_contato_exato') && sql.includes('public.amizades'), 'SQL consentimento + amizade no banco');
 });
 
 

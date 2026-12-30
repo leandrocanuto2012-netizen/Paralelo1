@@ -3,18 +3,17 @@
 // recusar convites recebidos, desfazer a última ação, ver o histórico de
 // convites e os encontros no Google Maps. Tudo começa vazio: nenhum
 // amigo, convite ou encontro inventado.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, AlvoDenuncia, Amigo, Carimbo, ConviteAmizade, ConviteLink, Encontro, EventoConvite, MotivoDenuncia, Privacidade } from '../lib/types';
 import { formatarValidadeConvite, mensagemConviteAmizade, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
 import type { PontuacaoConvidador } from '../lib/store';
-import { mostrarLocalizacaoEfetiva, podeVer, visibilidadeEfetiva } from '../lib/store';
-import { linkGoogleMaps } from '../lib/mapas';
+import { podeVer, visibilidadeEfetiva } from '../lib/store';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
-import MapaLugar from './MapaLugar';
 import Denunciar from './Denunciar';
 import PassaporteConvite from './PassaporteConvite';
 import IconeRede from './IconeRede';
+import { adicionarAmigoBanco, buscarAmigosBanco, salvarLocalizacaoContatoBanco, type PessoaBuscaAmigo } from '../lib/banco';
 
 interface Props {
   amigos: Amigo[];
@@ -24,16 +23,15 @@ interface Props {
   remetente: string;
   privacidade: Privacidade;
   config: Acessibilidade;
-  onAdicionar: (input: { nome: string; lugar?: string }) => string | null;
+  onAdicionar: (input: { nome: string }) => string | null;
+  onConversarDirect?: (pessoa: PessoaBuscaAmigo) => void;
   onRemover: (id: string) => void;
-  onEnviarConvite: (input: { nome: string; contato?: string; encontro?: Encontro }) => string | null;
   onAceitarConvite: (id: string, encontro?: Encontro) => string | null;
   onRecusarConvite: (id: string) => string | null;
   onCancelarConvite: (id: string) => string | null;
   onDesfazer: () => void;
   onAgendarEncontro: (amigoId: string, encontro: Encontro) => string | null;
   onCancelarEncontro: (amigoId: string) => void;
-  onEditarLugar: (amigoId: string, lugar: string) => void;
   onDenunciar: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
   // Convites por link (Passaporte ParaLelo): só com link dá para criar conta.
   convitesLink: ConviteLink[];
@@ -46,7 +44,7 @@ interface Props {
 }
 
 export const TEXTO_DESCRICAO_AMIGOS =
-  'Tela Amigos. Aqui ficam as pessoas que você adicionou como amigas. Para adicionar, escreva o nome e toque em adicionar amigo. Para convidar alguém, escreva o nome e toque em mandar convite: o convite sai pelo WhatsApp ou pelo compartilhar, e você pode marcar um encontro com data, hora e lugar. Os convites que você receber aparecem em convites recebidos, com aceitar e recusar. Depois de aceitar, enviar ou remover, aparece o botão desfazer para reverter a ação. No fim da tela fica o histórico de convites, com data e hora de tudo o que aconteceu.';
+  'Tela Amigos. Aqui ficam as pessoas que você adicionou como amigas. Para procurar amigo, digite nome, arroba, e-mail ou telefone de quem já está cadastrado no ParaLelo. Para convidar quem ainda não está na rede, gere o convite por link do Passaporte. Os convites que você receber aparecem em convites recebidos, com aceitar e recusar. Depois de aceitar, enviar ou remover, aparece o botão desfazer para reverter a ação. No fim da tela fica o histórico de convites, com data e hora de tudo o que aconteceu.';
 
 const ROTULO_EVENTO: Record<EventoConvite['tipo'], string> = {
   enviado: 'Convite enviado',
@@ -63,7 +61,7 @@ export function formatarDataHora(ts: number): string {
 
 export function formatarEncontro(e: Encontro): string {
   const [ano, mes, dia] = e.data.split('-');
-  return `${dia}/${mes}/${ano} às ${e.hora} — ${e.lugar}`;
+  return `${dia}/${mes}/${ano} às ${e.hora}`;
 }
 
 export default function Amigos({
@@ -76,14 +74,12 @@ export default function Amigos({
   config,
   onAdicionar,
   onRemover,
-  onEnviarConvite,
   onAceitarConvite,
   onRecusarConvite,
   onCancelarConvite,
   onDesfazer,
   onAgendarEncontro,
   onCancelarEncontro,
-  onEditarLugar,
   onDenunciar,
   convitesLink,
   carimbos,
@@ -91,25 +87,23 @@ export default function Amigos({
   verificado = false,
   onCriarConviteLink,
   onRevogarConviteLink,
+  onConversarDirect,
 }: Props) {
-  const [nome, setNome] = useState('');
-  const [lugar, setLugar] = useState('');
-  const [conviteNome, setConviteNome] = useState('');
-  const [conviteContato, setConviteContato] = useState('');
-  const [encData, setEncData] = useState('');
-  const [encHora, setEncHora] = useState('');
-  const [encLugar, setEncLugar] = useState('');
+  const [buscaAmigo, setBuscaAmigo] = useState('');
+  const [resultadosBusca, setResultadosBusca] = useState<PessoaBuscaAmigo[]>([]);
+  const [estadoBusca, setEstadoBusca] = useState<'parado' | 'buscando' | 'sem-sessao' | 'vazio' | 'erro' | 'ok'>('parado');
+  const [msgBusca, setMsgBusca] = useState<string | null>(null);
+  const [localizarEmail, setLocalizarEmail] = useState(false);
+  const [localizarTelefone, setLocalizarTelefone] = useState(false);
+  const [meuTelefone, setMeuTelefone] = useState('');
+  const buscaSeq = useRef(0);
   const [aceiteId, setAceiteId] = useState<string | null>(null);
   const [aceiteData, setAceiteData] = useState('');
   const [aceiteHora, setAceiteHora] = useState('');
-  const [aceiteLugar, setAceiteLugar] = useState('');
-  const [editandoLugarId, setEditandoLugarId] = useState<string | null>(null);
-  const [editandoLugar, setEditandoLugar] = useState('');
   const [editandoEncontroId, setEditandoEncontroId] = useState<string | null>(null);
   const [denunciarId, setDenunciarId] = useState<string | null>(null);
   const [encAmigoData, setEncAmigoData] = useState('');
   const [encAmigoHora, setEncAmigoHora] = useState('');
-  const [encAmigoLugar, setEncAmigoLugar] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   // Convite por link (Passaporte ParaLelo).
@@ -121,60 +115,60 @@ export default function Amigos({
 
   const enviados = convites.filter((c) => c.direcao === 'enviado');
   const recebidos = convites.filter((c) => c.direcao === 'recebido');
-  const mostraMapa = mostrarLocalizacaoEfetiva(privacidade);
   const visAmigos = visibilidadeEfetiva(privacidade, 'verAmigos');
-  const aceitaConvites = privacidade.modoMestre === 'tudo-privado' ? false : privacidade.receberConvites !== 'ninguem';
 
-  const encontroDoForm = (data: string, hora: string, lugar: string): Encontro | undefined => {
-    if (!data && !hora && !lugar) return undefined;
-    return { data, hora, lugar };
+  const encontroDoForm = (data: string, hora: string): Encontro | undefined => {
+    if (!data && !hora) return undefined;
+    return { data, hora, lugar: '' };
   };
 
-  const adicionar = () => {
-    const msg = onAdicionar({ nome, lugar: lugar || undefined });
-    if (msg) {
-      setErro(msg);
+  const procurarAmigo = async (termo: string) => {
+    const seq = ++buscaSeq.current;
+    if (!termo.trim()) {
+      setResultadosBusca([]);
+      setEstadoBusca('parado');
+      setMsgBusca(null);
+      return;
+    }
+    setEstadoBusca('buscando');
+    const r = await buscarAmigosBanco(termo).catch(() => ({ estado: 'erro' as const, pessoas: [], mensagem: 'Sem conexão com o banco para buscar agora.' }));
+    if (seq !== buscaSeq.current) return;
+    setResultadosBusca(r.pessoas);
+    if (r.estado === 'sem-sessao') {
+      setEstadoBusca('sem-sessao');
+      setMsgBusca('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para procurar pessoas cadastradas. Sem entrar, nenhuma busca é fingida.');
+    } else if (r.estado === 'erro') {
+      setEstadoBusca('erro');
+      setMsgBusca(r.mensagem || 'O banco recusou a busca agora. Tente de novo.');
+    } else if (!r.pessoas.length) {
+      setEstadoBusca('vazio');
+      setMsgBusca('Nenhuma pessoa cadastrada no banco encontrada com essa busca. Por e-mail/telefone, só aparece quem autorizou ser localizado assim.');
+    } else {
+      setEstadoBusca('ok');
+      setMsgBusca(null);
+    }
+  };
+  useEffect(() => {
+    const t = setTimeout(() => void procurarAmigo(buscaAmigo), 450);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buscaAmigo]);
+  const salvarLocalizacao = async () => {
+    const okSalvar = await salvarLocalizacaoContatoBanco({
+      email: localizarEmail,
+      telefone: localizarTelefone,
+      numero: meuTelefone,
+    }).catch(() => false);
+    if (!okSalvar) {
+      setErro('Não consegui gravar sua autorização de localização no banco. Nada foi fingido — entre na conta do banco e tente de novo.');
       return;
     }
     setErro(null);
-    setAviso(null);
-    setNome('');
-    setLugar('');
-    void falar('Amigo adicionado!', config);
-  };
-
-  const enviarConvite = () => {
-    const encontro = encontroDoForm(encData, encHora, encLugar);
-    const msg = onEnviarConvite({ nome: conviteNome, contato: conviteContato || undefined, encontro });
-    if (msg) {
-      setErro(msg);
-      return;
-    }
-    setErro(null);
-    const texto = mensagemConviteAmizade(remetente);
-    try {
-      const nav = window.navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
-      if (nav.share) {
-        void nav.share({ text: texto }).catch(() => {
-          window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
-        });
-      } else {
-        window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
-      }
-    } catch {
-      window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
-    }
-    setConviteNome('');
-    setConviteContato('');
-    setEncData('');
-    setEncHora('');
-    setEncLugar('');
-    setAviso('Convite enviado! Ele fica listado abaixo como pendente.');
-    void falar('Convite enviado!', config);
+    setAviso('Autorização de localização gravada no banco. Só quem souber seu e-mail/telefone exato te encontra, e seu contato não aparece para ninguém.');
   };
 
   const aceitar = (id: string, comEncontro: boolean) => {
-    const encontro = comEncontro ? encontroDoForm(aceiteData, aceiteHora, aceiteLugar) : undefined;
+    const encontro = comEncontro ? encontroDoForm(aceiteData, aceiteHora) : undefined;
     const msg = onAceitarConvite(id, encontro);
     if (msg) {
       setErro(msg);
@@ -184,7 +178,6 @@ export default function Amigos({
     setAceiteId(null);
     setAceiteData('');
     setAceiteHora('');
-    setAceiteLugar('');
     setAviso('Convite aceito! A pessoa entrou na sua lista de amigos.');
     void falar('Convite aceito!', config);
   };
@@ -200,7 +193,7 @@ export default function Amigos({
   };
 
   const agendar = (amigoId: string) => {
-    const msg = onAgendarEncontro(amigoId, { data: encAmigoData, hora: encAmigoHora, lugar: encAmigoLugar });
+    const msg = onAgendarEncontro(amigoId, { data: encAmigoData, hora: encAmigoHora, lugar: '' });
     if (msg) {
       setErro(msg);
       return;
@@ -271,59 +264,75 @@ export default function Amigos({
           )}
         </div>
 
+        <h3 style={{ margin: '8px 0 6px' }}>Procurar amigo / Localizar pessoa</h3>
+        <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
+          Só aparece quem está realmente cadastrado no banco do ParaLelo. Digite nome ou @ — por exemplo,
+          @L mostra quem tem L e @LE refina. E-mail ou telefone exato também localiza, sem mostrar o
+          contato de ninguém.
+        </p>
         <div className="campo">
-          <label htmlFor="amigo-nome">Nome do amigo</label>
+          <label htmlFor="procurar-amigo">Nome, @, e-mail ou telefone</label>
           <input
-            id="amigo-nome"
-            type="text"
-            value={nome}
-            onChange={(e) => setNome(e.target.value)}
-            placeholder="Ex.: João Silva"
-            onKeyDown={(e) => { if (e.key === 'Enter') adicionar(); }}
+            id="procurar-amigo"
+            type="search"
+            value={buscaAmigo}
+            onChange={(e) => setBuscaAmigo(e.target.value)}
+            placeholder="Ex.: @le, Maria, e-mail ou telefone"
+            autoComplete="off"
           />
         </div>
-        <div className="campo">
-          <label htmlFor="amigo-lugar">Lugar (opcional — cidade/bairro)</label>
-          <input id="amigo-lugar" type="text" value={lugar} onChange={(e) => setLugar(e.target.value)} placeholder="Ex.: São José dos Pinhais" />
+        <button type="button" className="btn" onClick={() => void procurarAmigo(buscaAmigo)} disabled={estadoBusca === 'buscando'}>
+          {estadoBusca === 'buscando' ? 'Procurando…' : 'Procurar amigo'}
+        </button>
+        {msgBusca && <p className="ajuda" role="status" style={{ marginTop: 12 }}>{msgBusca}</p>}
+        {resultadosBusca.map((pessoa) => (
+          <div key={pessoa.id} className="lista-item" style={{ flexWrap: 'wrap', marginTop: 10 }}>
+            <div className="avatar" style={{ background: '#128C7E' }}>
+              {pessoa.foto ? <img src={pessoa.foto} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} /> : (pessoa.nome.trim()[0]?.toUpperCase() || '?')}
+            </div>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">{pessoa.nome}{pessoa.usuario ? ` · ${pessoa.usuario}` : ''}</div>
+              {pessoa.bio && <div className="lista-item-sub">{pessoa.bio}</div>}
+            </div>
+            <button
+              type="button"
+              className="btn secundario pequeno"
+              onClick={() => void (async () => {
+                const r = await adicionarAmigoBanco(pessoa.id).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                if (!r.ok) { setErro(r.mensagem); return; }
+                const msg = onAdicionar({ nome: pessoa.nome });
+                if (msg && !/já|existe/i.test(msg)) setErro(msg);
+                else { setErro(null); setAviso(r.mensagem); }
+              })()}
+            >
+              Adicionar amigo
+            </button>
+            {onConversarDirect && (
+              <button type="button" className="btn pequeno" onClick={() => onConversarDirect(pessoa)}>
+                Conversar no Direct
+              </button>
+            )}
+          </div>
+        ))}
+        <div style={{ marginTop: 16 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
+            <input type="checkbox" checked={localizarEmail} onChange={(e) => setLocalizarEmail(e.target.checked)} />
+            Permitir que me encontrem pelo meu e-mail exato
+          </label>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
+            <input type="checkbox" checked={localizarTelefone} onChange={(e) => setLocalizarTelefone(e.target.checked)} />
+            Permitir que me encontrem pelo meu telefone exato
+          </label>
+          {localizarTelefone && (
+            <div className="campo">
+              <label htmlFor="meu-telefone-busca">Meu telefone com DDD</label>
+              <input id="meu-telefone-busca" type="tel" value={meuTelefone} onChange={(e) => setMeuTelefone(e.target.value)} placeholder="Ex.: (41) 99999-9999" autoComplete="tel" />
+            </div>
+          )}
+          <button type="button" className="btn secundario" onClick={() => void salvarLocalizacao()}>
+            Salvar autorização de localização
+          </button>
         </div>
-        <button type="button" className="btn" onClick={adicionar}>Adicionar amigo</button>
-
-        <h3 style={{ margin: '24px 0 6px' }}>Mandar convite de amizade</h3>
-        {aceitaConvites ? (
-          <>
-            <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
-              O convite sai pelo WhatsApp ou pelo compartilhar do aparelho, com a mensagem do ParaLelo.
-              Você pode marcar um encontro junto com o convite. Depois de enviar, ele fica listado abaixo como pendente.
-            </p>
-            <div className="campo">
-              <label htmlFor="convite-nome">Nome de quem vai receber o convite</label>
-              <input id="convite-nome" type="text" value={conviteNome} onChange={(e) => setConviteNome(e.target.value)} placeholder="Ex.: Maria Souza" />
-            </div>
-            <div className="campo">
-              <label htmlFor="convite-contato">Contato (opcional)</label>
-              <input id="convite-contato" type="text" value={conviteContato} onChange={(e) => setConviteContato(e.target.value)} placeholder="Telefone ou @ da pessoa" />
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <div className="campo" style={{ flex: 1, minWidth: 140 }}>
-                <label htmlFor="convite-data">Data do encontro (opcional)</label>
-                <input id="convite-data" type="date" value={encData} onChange={(e) => setEncData(e.target.value)} />
-              </div>
-              <div className="campo" style={{ flex: 1, minWidth: 110 }}>
-                <label htmlFor="convite-hora">Hora (opcional)</label>
-                <input id="convite-hora" type="time" value={encHora} onChange={(e) => setEncHora(e.target.value)} />
-              </div>
-            </div>
-            <div className="campo">
-              <label htmlFor="convite-lugar">Lugar do encontro (opcional)</label>
-              <input id="convite-lugar" type="text" value={encLugar} onChange={(e) => setEncLugar(e.target.value)} placeholder="Ex.: Praça da cidade" />
-            </div>
-            <button type="button" className="btn" onClick={enviarConvite}><IconeRede rede="whatsapp" /> Mandar convite</button>
-          </>
-        ) : (
-          <p style={{ color: 'var(--muted)' }}>
-            Você escolheu não receber convites de amizade. Para mandar convites, mude em Perfil → Privacidade e Segurança.
-          </p>
-        )}
 
         <h3 style={{ margin: '24px 0 6px' }}>Convidar para o ParaLelo</h3>
         <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
@@ -392,9 +401,8 @@ export default function Amigos({
                 {c.contato ? ` · ${c.contato}` : ''}
               </div>
               {c.encontro && (
-                <div className="lista-item-sub">📍 Encontro: {formatarEncontro(c.encontro)}</div>
+                <div className="lista-item-sub">Encontro: {formatarEncontro(c.encontro)}</div>
               )}
-              {c.encontro && mostraMapa && <MapaLugar lugar={c.encontro.lugar} />}
             </div>
             {c.status === 'pendente' && (
               <button type="button" className="btn secundario pequeno" onClick={() => onCancelarConvite(c.id)}>
@@ -421,9 +429,8 @@ export default function Amigos({
                 {c.contato ? ` · ${c.contato}` : ''}
               </div>
               {c.encontro && (
-                <div className="lista-item-sub">📍 Encontro: {formatarEncontro(c.encontro)}</div>
+                <div className="lista-item-sub">Encontro: {formatarEncontro(c.encontro)}</div>
               )}
-              {c.encontro && mostraMapa && <MapaLugar lugar={c.encontro.lugar} />}
             </div>
             {c.status === 'pendente' && (
               <>
@@ -451,8 +458,6 @@ export default function Amigos({
                   </div>
                 </div>
                 <div className="campo">
-                  <label htmlFor={`aceite-lugar-${c.id}`}>Lugar do encontro</label>
-                  <input id={`aceite-lugar-${c.id}`} type="text" value={aceiteLugar} onChange={(e) => setAceiteLugar(e.target.value)} placeholder="Ex.: Praça da cidade" />
                 </div>
                 <button type="button" className="btn" onClick={() => aceitar(c.id, true)}>
                   Confirmar aceite com encontro
@@ -476,7 +481,7 @@ export default function Amigos({
           <div className="vazio">
             <div className="vazio-icone">👥</div>
             <p><strong>Você ainda não tem amigos adicionados.</strong></p>
-            <p>Escreva o nome acima e toque em adicionar amigo, ou mande um convite.</p>
+            <p>Procure acima quem já está cadastrado no banco, ou mande um convite.</p>
           </div>
         )}
         {amigos.map((a) => (
@@ -484,39 +489,8 @@ export default function Amigos({
             <div className="avatar" style={{ background: '#128C7E' }}>{a.nome.trim()[0]?.toUpperCase() || '?'}</div>
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">{a.nome}</div>
-              {a.lugar && (
-                <div className="lista-item-sub">
-                  📍 {a.lugar}
-                  {mostraMapa && (
-                    <>
-                      {' · '}
-                      <a href={linkGoogleMaps(a.lugar)} target="_blank" rel="noreferrer">Ver no Google Maps ↗</a>
-                    </>
-                  )}
-                </div>
-              )}
               {a.encontro && (
-                <div className="lista-item-sub">📍 Encontro: {formatarEncontro(a.encontro)}</div>
-              )}
-              {a.encontro && mostraMapa && <MapaLugar lugar={a.encontro.lugar} />}
-              {editandoLugarId === a.id && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    value={editandoLugar}
-                    onChange={(e) => setEditandoLugar(e.target.value)}
-                    placeholder="Cidade/bairro"
-                    aria-label="Lugar do amigo"
-                    style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
-                  />
-                  <button
-                    type="button"
-                    className="btn pequeno"
-                    onClick={() => { onEditarLugar(a.id, editandoLugar); setEditandoLugarId(null); }}
-                  >
-                    Salvar lugar
-                  </button>
-                </div>
+                <div className="lista-item-sub">Encontro: {formatarEncontro(a.encontro)}</div>
               )}
               {editandoEncontroId === a.id && (
                 <div style={{ marginTop: 8 }}>
@@ -525,14 +499,6 @@ export default function Amigos({
                     <input type="time" value={encAmigoHora} onChange={(e) => setEncAmigoHora(e.target.value)} aria-label="Hora do encontro" style={{ flex: 1, minWidth: 110, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
                   </div>
                   <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                    <input
-                      type="text"
-                      value={encAmigoLugar}
-                      onChange={(e) => setEncAmigoLugar(e.target.value)}
-                      placeholder="Lugar do encontro"
-                      aria-label="Lugar do encontro"
-                      style={{ flex: 1, minWidth: 160, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }}
-                    />
                     <button type="button" className="btn pequeno" onClick={() => agendar(a.id)}>
                       Salvar encontro
                     </button>
@@ -547,20 +513,9 @@ export default function Amigos({
               type="button"
               className="btn secundario pequeno"
               onClick={() => {
-                setEditandoLugarId(editandoLugarId === a.id ? null : a.id);
-                setEditandoLugar(a.lugar || '');
-              }}
-            >
-              Editar lugar
-            </button>
-            <button
-              type="button"
-              className="btn secundario pequeno"
-              onClick={() => {
                 setEditandoEncontroId(editandoEncontroId === a.id ? null : a.id);
                 setEncAmigoData(a.encontro?.data || '');
                 setEncAmigoHora(a.encontro?.hora || '');
-                setEncAmigoLugar(a.encontro?.lugar || '');
               }}
             >
               {a.encontro ? 'Trocar encontro' : 'Agendar encontro'}
@@ -610,7 +565,7 @@ export default function Amigos({
               <div className="lista-item-titulo">{ROTULO_EVENTO[e.tipo]} — {e.nome}</div>
               <div className="lista-item-sub">{formatarDataHora(e.criadoEm)}</div>
               {e.encontro && (
-                <div className="lista-item-sub">📍 Encontro: {formatarEncontro(e.encontro)}</div>
+                <div className="lista-item-sub">Encontro: {formatarEncontro(e.encontro)}</div>
               )}
             </div>
           </div>

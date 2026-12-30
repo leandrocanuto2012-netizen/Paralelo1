@@ -1263,3 +1263,121 @@ export async function excluirMensagemDirectBanco(mensagemId: string): Promise<bo
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   return Array.isArray(linhas) && linhas.length > 0;
 }
+
+// ---------- Procurar amigo / localizar pessoa (2026-12-29) ----------
+// Só pessoas realmente cadastradas no banco (profiles). Nome/@ é
+// parcial (L acha quem tem L, LE refina). E-mail/telefone é exato,
+// pela função do banco, só se a pessoa autorizou ser localizada assim
+// e o resultado nunca traz e-mail/telefone de ninguém.
+export interface PessoaBuscaAmigo {
+  id: string;
+  nome: string;
+  usuario?: string;
+  bio?: string;
+  foto?: string;
+}
+export type TipoTermoBusca = 'nome' | 'email' | 'telefone' | 'vazio';
+export function classificarTermoBusca(termo: string): TipoTermoBusca {
+  const t = termo.trim();
+  if (!t) return 'vazio';
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return 'email';
+  const digitos = t.replace(/\D/g, '');
+  if (/^[+()\d\s.-]+$/.test(t) && digitos.length >= 10) return 'telefone';
+  return 'nome';
+}
+function pessoaBuscaDeLinha(l: Record<string, unknown>): PessoaBuscaAmigo {
+  return {
+    id: String(l.id),
+    nome: typeof l.name === 'string' && l.name ? l.name : 'Pessoa do ParaLelo',
+    usuario: typeof l.handle === 'string' && l.handle ? `@${l.handle.replace(/^@/, '')}` : undefined,
+    bio: typeof l.bio === 'string' && l.bio ? l.bio : undefined,
+    foto: typeof l.avatar_url === 'string' && l.avatar_url ? l.avatar_url : undefined,
+  };
+}
+export async function buscarAmigosBanco(
+  termo: string,
+): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; pessoas: PessoaBuscaAmigo[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', pessoas: [] };
+  const tipo = classificarTermoBusca(termo);
+  if (tipo === 'vazio') return { estado: 'ok', pessoas: [] };
+  try {
+    if (tipo === 'email' || tipo === 'telefone') {
+      const resp = await restBanco('rpc/buscar_pessoa_contato_exato', {
+        method: 'POST',
+        body: JSON.stringify({ p_termo: termo.trim() }),
+      });
+      if (!resp || !resp.ok) {
+        return {
+          estado: 'erro',
+          pessoas: [],
+          mensagem: 'A busca por e-mail/telefone ainda não está ligada no banco (falta rodar o SQL da busca de amigos). Busca por nome e @ continua funcionando.',
+        };
+      }
+      const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+      return { estado: 'ok', pessoas: (Array.isArray(linhas) ? linhas : []).map(pessoaBuscaDeLinha) };
+    }
+    const limpo = termo.trim().replace(/^@/, '').replace(/[,()*%_\\]/g, ' ').trim();
+    if (!limpo) return { estado: 'ok', pessoas: [] };
+    const padrao = encodeURIComponent(`*${limpo}*`);
+    const [linhas, bloqueios] = await Promise.all([
+      linhasBanco<Record<string, unknown>>(
+        `profiles?select=id,name,handle,bio,avatar_url&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
+      ),
+      linhasBanco<{ bloqueador_id: string; bloqueado_id: string }>(
+        `direct_bloqueios?select=bloqueador_id,bloqueado_id&or=(bloqueador_id.eq.${encodeURIComponent(sessao.usuarioId)},bloqueado_id.eq.${encodeURIComponent(sessao.usuarioId)})`,
+      ).catch(() => [] as { bloqueador_id: string; bloqueado_id: string }[]),
+    ]);
+    if (linhas === null) {
+      return { estado: 'erro', pessoas: [], mensagem: 'O banco recusou a busca agora. Tente de novo em instantes.' };
+    }
+    const bloqueados = new Set<string>();
+    for (const b of bloqueios || []) {
+      bloqueados.add(b.bloqueador_id === sessao.usuarioId ? b.bloqueado_id : b.bloqueador_id);
+    }
+    return {
+      estado: 'ok',
+      pessoas: linhas
+        .filter((l) => String(l.id) !== sessao.usuarioId && !bloqueados.has(String(l.id)))
+        .map(pessoaBuscaDeLinha),
+    };
+  } catch {
+    return { estado: 'erro', pessoas: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+  }
+}
+// Consentimento de localização: a pessoa decide se pode ser achada
+// pelo e-mail da conta e/ou pelo telefone que ela mesma informar.
+export async function salvarLocalizacaoContatoBanco(input: {
+  email: boolean;
+  telefone: boolean;
+  numero?: string;
+}): Promise<boolean> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return false;
+  const digitos = (input.numero || '').replace(/\D/g, '');
+  const resp = await restBanco(`profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      localizar_email: input.email,
+      localizar_telefone: input.telefone && digitos.length >= 10,
+      telefone_busca: input.telefone && digitos.length >= 10 ? digitos : null,
+    }),
+  });
+  return Boolean(resp?.ok);
+}
+
+export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para adicionar amigo. Nada foi fingido.' };
+  if (!pessoaId || pessoaId === sessao.usuarioId) return { ok: false, mensagem: 'Essa pessoa não pode ser adicionada.' };
+  const resp = await restBanco('amizades', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ solicitante_id: sessao.usuarioId, amigo_id: pessoaId }),
+  });
+  if (!resp?.ok) {
+    return { ok: false, mensagem: 'O banco não gravou a amizade. Confira se o SQL da busca de amigos já rodou e tente de novo — nada foi fingido.' };
+  }
+  return { ok: true, mensagem: 'Amigo adicionado e gravado no banco. ✓' };
+}

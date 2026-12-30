@@ -14,6 +14,7 @@ import { buscarPerfisBanco, clienteDirectBanco } from '../lib/banco';
 import { descrever } from '../lib/voz';
 
 interface Props {
+  pessoaInicial?: PessoaDirect | null;
   config: Acessibilidade;
   onDenunciar: (
     alvo: { tipo: AlvoDenuncia; id: string; texto: string },
@@ -26,7 +27,7 @@ interface Props {
 // Área de Direct: mensagens diretas gravadas no banco. Sem login na
 // conta do banco, avisa e não finge conversa. Enviar só mostra como
 // enviada depois que o banco confirma; erro mantém o texto na tela.
-export default function Direct({ config, onDenunciar, onIrPerfil }: Props) {
+export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil }: Props) {
   const [cliente, setCliente] = useState<ClienteDirect | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [semBanco, setSemBanco] = useState(false);
@@ -122,6 +123,14 @@ export default function Direct({ config, onDenunciar, onIrPerfil }: Props) {
     setBusca('');
     await abrirConversa(conversa);
   };
+
+  const pessoaInicialAberta = useRef<string | null>(null);
+  useEffect(() => {
+    if (!cliente || !pessoaInicial || pessoaInicialAberta.current === pessoaInicial.id) return;
+    pessoaInicialAberta.current = pessoaInicial.id;
+    void conversarCom(pessoaInicial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cliente, pessoaInicial]);
 
   const enviar = async () => {
     if (!cliente || !aberta || enviando) return;
