@@ -85,11 +85,13 @@ export async function criarConviteAssinado(input: {
   return { token: dados.token, expiraEm: dados.expiraEm };
 }
 
-// Revoga no servidor (além da revogação local). false = não gravou
-// (sem Supabase) — a revogação local continua valendo neste aparelho.
-export async function revogarConviteServidor(token: string): Promise<boolean> {
-  const dados = await postJson<{ ok: boolean }>('/api/convite-revogar', { token });
-  return Boolean(dados && dados.ok);
+// Revoga/cancela no servidor gravando no banco (inclusive link
+// expirado). Só é cancelado de verdade quando o servidor confirma;
+// falha volta com a mensagem honesta e nada é marcado como cancelado.
+export async function revogarConviteServidor(token: string): Promise<{ ok: boolean; mensagem?: string }> {
+  const dados = await postJson<{ ok: boolean; mensagem?: string }>('/api/convite-revogar', { token });
+  if (!dados) return { ok: false, mensagem: 'Não consegui falar com o servidor para gravar o cancelamento no banco. Tente de novo.' };
+  return { ok: Boolean(dados.ok), mensagem: dados.mensagem };
 }
 
 // Registra o aceite no servidor, para o carimbo chegar a quem convidou.

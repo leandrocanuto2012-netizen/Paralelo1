@@ -5,7 +5,7 @@
 // Sem CONVITE_SECRET, sem sessão do banco ou sem registro no banco,
 // recusa com erro honesto — NÃO cai para link simples (cv1 não vale).
 
-import { autenticarUsuarioBanco, gerarTokenConviteAssinado, registrarConviteServidor, supabasePublicoDeEnv, DURACAO_CONVITE_MS } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, gerarTokenConviteAssinado, registrarConviteServidorDetalhado, supabasePublicoDeEnv, DURACAO_CONVITE_MS, type ResultadoRegistroBanco } from '../../../lib/convite-servidor';
 import { urlConvite } from '../../../lib/store';
 
 export async function POST(req: Request) {
@@ -60,15 +60,26 @@ export async function POST(req: Request) {
     { convidadorNome, convidadorUsuario, expiraEm, apresentacao },
     segredo,
   );
-  const registrou = supabase
-    ? await registrarConviteServidor(token, { convidadorNome, convidadorUsuario, apresentacao, expiraEm }, supabase).catch(() => false)
-    : false;
-  if (!registrou) {
+  // Convite anterior expirado/revogado NÃO trava este registro: token
+  // novo tem id aleatório e hash próprio, sem unicidade por pessoa.
+  const registro: ResultadoRegistroBanco = supabase
+    ? await registrarConviteServidorDetalhado(token, { convidadorNome, convidadorUsuario, apresentacao, expiraEm }, supabase).catch(() => ({ ok: false }))
+    : { ok: false, codigo: 'nao-configurado' };
+  if (!registro.ok) {
+    // Erro honesto nomeando a causa que o banco devolveu — sem mandar
+    // rodar de novo SQL que já rodou na versão certa.
+    const tabelaFaltando = registro.codigo === 'PGRST205' || registro.codigo === '42P01' || registro.status === 404;
+    const semPermissao = registro.codigo === '42501' || registro.status === 401 || registro.status === 403;
     return Response.json(
       {
         ok: false,
         erro: 'nao-registrado-banco',
-        mensagem: 'O convite não foi registrado no banco, então não foi criado. Confira se o SQL dos convites já rodou no Supabase do ParaLelo.',
+        detalheBanco: registro.codigo || (registro.status ? `HTTP ${registro.status}` : 'sem-resposta'),
+        mensagem: tabelaFaltando
+          ? 'O convite não foi registrado no banco, então não foi criado: a tabela de convites ainda não existe no Supabase do ParaLelo. Rode o SQL dos convites (paralelo-convites.sql) uma vez e tente de novo.'
+          : semPermissao
+            ? 'O convite não foi registrado no banco, então não foi criado: o banco recusou por permissão nas tabelas de convite. Rode a versão atualizada do SQL dos convites (paralelo-convites.sql, com os grants) uma vez no Supabase do ParaLelo e tente de novo. Convite anterior expirado não trava convite novo.'
+            : 'O convite não foi registrado no banco, então não foi criado. O banco não respondeu como esperado agora; tente de novo em instantes. Convite anterior expirado não trava convite novo.',
       },
       { status: 503 },
     );

@@ -191,12 +191,30 @@ async function restSelect(
   }
 }
 
+export interface ResultadoRegistroBanco {
+  ok: boolean;
+  status?: number; // HTTP do PostgREST quando houve resposta
+  codigo?: string; // código do erro do banco (ex.: 42501, PGRST205), sem dado pessoal
+}
+
+// Insert nas tabelas de convite. NUNCA usar resolution=merge-duplicates
+// aqui: upsert com DO UPDATE exige privilégio de UPDATE + política de
+// UPDATE no Postgres, e o SQL dos convites concede só SELECT+INSERT
+// (de propósito: revogar/aceitar são linhas novas). Com merge-duplicates
+// o banco recusava TODO registro novo com 42501 — convite anterior
+// expirado ou não — e a tela dizia "confira se o SQL já rodou" mesmo
+// com o SQL rodado (relato do Leandro, 2026-12-29 noite). O certo é
+// ignore-duplicates (ON CONFLICT DO NOTHING): linha repetida pelo
+// token_hash não duplica nem precisa de UPDATE, e convite novo (hash
+// novo, id aleatório) nunca conflita com convite anterior expirado,
+// revogado ou aceito — não existe unicidade por convidador.
 async function restInsert(
   cfg: SupabaseRest,
   tabela: string,
   linha: Record<string, unknown>,
   buscar: FetchRest,
-): Promise<boolean> {
+  ignorarDuplicado = true,
+): Promise<ResultadoRegistroBanco> {
   try {
     const resp = await buscar(`${cfg.url}/rest/v1/${tabela}`, {
       method: 'POST',
@@ -204,13 +222,16 @@ async function restInsert(
         apikey: cfg.chave,
         Authorization: `Bearer ${cfg.chave}`,
         'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
+        Prefer: ignorarDuplicado ? 'resolution=ignore-duplicates,return=minimal' : 'return=minimal',
       },
       body: JSON.stringify(linha),
     });
-    return resp.ok;
+    if (resp.ok) return { ok: true, status: resp.status };
+    const corpo = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    const codigo = corpo && typeof corpo.code === 'string' ? corpo.code : undefined;
+    return { ok: false, status: resp.status, codigo };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -308,15 +329,17 @@ export async function validarConviteNoServidor(
 
 // ---------- Registro, aceite e revogação ----------
 
-// Registra o link emitido (melhor esforço: falhar não impede o convite,
-// o HMAC é a autoridade — o registro serve para sincronizar aceites).
-export async function registrarConviteServidor(
+// Registra o link emitido no banco. Sem registro, a rota de criar
+// recusa com erro honesto (nenhum convite fingido). Convite anterior
+// expirado/revogado/aceito NÃO trava este registro: cada token tem id
+// aleatório e hash próprio, e a tabela não tem unicidade por pessoa.
+export async function registrarConviteServidorDetalhado(
   token: string,
   dados: { convidadorNome: string; convidadorUsuario: string; apresentacao: string; expiraEm: number },
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
-): Promise<boolean> {
-  if (!supabase) return false;
+): Promise<ResultadoRegistroBanco> {
+  if (!supabase) return { ok: false, codigo: 'nao-configurado' };
   return restInsert(
     supabase,
     'convites',
@@ -329,6 +352,15 @@ export async function registrarConviteServidor(
     },
     buscar,
   );
+}
+
+export async function registrarConviteServidor(
+  token: string,
+  dados: { convidadorNome: string; convidadorUsuario: string; apresentacao: string; expiraEm: number },
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<boolean> {
+  return (await registrarConviteServidorDetalhado(token, dados, supabase, buscar)).ok;
 }
 
 // Registra o aceite: valida o token primeiro (só registra aceite de
@@ -354,19 +386,31 @@ export async function registrarAceiteServidor(
       convidado_usuario: usuario,
     },
     opts.buscar ?? buscarPadrao,
+    false,
   );
-  return gravou ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
+  return gravou.ok ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
 }
 
-// Revoga de verdade: grava o hash na tabela de revogados. A validação
-// recusa o link em qualquer aparelho a partir daí.
+// Revoga/cancela de verdade: grava o hash na tabela de revogados. A
+// validação recusa o link em qualquer aparelho a partir daí. Vale
+// também para convite já expirado (cancelar o expirado libera o
+// Passaporte e o link continua barrando quem recebe). Repetir a
+// revogação do mesmo link não duplica nem falha (ignore-duplicates).
+export async function registrarRevogacaoServidorDetalhado(
+  token: string,
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<ResultadoRegistroBanco> {
+  if (!supabase) return { ok: false, codigo: 'nao-configurado' };
+  return restInsert(supabase, 'convites_revogados', { token_hash: hashTokenConvite(token) }, buscar);
+}
+
 export async function registrarRevogacaoServidor(
   token: string,
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
 ): Promise<boolean> {
-  if (!supabase) return false;
-  return restInsert(supabase, 'convites_revogados', { token_hash: hashTokenConvite(token) }, buscar);
+  return (await registrarRevogacaoServidorDetalhado(token, supabase, buscar)).ok;
 }
 
 // Aceites dos links do convidador (pelos hashes dos links dele).

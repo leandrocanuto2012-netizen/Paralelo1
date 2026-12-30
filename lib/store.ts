@@ -2209,6 +2209,35 @@ export const ROTULO_STATUS_CONVITE_LINK: Record<StatusConviteLink, string> = {
   expirado: 'Expirado',
 };
 
+// Convite anterior expirado não trava nada: não bloqueia gerar convite
+// novo, não compartilha/copia e pode ser cancelado de verdade (grava a
+// revogação no banco) para sair da frente no Passaporte. Relato do
+// Leandro 2026-12-29 noite: expirado ficava preso, sem liberar nem
+// cancelar (o botão só aparecia para convite ainda válido).
+export function conviteLinkExpirado(convite: ConviteLink, agora: number = Date.now()): boolean {
+  return agora >= convite.expiraEm;
+}
+
+// Link que ainda vale para quem recebe: assinado, não revogado e
+// dentro da validade. Expirado/revogado/antigo sem assinatura barra.
+export function conviteLinkVale(convite: ConviteLink, agora: number = Date.now()): boolean {
+  return Boolean(convite.assinado) && !convite.revogado && !conviteLinkExpirado(convite, agora);
+}
+
+// Pode cancelar/revogar: tudo que ainda não foi revogado — inclusive
+// expirado e já aceito. Já revogado não precisa cancelar de novo.
+export function podeCancelarConviteLink(convite: ConviteLink): boolean {
+  return !convite.revogado;
+}
+
+// Qual convite o Passaporte mostra: o primeiro que ainda vale; se
+// nenhum vale, o mais recente (expirado/revogado, com o estado claro
+// e o caminho de gerar um novo). Nunca um expirado escondendo um válido.
+export function conviteDoPassaporte(convites: ConviteLink[], agora: number = Date.now()): ConviteLink | null {
+  if (convites.length === 0) return null;
+  return convites.find((c) => conviteLinkVale(c, agora)) || convites[0];
+}
+
 export interface PontuacaoConvidador {
   enviados: number;
   aceitos: number;

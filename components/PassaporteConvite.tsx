@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { Carimbo, ConviteLink } from '../lib/types';
 import type { PontuacaoConvidador } from '../lib/store';
-import { dadosCartaoConvite, formatarValidadeConvite, nivelRecompensa, urlConvite } from '../lib/store';
+import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, formatarValidadeConvite, nivelRecompensa, podeCancelarConviteLink, urlConvite } from '../lib/store';
 import IconeRede from './IconeRede';
 
 interface Props {
@@ -19,6 +19,10 @@ interface Props {
   pontuacao?: PontuacaoConvidador;
   // Compartilhar o link do convite (Web Share / WhatsApp / copiar).
   onCompartilharLink?: (link: string) => void;
+  // Cancelar/revogar este link de verdade (grava no banco). Vale
+  // também para expirado: libera o Passaporte sem travar convite novo.
+  // Devolve mensagem de erro honesta ou null quando gravou.
+  onCancelarConvite?: (id: string) => Promise<string | null>;
 }
 
 function linhaMrz(nome: string, token: string): string {
@@ -26,20 +30,37 @@ function linhaMrz(nome: string, token: string): string {
   return (base + '<'.repeat(44)).slice(0, 44);
 }
 
-export default function PassaporteConvite({ convite, carimbos, pontuacao, onCompartilharLink }: Props) {
+export default function PassaporteConvite({ convite, carimbos, pontuacao, onCompartilharLink, onCancelarConvite }: Props) {
   const dados = dadosCartaoConvite(convite);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
+  const [cancelando, setCancelando] = useState(false);
+  const [erroCancelar, setErroCancelar] = useState<string | null>(null);
   const nivel = nivelRecompensa(carimbos.length, pontuacao?.taxa ?? null);
   const carimbosDoConvite = carimbos.filter((c) => c.conviteId === convite.id);
   const iniciais = (convite.convidadorNome.trim()[0] || 'P').toUpperCase();
   const link = urlConvite(convite.token);
   // Link antigo sem assinatura, expirado ou revogado barra quem recebe:
   // não compartilha nem copia — quem convida cria um convite novo.
-  const linkVale = Boolean(convite.assinado) && !convite.revogado && convite.expiraEm > Date.now();
+  // Expirado não trava convite novo e pode ser cancelado de verdade.
+  const linkVale = conviteLinkVale(convite);
+  const expirado = conviteLinkExpirado(convite);
+  const estadoLink = convite.revogado
+    ? 'Cancelado/revogado — não vale mais'
+    : expirado
+      ? `Expirado em ${formatarValidadeConvite(convite.expiraEm)} — não vale mais e não trava convite novo`
+      : convite.assinado
+        ? 'Assinado — verificado no servidor'
+        : 'Antigo sem assinatura — não vale mais, crie um novo';
 
   useEffect(() => {
     let ativo = true;
+    if (!linkVale) {
+      setQrDataUrl(null);
+      return () => {
+        ativo = false;
+      };
+    }
     QRCode.toDataURL(dados.qr, { width: 180, margin: 1 })
       .then((url) => {
         if (ativo) setQrDataUrl(url);
@@ -50,7 +71,21 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
     return () => {
       ativo = false;
     };
-  }, [dados.qr]);
+  }, [dados.qr, linkVale]);
+
+  const cancelar = async () => {
+    if (!onCancelarConvite || cancelando) return;
+    setCancelando(true);
+    setErroCancelar(null);
+    try {
+      const erro = await onCancelarConvite(convite.id);
+      if (erro) setErroCancelar(erro);
+    } catch {
+      setErroCancelar('Não consegui gravar o cancelamento no banco agora. Tente de novo.');
+    } finally {
+      setCancelando(false);
+    }
+  };
 
   const compartilhar = async () => {
     const texto = `Venha para o ParaLelo! ${convite.convidadorNome} te convidou: ${convite.apresentacao} — ${link}`;
@@ -110,18 +145,20 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
           </div>
           <div className="passaporte-campo">
             <span className="passaporte-rotulo">Link</span>
-            <span className="passaporte-valor">
-              {convite.assinado ? 'Assinado — verificado no servidor' : 'Antigo sem assinatura — não vale mais, crie um novo'}
-            </span>
+            <span className="passaporte-valor">{estadoLink}</span>
           </div>
         </div>
         <div className="passaporte-qr">
-          {qrDataUrl ? (
+          {!linkVale ? (
+            <span className="passaporte-qr-falta">QR desativado — este link não vale mais</span>
+          ) : qrDataUrl ? (
             <img src={qrDataUrl} alt={`QR do convite de ${dados.nome}`} />
           ) : (
             <span className="passaporte-qr-falta">QR a caminho…</span>
           )}
-          <span className="passaporte-qr-legenda">Aponte a câmera para entrar</span>
+          <span className="passaporte-qr-legenda">
+            {linkVale ? 'Aponte a câmera para entrar' : 'Gere um convite novo para ter um QR válido'}
+          </span>
         </div>
       </div>
       <div className="passaporte-mrz" aria-hidden="true">{linhaMrz(dados.nome, convite.token)}</div>
@@ -140,7 +177,18 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
           </>
         ) : (
           <p className="ajuda" role="status">
-            Este link não vale mais e barraria quem recebesse. Crie um convite novo aqui no Passaporte e mande o link novo.
+            Este link não vale mais e barraria quem recebesse. Ele não trava convite novo:
+            crie um convite novo aqui no Passaporte e mande o link novo.
+          </p>
+        )}
+        {onCancelarConvite && podeCancelarConviteLink(convite) && (
+          <button type="button" className="btn secundario pequeno" onClick={() => void cancelar()} disabled={cancelando}>
+            {cancelando ? 'Cancelando…' : expirado ? 'Cancelar link expirado' : 'Cancelar este link'}
+          </button>
+        )}
+        {erroCancelar && (
+          <p className="ajuda" role="alert">
+            {erroCancelar}
           </p>
         )}
       </div>

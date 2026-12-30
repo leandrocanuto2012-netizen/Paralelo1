@@ -1445,18 +1445,24 @@ function App() {
   );
 
   const revogarConviteLinkAcao = useCallback(
-    (id: string) => {
-      try {
-        const alvo = convitesLink.find((c) => c.id === id);
-        const novos = revogarConviteLink(convitesLink, id);
-        setConvitesLink(novos);
-        persistir(CHAVES.convitesLink, novos);
-        // Revogação no servidor (melhor esforço): é isto que faz o link
-        // parado valer de verdade em outros aparelhos.
-        if (alvo) void revogarConviteServidor(alvo.token).catch(() => undefined);
-      } catch {
-        // Convite não encontrado; nada a fazer.
+    async (id: string): Promise<string | null> => {
+      const alvo = convitesLink.find((c) => c.id === id);
+      if (!alvo) return 'Convite não encontrado.';
+      if (alvo.revogado) return null;
+      // Cancelar/revogar de verdade: grava no banco PRIMEIRO (vale
+      // também para link expirado). Só marca cancelado na tela depois
+      // da confirmação — falha do banco volta honesta, sem sucesso falso.
+      const gravou = await revogarConviteServidor(alvo.token).catch(() => ({
+        ok: false,
+        mensagem: 'Não consegui gravar o cancelamento no banco agora. Tente de novo.',
+      }));
+      if (!gravou.ok) {
+        return gravou.mensagem || 'Não consegui gravar o cancelamento no banco agora. Tente de novo.';
       }
+      const novos = revogarConviteLink(convitesLink, id);
+      setConvitesLink(novos);
+      persistir(CHAVES.convitesLink, novos);
+      return null;
     },
     [convitesLink, persistir],
   );

@@ -5,7 +5,7 @@
 // amigo, convite ou encontro inventado.
 import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, AlvoDenuncia, Amigo, Carimbo, ConviteAmizade, ConviteLink, Encontro, EventoConvite, MotivoDenuncia, Privacidade } from '../lib/types';
-import { formatarValidadeConvite, mensagemConviteAmizade, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
+import { conviteDoPassaporte, conviteLinkExpirado, formatarValidadeConvite, mensagemConviteAmizade, podeCancelarConviteLink, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
 import type { PontuacaoConvidador } from '../lib/store';
 import { podeVer, visibilidadeEfetiva } from '../lib/store';
 import { descrever, falar } from '../lib/voz';
@@ -40,7 +40,8 @@ interface Props {
   // Selo Verificado (laudo aprovado) — aparece na linha "Você".
   verificado?: boolean;
   onCriarConviteLink: (apresentacao: string) => Promise<string | null>;
-  onRevogarConviteLink: (id: string) => void;
+  // Cancelar/revogar grava no banco primeiro; erro volta honesto.
+  onRevogarConviteLink: (id: string) => Promise<string | null>;
 }
 
 export const TEXTO_DESCRICAO_AMIGOS =
@@ -221,6 +222,19 @@ export default function Amigos({
     }
   };
 
+  // Cancelar link (inclusive expirado) só confirma depois de gravar
+  // no banco; se o banco recusar, o erro aparece e nada é fingido.
+  const cancelarConviteLink = async (id: string): Promise<string | null> => {
+    const msg = await onRevogarConviteLink(id).catch(() => 'Não consegui gravar o cancelamento no banco agora. Tente de novo.');
+    if (msg) {
+      setErro(msg);
+      return msg;
+    }
+    setErro(null);
+    setAviso('Link cancelado no banco. Ele não vale mais em nenhum aparelho e não trava convite novo.');
+    return null;
+  };
+
   const cancelarEncontro = (amigoId: string) => {
     if (confirmandoCancelarEncontroId !== amigoId) {
       setConfirmandoCancelarEncontroId(amigoId);
@@ -359,9 +373,14 @@ export default function Amigos({
           {gerandoConvite ? 'Gerando convite…' : 'Gerar convite'}
         </button>
 
-        {convitesLink.length > 0 && (
+        {conviteDoPassaporte(convitesLink) && (
           <div style={{ marginTop: 16 }}>
-            <PassaporteConvite convite={convitesLink[0]} carimbos={carimbos} pontuacao={pontuacao} />
+            <PassaporteConvite
+              convite={conviteDoPassaporte(convitesLink)!}
+              carimbos={carimbos}
+              pontuacao={pontuacao}
+              onCancelarConvite={cancelarConviteLink}
+            />
           </div>
         )}
 
@@ -376,12 +395,17 @@ export default function Amigos({
               <div className="lista-item-corpo">
                 <div className="lista-item-titulo">“{c.apresentacao}”</div>
                 <div className="lista-item-sub">
-                  {ROTULO_STATUS_CONVITE_LINK[status]} · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} · {c.assinado ? 'Assinado ✓' : 'Link simples'}
+                  {c.revogado
+                    ? 'Cancelado/revogado'
+                    : conviteLinkExpirado(c)
+                      ? 'Expirado — não vale mais e não trava convite novo'
+                      : ROTULO_STATUS_CONVITE_LINK[status]}{' '}
+                  · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} · {c.assinado ? 'Assinado ✓' : 'Link simples'}
                 </div>
               </div>
-              {status === 'enviado' && (
-                <button type="button" className="btn secundario pequeno" onClick={() => onRevogarConviteLink(c.id)}>
-                  Revogar link
+              {podeCancelarConviteLink(c) && (
+                <button type="button" className="btn secundario pequeno" onClick={() => void cancelarConviteLink(c.id)}>
+                  {conviteLinkExpirado(c) ? 'Cancelar link expirado' : 'Revogar link'}
                 </button>
               )}
             </div>

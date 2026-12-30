@@ -82,6 +82,10 @@ create policy insercao_publica on public.convites_revogados for insert with chec
 -- Grants explícitos só destas 3 tabelas de metadado do convite (sem
 -- isto, projeto Supabase novo pode não expor as tabelas na API e o
 -- registro do convite falha). Nenhuma outra tabela é liberada aqui.
+-- UPDATE não é concedido nem necessário: o app registra com
+-- ignore-duplicates (ON CONFLICT DO NOTHING), nunca upsert com
+-- DO UPDATE. Convite anterior expirado/revogado não trava convite
+-- novo: cada token tem hash próprio e não há unicidade por pessoa.
 grant select, insert on table
   public.convites, public.aceites_convite, public.convites_revogados
 to anon, authenticated;

@@ -1983,6 +1983,95 @@ test('convite caminho completo: gerar, registrar, validar, aceitar; espera/falha
 });
 
 
+// ---------- Convite anterior expirado não trava novo (relato 29/12 noite) ----------
+test('convite expirado: nao trava novo, cancelar expirado grava, falha honesta', async () => {
+  const agora = Date.now();
+  // Banco fake com a semântica real de permissão: upsert merge-duplicates
+  // (DO UPDATE) sem UPDATE concedido = 42501; ignore-duplicates grava.
+  const tabelas = { convites: new Map(), convites_revogados: new Map(), aceites_convite: [] };
+  const buscarBanco = async (url, init = {}) => {
+    const tabela = ['convites_revogados', 'aceites_convite', 'convites'].find((t) => url.includes(`/rest/v1/${t}`));
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados });
+    if (init.method === 'POST') {
+      const prefer = (init.headers && init.headers.Prefer) || '';
+      if (prefer.includes('merge-duplicates')) return json({ code: '42501', message: 'permission denied' }, 403);
+      const linha = JSON.parse(init.body);
+      if (tabela === 'aceites_convite') tabelas.aceites_convite.push(linha);
+      else if (!tabelas[tabela].has(linha.token_hash)) tabelas[tabela].set(linha.token_hash, linha);
+      return json({}, 201);
+    }
+    if (url.includes('convites_revogados')) {
+      const hash = decodeURIComponent(url.split('token_hash=eq.')[1] || '');
+      return json(tabelas.convites_revogados.has(hash) ? [{ token_hash: hash }] : []);
+    }
+    return json([]);
+  };
+  // Convite anterior já expirado, registrado e na lista do Passaporte.
+  const antigo = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: agora - 1000, apresentacao: 'Convite velho' },
+    SEGREDO_TESTE,
+  );
+  eq(await conviteServidor.registrarConviteServidor(antigo.token,
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', apresentacao: 'Convite velho', expiraEm: agora - 1000 },
+    SUPABASE_TESTE, buscarBanco), true, 'registro sem merge-duplicates grava');
+  const listaAntiga = [{
+    id: 'velho', token: antigo.token, apresentacao: 'Convite velho', convidadorNome: 'Leandro',
+    convidadorUsuario: '@leandro', criadoEm: agora - store.DURACAO_CONVITE_MS, expiraEm: agora - 1000,
+    revogado: false, usos: 0, assinado: true,
+  }];
+  eq(store.statusConviteLink(listaAntiga[0], agora), 'expirado', 'anterior aparece expirado');
+  ok(store.conviteLinkExpirado(listaAntiga[0], agora) && !store.conviteLinkVale(listaAntiga[0], agora), 'expirado nao vale');
+  ok(store.podeCancelarConviteLink(listaAntiga[0]), 'expirado pode cancelar');
+  const vAntigo = await conviteServidor.validarConviteNoServidor(antigo.token,
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora, buscar: buscarBanco });
+  eq(vAntigo.estado, 'expirado', 'expirado barra quem recebe com estado claro');
+  // Novo convite com o anterior expirado na lista: registra e valida.
+  const novo = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: agora + store.DURACAO_CONVITE_MS, apresentacao: 'Vem para o ParaLelo!' },
+    SEGREDO_TESTE,
+  );
+  const regNovo = await conviteServidor.registrarConviteServidorDetalhado(novo.token,
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', apresentacao: 'Vem para o ParaLelo!', expiraEm: novo.expiraEm },
+    SUPABASE_TESTE, buscarBanco);
+  eq(regNovo.ok, true, 'novo registra mesmo com anterior expirado');
+  eq(tabelas.convites.size, 2, 'dois hashes distintos, sem unicidade por pessoa');
+  const lista = store.registrarConviteLinkAssinado(listaAntiga, {
+    token: novo.token, expiraEm: novo.expiraEm, apresentacao: 'Vem para o ParaLelo!',
+    convidadorNome: 'Leandro', convidadorUsuario: '@leandro',
+  }, agora);
+  eq(store.conviteDoPassaporte(lista, agora).token, novo.token, 'passaporte mostra o valido, nao o expirado');
+  const vNovo = await conviteServidor.validarConviteNoServidor(novo.token,
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: agora + 1000, buscar: buscarBanco });
+  eq(vNovo.estado, 'valido', 'novo valida e libera cadastro');
+  // Cancelar o expirado grava a revogacao no banco e libera a lista.
+  const cancelou = await conviteServidor.registrarRevogacaoServidorDetalhado(antigo.token, SUPABASE_TESTE, buscarBanco);
+  eq(cancelou.ok, true, 'cancelar expirado grava no banco');
+  ok(tabelas.convites_revogados.has(conviteServidor.hashTokenConvite(antigo.token)), 'hash do expirado revogado');
+  const listaCancelada = store.revogarConviteLink(lista, 'velho');
+  ok(!store.podeCancelarConviteLink(listaCancelada.find((c) => c.id === 'velho')), 'cancelado nao cancela de novo');
+  // Repetir registro/revogacao do mesmo hash nao duplica nem falha.
+  eq((await conviteServidor.registrarConviteServidorDetalhado(novo.token,
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', apresentacao: 'Vem para o ParaLelo!', expiraEm: novo.expiraEm },
+    SUPABASE_TESTE, buscarBanco)).ok, true, 'repetir registro nao falha');
+  eq(tabelas.convites.size, 2, 'repetir nao duplica');
+  // Falha de registro continua honesta: detalhe do banco, sem convite fingido.
+  const buscarRecusa = async () => ({ ok: false, status: 403, json: async () => ({ code: '42501' }) });
+  const regFalha = await conviteServidor.registrarConviteServidorDetalhado(novo.token,
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', apresentacao: 'Vem!', expiraEm: novo.expiraEm },
+    SUPABASE_TESTE, buscarRecusa);
+  eq(regFalha.ok, false); eq(regFalha.codigo, '42501', 'causa do banco nomeada');
+  const rota = fs.readFileSync(path.join(__dirname, '..', 'app', 'api', 'convite-criar', 'route.ts'), 'utf8');
+  ok(rota.includes('nao-registrado-banco') && rota.includes('Convite anterior expirado não trava convite novo'), 'rota honesta sem culpar expirado');
+  ok(!rota.includes('Confira se o SQL dos convites já rodou'), 'sem mandar conferir SQL ja rodado');
+  const servidor = fs.readFileSync(path.join(__dirname, '..', 'lib', 'convite-servidor.ts'), 'utf8');
+  ok(servidor.includes('resolution=ignore-duplicates') && !servidor.includes("Prefer: 'resolution=merge-duplicates'"), 'sem upsert que exige UPDATE');
+  const passaporte = fs.readFileSync(path.join(__dirname, '..', 'components', 'PassaporteConvite.tsx'), 'utf8');
+  ok(passaporte.includes('Cancelar link expirado') && passaporte.includes('QR desativado'), 'passaporte mostra expirado e cancelar');
+  const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
+  ok(amigos.includes('Cancelar link expirado') && amigos.includes('conviteDoPassaporte'), 'lista cancela expirado');
+});
+
+
 // ---------- Procurar amigo: só pessoa real do banco, sem lugar/cadastro por nome ----------
 test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, bloqueado fora', async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
