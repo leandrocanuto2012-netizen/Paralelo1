@@ -421,8 +421,12 @@ function App() {
   const params = useSearchParams();
   const telaParam = params.get('tela') as Tela | null;
   const abaParam = params.get('aba') as Aba | null;
-  // Convite por link (?convite=<token>) — a validação usa a lista local.
-  const conviteToken = params.get('convite');
+  // Convite por link (?convite=<token>) ou guardado na sessão do
+  // aparelho antes do redirect Google/Facebook (caso Tanko: token
+  // não pode se perder no login social).
+  const conviteToken =
+    params.get('convite') ||
+    (typeof window !== 'undefined' ? window.sessionStorage.getItem('paralelo-convite-pendente') : null);
 
   const [tela, setTela] = useState<Tela>(telaParam || 'bemvindo');
   // Abertura do app: depois de entrar, abre direto no Metaverso.
@@ -894,6 +898,22 @@ function App() {
       // banco neste aparelho (sem conta no banco, fica só local e a
       // tela de aguardando orienta a criar/entrar no banco).
       void sincronizarPerfilBanco(novo).catch(() => undefined);
+      // Aceite do convite também no fluxo social (Google/Facebook):
+      // antes só o cadastro usuário+senha registrava, e quem entrava
+      // pelo Gmail não contabilizava no passaporte de quem convidou.
+      // Servidor é idempotente: reabrir/logar de novo não duplica.
+      if (!anterior && conviteAtivo && novo.tipoConta !== 'empresarial') {
+        void registrarAceiteServidor(conviteAtivo.token, {
+          nome: novo.nome,
+          usuario: novo.usuario.replace(/^@/, ''),
+        })
+          .then((ok) => {
+            if (ok) {
+              try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
+            }
+          })
+          .catch(() => undefined);
+      }
       // Editar perfil JÁ DENTRO do app não joga para o login: continua
       // dentro. Só cadastro novo (fora do app) vai para o login.
       if (tela === 'app') {
@@ -2394,11 +2414,35 @@ function App() {
             setTela('login');
             return;
           }
+          if (r.destino === 'app' && conviteAtivo && r.sessao) {
+            const nomeAceite = r.perfilBanco?.nome || r.sessao.nomeProvedor || pb.nome;
+            const usuarioAceite = (r.perfilBanco?.usuario || pb.usuario || r.sessao.email).replace(/^@/, '');
+            if (nomeAceite && usuarioAceite) {
+              void registrarAceiteServidor(conviteAtivo.token, { nome: nomeAceite, usuario: usuarioAceite }).catch(() => undefined);
+            }
+          }
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(pb.usuario || r.sessao?.email || perfil.usuario);
           if (r.destino === 'app') setAba(ABA_ABERTURA);
           setTela(r.destino);
           return;
+        }
+        // Já tem perfil e voltou com convite válido (reabrir o link
+        // logado): registra o aceite uma única vez no servidor, para
+        // o passaporte de quem convidou contabilizar — sem inventar
+        // aceite antigo que não esteja no banco.
+        if (r.destino === 'criar-perfil' && conviteAtivo && r.sessao) {
+          const nomeAceite = r.perfilBanco?.nome || r.sessao.nomeProvedor || perfil.nome;
+          const usuarioAceite = (r.perfilBanco?.usuario || perfil.usuario || r.sessao.email).replace(/^@/, '');
+          if (nomeAceite && usuarioAceite) {
+            void registrarAceiteServidor(conviteAtivo.token, { nome: nomeAceite, usuario: usuarioAceite })
+              .then((ok) => {
+                if (ok) {
+                  try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
+                }
+              })
+              .catch(() => undefined);
+          }
         }
         if (r.destino === 'criar-perfil') {
           setTela('criar-perfil');

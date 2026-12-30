@@ -2544,6 +2544,90 @@ test('saude: receita só com vínculo, avaliação, documento e assinatura; farm
 });
 
 
+// ---------- Caso Tanko: convite + Gmail, visibilidade, só 2012 ADM ----------
+test('tanko: destino do login social preserva convite (Google e Facebook)', () => {
+  eq(
+    voltaLogin.destinoVoltaComConvite('https://paralelo1.onrender.com', '/', '?convite=cv2.abc.def'),
+    'https://paralelo1.onrender.com/?convite=cv2.abc.def',
+    'convite sobrevive ao redirect do provedor',
+  );
+  eq(
+    voltaLogin.destinoVoltaComConvite('https://paralelo1.onrender.com', '/', '?aba=metaverso&convite=cv2.x.y'),
+    'https://paralelo1.onrender.com/?convite=cv2.x.y&aba=metaverso',
+  );
+  eq(voltaLogin.destinoVoltaComConvite('https://paralelo1.onrender.com', '/', ''), 'https://paralelo1.onrender.com/');
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(bancoSrc.includes('destinoVoltaComConvite') && bancoSrc.includes('CHAVE_CONVITE_PENDENTE'), 'login social guarda convite pendente');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('paralelo-convite-pendente'), 'volta recupera convite guardado');
+  ok((page.match(/registrarAceiteServidor\(conviteAtivo\.token/g) || []).length >= 2, 'aceite registrado no fluxo social e ao salvar perfil');
+});
+
+test('tanko: Admin lista todos com selo, busca pública só visível, legado explícito', () => {
+  const usuarios = [
+    { id: '1', nome: 'Tanko', usuario: '@tanko', tipoConta: 'pessoal', visivelNaRede: false, temAceiteConvite: false },
+    { id: '2', nome: 'Maria Visível', usuario: '@maria', tipoConta: 'pessoal', visivelNaRede: true, temAceiteConvite: true },
+    { id: '3', nome: 'Legado Sem Escolha', usuario: '@legado', tipoConta: 'pessoal', visivelNaRede: null, temAceiteConvite: false },
+  ];
+  eq(voltaLogin.filtrarUsuariosAdmin(usuarios, 'tanko').map((u) => u.id), ['1'], 'Admin acha Tanko invisível por nome parcial');
+  eq(voltaLogin.filtrarUsuariosAdmin(usuarios, '@tan').map((u) => u.id), ['1'], 'Admin acha por @ parcial');
+  eq(voltaLogin.filtrarUsuariosAdmin(usuarios, 'inexistente').length, 0, 'vazio honesto');
+  eq(voltaLogin.seloVisibilidade(false), 'invisivel');
+  eq(voltaLogin.seloVisibilidade(true), 'visivel');
+  eq(voltaLogin.seloVisibilidade(null), 'legado-sem-escolha');
+  ok(voltaLogin.ROTULO_SELO_VISIBILIDADE['legado-sem-escolha'].includes('ainda não escolheu'), 'legado explícito com caminho');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.includes('Usuários da rede no banco') && admin.includes('Convites e aceites recentes'), 'Admin lista usuários e convites por identidade');
+  ok(admin.includes('EMAIL_ADMIN_CANONICO'), 'identidade ADM canônica na tela');
+});
+
+test('tanko: aceite idempotente, expirado/revogado recusam, sem duplicar carimbo', async () => {
+  const segredo = 'segredo-teste-tanko';
+  const { token } = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: 'leandrocanuto2012@gmail.com', expiraEm: Date.now() + 3600000, apresentacao: 'vem' },
+    segredo,
+  );
+  let aceites = [];
+  let inserts = 0;
+  const buscar = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('convites_revogados')) return { ok: true, status: 200, json: async () => [] };
+    if (u.includes('aceites_convite') && (!init.method || init.method === 'GET'))
+      return { ok: true, status: 200, json: async () => aceites };
+    if (u.includes('aceites_convite') && init.method === 'POST') {
+      inserts++;
+      const corpo = JSON.parse(init.body);
+      aceites.push({ token_hash: corpo.token_hash, convidado_usuario: corpo.convidado_usuario });
+      return { ok: true, status: 201, json: async () => [] };
+    }
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const opts = { segredo, supabase: { url: 'https://banco-teste.supabase.co', chave: 'chave' }, buscar };
+  eq((await conviteServidor.registrarAceiteServidor(token, { nome: 'Tanko', usuario: 'tanko' }, opts)).ok, true, 'aceite Tanko grava');
+  eq((await conviteServidor.registrarAceiteServidor(token, { nome: 'Tanko', usuario: 'tanko' }, opts)).ok, true, 'reabrir/logar de novo ok');
+  eq(inserts, 1, 'sem duplicar aceite/carimbo');
+  const expirado = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: 'leandrocanuto2012@gmail.com', expiraEm: Date.now() - 1000, apresentacao: 'vem' },
+    segredo,
+  ).token;
+  eq((await conviteServidor.registrarAceiteServidor(expirado, { nome: 'Tanko', usuario: 'tanko' }, opts)).ok, false, 'expirado não contabiliza na mão');
+  const buscarRevogado = async (url, init = {}) => {
+    if (String(url).includes('convites_revogados'))
+      return { ok: true, status: 200, json: async () => [{ token_hash: conviteServidor.hashTokenConvite(token) }] };
+    return buscar(url, init);
+  };
+  eq(
+    (await conviteServidor.registrarAceiteServidor(token, { nome: 'Outro', usuario: 'outro' }, { ...opts, buscar: buscarRevogado })).ok,
+    false,
+    'revogado recusa aceite',
+  );
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-tanko-convite-visibilidade.sql'), 'utf8');
+  ok(sql.includes("lower(email) = 'leandrocanuto2012@gmail.com'"), 'SQL só 2012 ADM');
+  ok(sql.indexOf('insert into public.admins') < sql.indexOf('delete from public.admins'), 'garante 2012 antes de remover demais');
+  ok(sql.includes('uq_aceites_convite_token_convidado') && sql.includes('convidador_id'), 'SQL aceite único e dono por id');
+});
+
+
 // ---------- Resultado ----------
 (async () => {
   for (const pendente of pendentes) await pendente();

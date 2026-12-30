@@ -127,3 +127,61 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
     limparSessao: true,
   };
 }
+
+// ---------- Convite preservado no login social (caso Tanko) ----------
+// Defeito provado 30/12: quem abria o link de convite e entrava com
+// Gmail/Google perdia o ?convite= no redirect do provedor (destino
+// era só origem+caminho), voltava sem convite, não criava/vinculava
+// perfil pelo convite e o aceite nunca era registrado — passaporte
+// e limite de quem convidou não contabilizavam. O destino de volta
+// agora preserva convite (e aba), e o token também fica guardado na
+// sessão do aparelho como reserva.
+export const CHAVE_CONVITE_PENDENTE = 'paralelo-convite-pendente';
+
+export function destinoVoltaComConvite(origem: string, caminho: string, busca: string): string {
+  const q = new URLSearchParams(busca.startsWith('?') ? busca.slice(1) : busca);
+  const convite = q.get('convite');
+  const aba = q.get('aba');
+  const partes = [
+    convite ? `convite=${encodeURIComponent(convite)}` : '',
+    aba === 'metaverso' || aba === 'redes' ? `aba=${aba}` : '',
+  ].filter(Boolean);
+  return `${origem}${caminho}${partes.length ? `?${partes.join('&')}` : ''}`;
+}
+
+// Selo de visibilidade para Admin/busca: legado sem campo não some
+// silenciosamente — estado explícito "ainda não escolheu".
+export type SeloVisibilidade = 'visivel' | 'invisivel' | 'legado-sem-escolha';
+
+export function seloVisibilidade(visivelNaRede: boolean | null | undefined): SeloVisibilidade {
+  if (visivelNaRede === true) return 'visivel';
+  if (visivelNaRede === false) return 'invisivel';
+  return 'legado-sem-escolha';
+}
+
+export const ROTULO_SELO_VISIBILIDADE: Record<SeloVisibilidade, string> = {
+  visivel: 'Visível na rede',
+  invisivel: 'Invisível na rede (não aparece em busca pública)',
+  'legado-sem-escolha': 'Legado: ainda não escolheu visibilidade (marcar em Perfil → Ficar visível na rede)',
+};
+
+export interface UsuarioRedeAdmin {
+  id: string;
+  nome: string;
+  usuario?: string;
+  tipoConta: string;
+  statusEmpresa?: string | null;
+  visivelNaRede: boolean | null;
+  temAceiteConvite: boolean;
+  criadoEm?: string | null;
+}
+
+// Busca do Admin: mostra TODOS (inclusive invisíveis/legados) com
+// selo, por nome/@ parcial. Busca pública continua só visível.
+export function filtrarUsuariosAdmin(usuarios: UsuarioRedeAdmin[], termo: string): UsuarioRedeAdmin[] {
+  const t = termo.trim().replace(/^@/, '').toLowerCase();
+  if (!t) return usuarios;
+  return usuarios.filter(
+    (u) => u.nome.toLowerCase().includes(t) || (u.usuario || '').toLowerCase().replace(/^@/, '').includes(t),
+  );
+}

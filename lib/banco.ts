@@ -9,7 +9,7 @@
 import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, UsuarioBloqueado } from './types';
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
-import { decidirVoltaLogin, sanitizarErroProvedor } from './volta-login';
+import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, sanitizarErroProvedor, type UsuarioRedeAdmin } from './volta-login';
 import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
@@ -398,7 +398,16 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     // Só o administrador muda o status no banco (trigger da v2): se a
     // gravação do status foi recusada, grava o resto sem o status —
     // a decisão que vale é a que já está no banco.
-    if (/visivel_na_rede/i.test(texto)) return false;
+    if (/visivel_na_rede/i.test(texto)) {
+      // SQL de visibilidade ainda não rodado: grava o perfil SEM a
+      // coluna (legado explícito) em vez de perder o perfil inteiro
+      // no banco — caso Tanko, que entrou pelo Google e sumiu.
+      const { visivel_na_rede: _semVisivel, ...semVisivel } = completo;
+      const respSemVisivel = await enviar(semVisivel);
+      if (respSemVisivel.ok) return true;
+      const respSemStatus2 = await enviar(semStatus);
+      return respSemStatus2.ok;
+    }
     if (/validacao|business_status|business_validation|PGRST204|schema cache/i.test(texto)) {
       const respSemStatus = await enviar(semStatus);
       if (respSemStatus.ok) return true;
@@ -941,7 +950,16 @@ export type ProvedorBanco = 'google' | 'facebook' | 'twitter';
 export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string): string | null {
   const cfg = base();
   if (!cfg) return 'Banco não configurado neste ambiente.';
-  const volta = destino || `${window.location.origin}${window.location.pathname}`;
+  // Preserva o convite no redirect do provedor (caso Tanko: Google
+  // perdia o ?convite= e o aceite nunca era registrado) e guarda o
+  // token na sessão do aparelho como reserva para a volta.
+  try {
+    const convite = new URLSearchParams(window.location.search).get('convite');
+    if (convite) window.sessionStorage.setItem(CHAVE_CONVITE_PENDENTE, convite);
+  } catch { /* reserva é bônus; o destino já carrega o convite */ }
+  const volta =
+    destino ||
+    destinoVoltaComConvite(window.location.origin, window.location.pathname, window.location.search);
   window.location.href = `${cfg.url}/auth/v1/authorize?provider=${provedor}&redirect_to=${encodeURIComponent(volta)}`;
   return null;
 }
@@ -1390,7 +1408,22 @@ export async function buscarAmigosBanco(
       ).catch(() => [] as { bloqueador_id: string; bloqueado_id: string }[]),
     ]);
     if (linhas === null) {
-      return { estado: 'erro', pessoas: [], mensagem: 'A busca ainda não está ligada no banco (falta rodar o SQL de visibilidade na rede). Nada foi fingido.' };
+      // Legado sem coluna visivel_na_rede (SQL de visibilidade não
+      // rodado): ninguém some silenciosamente — busca por nome/@
+      // continua, com aviso explícito de estado legado.
+      const legado = await linhasBanco<Record<string, unknown>>(
+        `profiles?select=id,name,handle,bio,avatar_url&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
+      );
+      if (legado === null) {
+        return { estado: 'erro', pessoas: [], mensagem: 'A busca ainda não está ligada no banco (falta rodar o SQL de visibilidade na rede). Nada foi fingido.' };
+      }
+      return {
+        estado: 'ok',
+        pessoas: legado
+          .filter((l) => String(l.id) !== sessao.usuarioId && !bloqueados.has(String(l.id)))
+          .map(pessoaBuscaDeLinha),
+        mensagem: 'Estado legado: o SQL de visibilidade ainda não rodou, então quem ainda não escolheu visibilidade aparece nesta busca. Depois de rodar, só aparece quem marcar "Ficar visível na rede" no Perfil.',
+      };
     }
     const bloqueados = new Set<string>();
     for (const b of bloqueios || []) {
@@ -2341,4 +2374,124 @@ export async function autorizarFarmaciaReceitaBanco(
       ? 'Receita enviada/autorizada para a farmácia escolhida, gravado no banco. ✓'
       : 'Autorização da farmácia retirada e gravada no banco.',
   };
+}
+
+// ---------- Admin: usuários da rede + convites/aceites (caso Tanko)
+// Admin validado (is_admin no banco) lista TODOS os perfis do banco,
+// inclusive invisíveis/legados, com selo — sem contato privado.
+// Identidade ADM canônica do Leandro: só leandrocanuto2012@gmail.com
+// (decisão dele 30/12; SQL garante em public.admins). Quem não está
+// em admins não abre Admin nem vê botão, qualquer que seja o login.
+export const EMAIL_ADMIN_CANONICO = 'leandrocanuto2012@gmail.com';
+
+export async function listarUsuariosAdminBanco(): Promise<{
+  estado: 'sem-sessao' | 'ok' | 'erro';
+  usuarios: UsuarioRedeAdmin[];
+  mensagem?: string;
+}> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', usuarios: [] };
+  let linhas = await linhasBanco<Record<string, unknown>>(
+    'profiles?select=id,name,handle,account_type,business_status,visivel_na_rede,created_at&order=created_at.asc&limit=500',
+  );
+  let legado = false;
+  if (linhas === null) {
+    legado = true;
+    linhas = await linhasBanco<Record<string, unknown>>(
+      'profiles?select=id,name,handle,account_type,business_status,created_at&order=created_at.asc&limit=500',
+    );
+  }
+  if (linhas === null)
+    return { estado: 'erro', usuarios: [], mensagem: 'O banco recusou a leitura dos usuários. Confira sessão Admin e SQL v2.' };
+  const aceites = await linhasBanco<{ convidado_usuario: string; convidado_nome: string }>(
+    'aceites_convite?select=convidado_usuario,convidado_nome&limit=1000',
+  ).catch(() => [] as { convidado_usuario: string; convidado_nome: string }[]);
+  const comAceite = new Set<string>();
+  for (const a of aceites || []) {
+    if (a.convidado_usuario) comAceite.add(a.convidado_usuario.trim().toLowerCase().replace(/^@/, ''));
+    if (a.convidado_nome) comAceite.add(a.convidado_nome.trim().toLowerCase());
+  }
+  return {
+    estado: 'ok',
+    mensagem: legado
+      ? 'Estado legado: coluna visivel_na_rede ainda não existe (SQL de visibilidade pendente) — todos aparecem como "ainda não escolheu".'
+      : undefined,
+    usuarios: linhas.map((l) => {
+      const handle = typeof l.handle === 'string' ? l.handle.replace(/^@/, '') : '';
+      const nome = String(l.name || 'Pessoa do ParaLelo');
+      return {
+        id: String(l.id),
+        nome,
+        usuario: handle ? `@${handle}` : undefined,
+        tipoConta: typeof l.account_type === 'string' ? l.account_type : 'pessoal',
+        statusEmpresa: typeof l.business_status === 'string' ? l.business_status : null,
+        visivelNaRede: legado ? null : l.visivel_na_rede === true ? true : l.visivel_na_rede === false ? false : null,
+        temAceiteConvite: comAceite.has(handle.toLowerCase()) || comAceite.has(nome.trim().toLowerCase()),
+        criadoEm: typeof l.created_at === 'string' ? l.created_at : null,
+      };
+    }),
+  };
+}
+
+export interface ConviteAdminResumo {
+  donoMascarado: string;
+  convidadoNome?: string;
+  convidadoUsuario?: string;
+  criadoEm?: string;
+  expiraEm?: string;
+  aceito: boolean;
+}
+
+function mascararEmail(email: string): string {
+  const [antes, depois] = email.split('@');
+  if (!depois) return email;
+  return `${antes.slice(0, 3)}…@${depois}`;
+}
+
+// Convites e aceites recentes para o Admin conferir de qual
+// identidade saiu cada convite (conflito ADM/identidade): dono
+// mascarado, quem aceitou, sem token e sem contato privado.
+export async function listarConvitesAdminBanco(): Promise<{
+  estado: 'sem-sessao' | 'ok' | 'erro';
+  convites: ConviteAdminResumo[];
+  mensagem?: string;
+}> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', convites: [] };
+  const [convites, aceites] = await Promise.all([
+    linhasBanco<Record<string, unknown>>(
+      'convites?select=token_hash,convidador_usuario,expira_em,criado_em&order=criado_em.desc&limit=100',
+    ),
+    linhasBanco<Record<string, unknown>>(
+      'aceites_convite?select=token_hash,convidado_nome,convidado_usuario,criado_em&order=criado_em.desc&limit=200',
+    ),
+  ]);
+  if (convites === null && aceites === null)
+    return { estado: 'erro', convites: [], mensagem: 'O banco recusou a leitura de convites/aceites (SQL de convites pendente?).' };
+  const aceitePorHash = new Map<string, Record<string, unknown>>();
+  for (const a of aceites || []) if (typeof a.token_hash === 'string') aceitePorHash.set(a.token_hash, a);
+  const hashesConvites = new Set((convites || []).map((c) => String(c.token_hash)));
+  const lista: ConviteAdminResumo[] = (convites || []).map((c) => {
+    const aceite = aceitePorHash.get(String(c.token_hash));
+    return {
+      donoMascarado: mascararEmail(String(c.convidador_usuario || 'desconhecido')),
+      convidadoNome: aceite && typeof aceite.convidado_nome === 'string' ? aceite.convidado_nome : undefined,
+      convidadoUsuario: aceite && typeof aceite.convidado_usuario === 'string' ? aceite.convidado_usuario : undefined,
+      criadoEm: typeof c.criado_em === 'string' ? c.criado_em : undefined,
+      expiraEm: typeof c.expira_em === 'string' ? c.expira_em : undefined,
+      aceito: Boolean(aceite),
+    };
+  });
+  for (const a of aceites || []) {
+    if (typeof a.token_hash === 'string' && !hashesConvites.has(a.token_hash)) {
+      lista.push({
+        donoMascarado: 'convite sem registro (legado)',
+        convidadoNome: typeof a.convidado_nome === 'string' ? a.convidado_nome : undefined,
+        convidadoUsuario: typeof a.convidado_usuario === 'string' ? a.convidado_usuario : undefined,
+        criadoEm: typeof a.criado_em === 'string' ? a.criado_em : undefined,
+        aceito: true,
+      });
+    }
+  }
+  return { estado: 'ok', convites: lista };
 }

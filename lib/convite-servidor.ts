@@ -543,28 +543,28 @@ export async function validarConviteNoServidor(
 // aleatório e hash próprio, e a tabela não tem unicidade por pessoa.
 export async function registrarConviteServidorDetalhado(
   token: string,
-  dados: { convidadorNome: string; convidadorUsuario: string; apresentacao: string; expiraEm: number },
+  dados: { convidadorNome: string; convidadorUsuario: string; convidadorId?: string; apresentacao: string; expiraEm: number },
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
 ): Promise<ResultadoRegistroBanco> {
   if (!supabase) return { ok: false, codigo: 'nao-configurado' };
-  return restInsert(
-    supabase,
-    'convites',
-    {
-      token_hash: hashTokenConvite(token),
-      convidador_nome: dados.convidadorNome,
-      convidador_usuario: dados.convidadorUsuario,
-      apresentacao: dados.apresentacao,
-      expira_em: new Date(dados.expiraEm).toISOString(),
-    },
-    buscar,
-  );
+  const base = {
+    token_hash: hashTokenConvite(token),
+    convidador_nome: dados.convidadorNome,
+    convidador_usuario: dados.convidadorUsuario,
+    apresentacao: dados.apresentacao,
+    expira_em: new Date(dados.expiraEm).toISOString(),
+  };
+  if (dados.convidadorId) {
+    const comId = await restInsert(supabase, 'convites', { ...base, convidador_id: dados.convidadorId }, buscar);
+    if (comId.ok) return comId;
+  }
+  return restInsert(supabase, 'convites', base, buscar);
 }
 
 export async function registrarConviteServidor(
   token: string,
-  dados: { convidadorNome: string; convidadorUsuario: string; apresentacao: string; expiraEm: number },
+  dados: { convidadorNome: string; convidadorUsuario: string; convidadorId?: string; apresentacao: string; expiraEm: number },
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
 ): Promise<boolean> {
@@ -585,6 +585,18 @@ export async function registrarAceiteServidor(
   if (!opts.supabase) return { ok: false, erro: 'nao-configurado' };
   const validacao = await validarConviteNoServidor(token, opts);
   if (validacao.estado !== 'valido') return { ok: false, erro: validacao.estado };
+  // Idempotente: reabrir o link/logar de novo não duplica aceite nem
+  // carimbo. Mesmo token + mesmo convidado já registrado = ok.
+  const buscar = opts.buscar ?? buscarPadrao;
+  const existentes = await restSelect(
+    opts.supabase,
+    'aceites_convite',
+    `select=token_hash,convidado_usuario&token_hash=eq.${hashTokenConvite(token)}&limit=100`,
+    buscar,
+  );
+  if (existentes && existentes.some((l) => typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario.toLowerCase())) {
+    return { ok: true };
+  }
   const gravou = await restInsert(
     opts.supabase,
     'aceites_convite',
@@ -653,3 +665,43 @@ export async function buscarAceitesConvidador(
 }
 
 export { DURACAO_CONVITE_MS };
+
+// Aceites de todos os convites DESTE dono (e-mail da sessão ou id da
+// conta), para o passaporte contabilizar mesmo se a lista local de
+// links se perdeu ou o convite foi criado em outro aparelho com a
+// mesma identidade. Convite de outra identidade não entra: legado de
+// outra conta do Leandro só aparece na lista do Admin para conferência.
+export async function buscarAceitesDoConvidador(
+  identidade: { email: string; id?: string },
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<AceiteServidor[]> {
+  if (!supabase) return [];
+  const email = identidade.email.trim().toLowerCase();
+  let linhas = identidade.id
+    ? await restSelect(
+        supabase,
+        'convites',
+        `select=token_hash,convidador_usuario,convidador_id&or=(convidador_usuario.ilike.${encodeURIComponent(escaparIlike(email))},convidador_id.eq.${encodeURIComponent(identidade.id)})&limit=1000`,
+        buscar,
+      )
+    : null;
+  if (linhas === null) {
+    linhas = await restSelect(
+      supabase,
+      'convites',
+      `select=token_hash,convidador_usuario&convidador_usuario=ilike.${encodeURIComponent(escaparIlike(email))}&limit=1000`,
+      buscar,
+    );
+  }
+  if (!linhas) return [];
+  const hashes = linhas
+    .filter((l) => {
+      const donoEmail = typeof l.convidador_usuario === 'string' && l.convidador_usuario.trim().toLowerCase() === email;
+      const donoId = Boolean(identidade.id) && l.convidador_id === identidade.id;
+      return donoEmail || donoId;
+    })
+    .map((l) => String(l.token_hash));
+  if (!hashes.length) return [];
+  return (await buscarAceitesConvidador(hashes, supabase, buscar)) || [];
+}

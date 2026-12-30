@@ -3,7 +3,7 @@
 // token viaja nesta chamada. Sem Supabase, responde 501
 // 'nao-configurado' (o app usa só os carimbos locais nesse caso).
 
-import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, buscarAceitesConvidador, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, buscarAceitesConvidador, buscarAceitesDoConvidador, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
 
 export async function POST(req: Request) {
   let corpo: { hashes?: unknown };
@@ -34,11 +34,24 @@ export async function POST(req: Request) {
     });
     limite = avaliacao.limite;
   }
+  // Aceites pelos hashes locais + aceites dos convites do dono
+  // autenticado (identidade ADM canônica 2012 reconhece os dela
+  // mesmo sem lista local; sem duplicar).
+  const doDono = auth.usuario
+    ? await buscarAceitesDoConvidador({ email: auth.usuario.email || '', id: auth.usuario.id }, supabase).catch(() => [])
+    : [];
   if (hashes.length === 0) {
-    return Response.json({ ok: true, aceites: [], limite });
+    return Response.json({ ok: true, aceites: doDono, limite });
   }
-  const aceites = await buscarAceitesConvidador(hashes, supabase);
-  if (aceites === null) {
+  const porHash = await buscarAceitesConvidador(hashes, supabase);
+  const vistos = new Set<string>();
+  const aceites = [...(porHash || []), ...doDono].filter((a) => {
+    const chave = `${a.tokenHash}|${a.convidadoUsuario.trim().toLowerCase()}`;
+    if (vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
+  if (porHash === null && doDono.length === 0) {
     return Response.json(
       { ok: false, erro: 'falha-leitura', mensagem: 'Não consegui ler os aceites. Tente de novo.', limite },
       { status: 502 },

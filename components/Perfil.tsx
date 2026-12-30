@@ -803,6 +803,8 @@ export default function Perfil({
             <strong>Ficar visível na rede</strong> — marcando, você aparece nas buscas do
             ParaLelo (pessoas, comunidades e áreas, conforme o tipo da sua conta).
             Sem marcar, seu perfil não aparece em busca pública.
+            {perfil.visivelNaRede === undefined &&
+              ' Você ainda não escolheu (conta antiga): marque aqui para ser encontrado nas buscas.'}
           </span>
         </label>
       </div>

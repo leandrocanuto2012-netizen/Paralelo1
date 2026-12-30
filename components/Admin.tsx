@@ -23,7 +23,20 @@ import { ROTULOS_MOTIVO_DENUNCIA } from '../lib/types';
 import type { Perfil } from '../lib/types';
 import type { EmpresaBanco } from '../lib/banco';
 import { statusValidacaoEmpresa } from '../lib/cadastro';
-import { entrarComProvedorBanco, enviarLinkEmailBanco } from '../lib/banco';
+import {
+  EMAIL_ADMIN_CANONICO,
+  entrarComProvedorBanco,
+  enviarLinkEmailBanco,
+  listarConvitesAdminBanco,
+  listarUsuariosAdminBanco,
+  type ConviteAdminResumo,
+} from '../lib/banco';
+import {
+  ROTULO_SELO_VISIBILIDADE,
+  filtrarUsuariosAdmin,
+  seloVisibilidade,
+  type UsuarioRedeAdmin,
+} from '../lib/volta-login';
 import IconeRede from './IconeRede';
 
 interface Props {
@@ -117,6 +130,25 @@ export default function Admin(props: Props) {
   const [bloquearNome, setBloquearNome] = useState('');
   const [bloquearMotivo, setBloquearMotivo] = useState('');
   const [avisoLink, setAvisoLink] = useState<string | null>(null);
+  const [usuariosRede, setUsuariosRede] = useState<UsuarioRedeAdmin[]>([]);
+  const [convitesRede, setConvitesRede] = useState<ConviteAdminResumo[]>([]);
+  const [buscaUsuarioRede, setBuscaUsuarioRede] = useState('');
+  const [erroUsuariosRede, setErroUsuariosRede] = useState<string | null>(null);
+
+  const carregarUsuariosRede = async () => {
+    const [u, c] = await Promise.all([
+      listarUsuariosAdminBanco().catch(() => ({ estado: 'erro' as const, usuarios: [], mensagem: 'Sem conexão com o banco.' })),
+      listarConvitesAdminBanco().catch(() => ({ estado: 'erro' as const, convites: [], mensagem: 'Sem conexão com o banco.' })),
+    ]);
+    setUsuariosRede(u.usuarios);
+    setConvitesRede(c.convites);
+    setErroUsuariosRede(u.mensagem || c.mensagem || null);
+  };
+
+  useEffect(() => {
+    if (autenticado) void carregarUsuariosRede();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autenticado]);
 
   useEffect(() => {
     if (adminEmail && !usuario) setUsuario(adminEmail);
@@ -402,6 +434,67 @@ export default function Admin(props: Props) {
         ))}
       </div>
 
+
+
+      <div className="card">
+        <h2>Usuários da rede no banco ({usuariosRede.length})</h2>
+        <p className="card-sub">
+          Todos os perfis gravados no banco, inclusive invisíveis e legados — só o Admin vê esta lista,
+          sem contato privado. Busca pública continua só para quem marcou "Ficar visível na rede".
+          Administrador canônico: somente {EMAIL_ADMIN_CANONICO} (public.admins); outra conta não abre Admin.
+        </p>
+        <div className="campo">
+          <label htmlFor="admin-buscar-usuario-rede">Buscar usuário por nome ou @</label>
+          <input
+            id="admin-buscar-usuario-rede"
+            type="search"
+            value={buscaUsuarioRede}
+            onChange={(e) => setBuscaUsuarioRede(e.target.value)}
+            placeholder="Ex.: Tanko"
+          />
+        </div>
+        <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => void carregarUsuariosRede()}>
+          Atualizar usuários do banco
+        </button>
+        {erroUsuariosRede && <div className="aviso" role="status">{erroUsuariosRede}</div>}
+        {filtrarUsuariosAdmin(usuariosRede, buscaUsuarioRede).length === 0 && (
+          <p style={{ color: 'var(--muted)' }}>
+            Nenhum usuário com esse nome/@ no banco. Se a pessoa só entrou pelo Google e nunca completou
+            o cadastro, ela pode estar sem perfil no banco — peça para reabrir o link de convite e concluir.
+          </p>
+        )}
+        {filtrarUsuariosAdmin(usuariosRede, buscaUsuarioRede).map((u) => (
+          <div key={u.id} className="lista-item" style={{ flexWrap: 'wrap' }}>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">{u.nome}{u.usuario ? ` · ${u.usuario}` : ''}</div>
+              <div className="lista-item-sub">
+                {u.tipoConta}
+                {u.tipoConta === 'empresarial' && u.statusEmpresa ? ` · validação: ${u.statusEmpresa}` : ''}
+                {' · '}{ROTULO_SELO_VISIBILIDADE[seloVisibilidade(u.visivelNaRede)]}
+                {' · '}{u.temAceiteConvite ? 'aceite de convite registrado' : 'sem aceite de convite registrado'}
+              </div>
+            </div>
+            <span className="chip">{seloVisibilidade(u.visivelNaRede) === 'visivel' ? 'Visível' : seloVisibilidade(u.visivelNaRede) === 'invisivel' ? 'Invisível' : 'Legado'}</span>
+          </div>
+        ))}
+        <h3 style={{ margin: '18px 0 6px' }}>Convites e aceites recentes (de qual identidade saiu)</h3>
+        {convitesRede.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum convite registrado no banco ainda.</p>}
+        {convitesRede.slice(0, 30).map((c, i) => (
+          <div key={i} className="lista-item" style={{ flexWrap: 'wrap' }}>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">
+                {c.aceito ? `Aceito por ${c.convidadoNome || c.convidadoUsuario || 'convidado'}` : 'Aguardando aceite'}
+              </div>
+              <div className="lista-item-sub">
+                Convite de {c.donoMascarado}
+                {c.criadoEm ? ` · criado em ${new Date(c.criadoEm).toLocaleString('pt-BR')}` : ''}
+                {c.expiraEm ? ` · expira em ${new Date(c.expiraEm).toLocaleString('pt-BR')}` : ''}
+              </div>
+            </div>
+            <span className="chip">{c.aceito ? 'Aceito' : 'Pendente'}</span>
+          </div>
+        ))}
+      </div>
 
       <div className="card">
         <h2>Empresas aguardando validação ({empresasPendentesBanco.length + (empresaLocalPendente ? 1 : 0)} pendentes)</h2>
