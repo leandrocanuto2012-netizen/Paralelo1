@@ -2230,6 +2230,34 @@ export function podeCancelarConviteLink(convite: ConviteLink): boolean {
   return !convite.revogado;
 }
 
+// Limite do Leandro (2026-12-29): no máximo 3 convites pendentes por
+// usuário comum ao mesmo tempo. Pendente = criado, dentro da validade,
+// não revogado e ainda não efetivado/aceito (usos = 0). Para criar
+// outro com 3 pendentes, tem que revogar um antes — revogar libera a
+// vaga. Expirado e aceito não ocupam vaga. Quem vale de verdade é a
+// contagem no servidor/banco (lib/convite-servidor.ts); aqui é a mesma
+// regra para a tela mostrar a lista local sem inventar número do banco.
+export const LIMITE_CONVITES_PENDENTES = 3;
+
+export function conviteLinkPendente(convite: ConviteLink, agora: number = Date.now()): boolean {
+  return statusConviteLink(convite, agora) === 'enviado';
+}
+
+export function contarConvitesPendentes(convites: ConviteLink[], agora: number = Date.now()): number {
+  return convites.filter((c) => conviteLinkPendente(c, agora)).length;
+}
+
+// Passaporte cheio = nível máximo que já existe no app (escada de
+// recompensas abaixo): último marco, 'Lenda do ParaLelo', com o total
+// de carimbos e a taxa mínima que o marco exige. Não é critério novo:
+// é o topo da escada que a tela já mostra como 'nível máximo'. Quem
+// tem passaporte cheio fica sem limite de convites pendentes (ordem
+// do Leandro, 2026-12-30), conferido no servidor com carimbos e taxa
+// reais do banco — nunca por declaração da tela.
+export function passaporteCheio(totalCarimbos: number, taxaAceitacao: number | null): boolean {
+  return nivelRecompensa(totalCarimbos, taxaAceitacao).nivel >= MARCOS_RECOMPENSA.length;
+}
+
 // Qual convite o Passaporte mostra: o primeiro que ainda vale; se
 // nenhum vale, o mais recente (expirado/revogado, com o estado claro
 // e o caminho de gerar um novo). Nunca um expirado escondendo um válido.

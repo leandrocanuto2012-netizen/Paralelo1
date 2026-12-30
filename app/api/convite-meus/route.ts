@@ -3,7 +3,7 @@
 // token viaja nesta chamada. Sem Supabase, responde 501
 // 'nao-configurado' (o app usa só os carimbos locais nesse caso).
 
-import { buscarAceitesConvidador, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, buscarAceitesConvidador, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
 
 export async function POST(req: Request) {
   let corpo: { hashes?: unknown };
@@ -13,22 +13,36 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, erro: 'Pedido inválido.' }, { status: 400 });
   }
   const hashes = Array.isArray(corpo.hashes) ? corpo.hashes.filter((h): h is string => typeof h === 'string') : [];
-  if (hashes.length === 0) {
-    return Response.json({ ok: true, aceites: [] });
-  }
   const supabase = supabasePublicoDeEnv(process.env);
   if (!supabase) {
+    if (hashes.length === 0) return Response.json({ ok: true, aceites: [], limite: null });
     return Response.json(
       { ok: false, erro: 'nao-configurado', mensagem: 'A sincronização dos aceites precisa do Supabase configurado.' },
       { status: 501 },
     );
   }
+  // Situação do limite de convites pendentes do usuário autenticado
+  // (pendentes/restam, ou sem limite por Admin/passaporte cheio),
+  // contada no banco — a tela mostra isto, não número local fingido.
+  let limite = null;
+  const auth = await autenticarUsuarioBanco(req.headers.get('authorization'), supabase);
+  if (auth.usuario) {
+    const avaliacao = await avaliarLimiteConvitesBanco({
+      convidadorUsuario: (auth.usuario.email || auth.usuario.id).trim().toLowerCase(),
+      tokenAcesso: auth.tokenAcesso,
+      supabase,
+    });
+    limite = avaliacao.limite;
+  }
+  if (hashes.length === 0) {
+    return Response.json({ ok: true, aceites: [], limite });
+  }
   const aceites = await buscarAceitesConvidador(hashes, supabase);
   if (aceites === null) {
     return Response.json(
-      { ok: false, erro: 'falha-leitura', mensagem: 'Não consegui ler os aceites. Tente de novo.' },
+      { ok: false, erro: 'falha-leitura', mensagem: 'Não consegui ler os aceites. Tente de novo.', limite },
       { status: 502 },
     );
   }
-  return Response.json({ ok: true, aceites });
+  return Response.json({ ok: true, aceites, limite });
 }

@@ -11,6 +11,7 @@ import type { Carimbo, ConviteLink } from '../lib/types';
 import type { PontuacaoConvidador } from '../lib/store';
 import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, formatarValidadeConvite, nivelRecompensa, podeCancelarConviteLink, urlConvite } from '../lib/store';
 import IconeRede from './IconeRede';
+import type { LimiteConvites } from '../lib/convites-cliente';
 
 interface Props {
   convite: ConviteLink;
@@ -23,6 +24,8 @@ interface Props {
   // também para expirado: libera o Passaporte sem travar convite novo.
   // Devolve mensagem de erro honesta ou null quando gravou.
   onCancelarConvite?: (id: string) => Promise<string | null>;
+  // Situação do limite de convites pendentes contada no banco.
+  limiteConvites?: LimiteConvites | null;
 }
 
 function linhaMrz(nome: string, token: string): string {
@@ -30,7 +33,7 @@ function linhaMrz(nome: string, token: string): string {
   return (base + '<'.repeat(44)).slice(0, 44);
 }
 
-export default function PassaporteConvite({ convite, carimbos, pontuacao, onCompartilharLink, onCancelarConvite }: Props) {
+export default function PassaporteConvite({ convite, carimbos, pontuacao, onCompartilharLink, onCancelarConvite, limiteConvites }: Props) {
   const dados = dadosCartaoConvite(convite);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
@@ -228,6 +231,15 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
             <strong>Sem pontuação ainda — envie o seu primeiro convite.</strong>
           )}
         </p>
+        {limiteConvites && (
+          <p className="passaporte-pontuacao" role="status">
+            {limiteConvites.admin
+              ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite para administrador.`
+              : limiteConvites.passaporteCheio
+                ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
+                : `Convites pendentes no banco: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Se algum não for efetivado, revogue para liberar a vaga.`}
+          </p>
+        )}
         <p className="nota-honesta">
           A pontuação é a taxa de aceitação: mandar muitos convites e poucos aceitarem é pontuação ruim.
           Só gente de verdade entra na rede — sem fakes.

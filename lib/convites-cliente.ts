@@ -4,11 +4,11 @@
 // (nada de cair para validação local de token sem assinatura).
 // Criar convite manda a sessão da conta do banco (Authorization).
 
-import type { AceiteServidor, ResultadoValidacaoConvite } from './convite-servidor';
+import type { AceiteServidor, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
 import type { ConviteLink } from './types';
 import { lerSessaoBanco } from './banco';
 
-export type { AceiteServidor, ResultadoValidacaoConvite };
+export type { AceiteServidor, LimiteConvites, ResultadoValidacaoConvite };
 
 // SHA-256 hex do token, no navegador (WebCrypto). O mesmo valor que o
 // servidor calcula com node:crypto — é o que identifica o link nas
@@ -75,14 +75,14 @@ export async function criarConviteAssinado(input: {
   apresentacao: string;
   convidadorNome: string;
   convidadorUsuario: string;
-}): Promise<{ token: string; expiraEm: number } | { erro: string; mensagem?: string }> {
-  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string; mensagem?: string }>(
+}): Promise<{ token: string; expiraEm: number; limite?: LimiteConvites } | { erro: string; mensagem?: string; limite?: LimiteConvites }> {
+  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string; mensagem?: string; limite?: LimiteConvites }>(
     '/api/convite-criar',
     input,
   );
   if (!dados) return { erro: 'sem-resposta' };
-  if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha', mensagem: dados.mensagem };
-  return { token: dados.token, expiraEm: dados.expiraEm };
+  if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha', mensagem: dados.mensagem, limite: dados.limite };
+  return { token: dados.token, expiraEm: dados.expiraEm, limite: dados.limite };
 }
 
 // Revoga/cancela no servidor gravando no banco (inclusive link
@@ -116,4 +116,15 @@ export async function sincronizarAceitesServidor(hashes: string[]): Promise<Acei
   });
   if (!dados || !dados.ok || !Array.isArray(dados.aceites)) return null;
   return dados.aceites;
+}
+
+// Situação do limite de convites pendentes contada no banco pelo
+// servidor (máximo 3; sem limite para Admin ou passaporte cheio).
+// null = não deu para conferir agora — a tela diz isso, sem inventar.
+export async function buscarLimiteConvitesServidor(): Promise<LimiteConvites | null> {
+  const dados = await postJson<{ ok: boolean; limite?: LimiteConvites | null }>('/api/convite-meus', {
+    hashes: [],
+  });
+  if (!dados || !dados.ok || !dados.limite) return null;
+  return dados.limite;
 }

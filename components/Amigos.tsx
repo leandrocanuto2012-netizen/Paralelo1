@@ -14,6 +14,7 @@ import Denunciar from './Denunciar';
 import PassaporteConvite from './PassaporteConvite';
 import IconeRede from './IconeRede';
 import { adicionarAmigoBanco, buscarAmigosBanco, salvarLocalizacaoContatoBanco, type PessoaBuscaAmigo } from '../lib/banco';
+import { buscarLimiteConvitesServidor, type LimiteConvites } from '../lib/convites-cliente';
 
 interface Props {
   amigos: Amigo[];
@@ -110,9 +111,28 @@ export default function Amigos({
   // Convite por link (Passaporte ParaLelo).
   const [apresentacao, setApresentacao] = useState('');
   const [gerandoConvite, setGerandoConvite] = useState(false);
+  // Limite de convites pendentes contado no banco pelo servidor.
+  const [limiteConvites, setLimiteConvites] = useState<LimiteConvites | null>(null);
+  const [limiteConferido, setLimiteConferido] = useState(false);
   const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
+
+  useEffect(() => {
+    let ativo = true;
+    void buscarLimiteConvitesServidor()
+      .then((limite) => {
+        if (!ativo) return;
+        setLimiteConvites(limite);
+        setLimiteConferido(true);
+      })
+      .catch(() => {
+        if (ativo) setLimiteConferido(true);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [convitesLink]);
 
   const enviados = convites.filter((c) => c.direcao === 'enviado');
   const recebidos = convites.filter((c) => c.direcao === 'recebido');
@@ -354,6 +374,17 @@ export default function Amigos({
           Escreva uma apresentação curta e gere o seu Passaporte ParaLelo com QR. Cada link vale por 1 dia.
           Quando alguém entrar com o seu link, o seu passaporte ganha um carimbo.
         </p>
+        <p role="status" style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
+          {limiteConvites
+            ? limiteConvites.admin
+              ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite para administrador.`
+              : limiteConvites.passaporteCheio
+                ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
+                : `Convites pendentes no banco: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Com ${limiteConvites.limite} pendentes, revogue um que não for efetivado para criar outro.`
+            : limiteConferido
+              ? 'Não consegui conferir no banco quantos convites pendentes você tem agora. O limite de 3 pendentes continua valendo no servidor.'
+              : 'Conferindo no banco quantos convites pendentes você tem…'}
+        </p>
         <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
           Sua pontuação: {pontuacao.rotulo}
           {pontuacao.taxa !== null ? ` — ${pontuacao.aceitos} de ${pontuacao.enviados} convites aceitos` : ''}
@@ -369,8 +400,17 @@ export default function Amigos({
           />
           <div className="contador">{apresentacao.length}/200</div>
         </div>
-        <button type="button" className="btn" onClick={criarConviteLink} disabled={gerandoConvite}>
-          {gerandoConvite ? 'Gerando convite…' : 'Gerar convite'}
+        <button
+          type="button"
+          className="btn"
+          onClick={criarConviteLink}
+          disabled={gerandoConvite || (limiteConvites !== null && limiteConvites.restantes === 0)}
+        >
+          {gerandoConvite
+            ? 'Gerando convite…'
+            : limiteConvites !== null && limiteConvites.restantes === 0
+              ? 'Limite de 3 pendentes — revogue um para criar outro'
+              : 'Gerar convite'}
         </button>
 
         {conviteDoPassaporte(convitesLink) && (
@@ -380,6 +420,7 @@ export default function Amigos({
               carimbos={carimbos}
               pontuacao={pontuacao}
               onCancelarConvite={cancelarConviteLink}
+              limiteConvites={limiteConvites}
             />
           </div>
         )}
@@ -399,6 +440,8 @@ export default function Amigos({
                     ? 'Cancelado/revogado'
                     : conviteLinkExpirado(c)
                       ? 'Expirado — não vale mais e não trava convite novo'
+                      : status === 'enviado'
+                      ? 'Pendente — ocupa 1 das 3 vagas; se não efetivar, revogue para liberar'
                       : ROTULO_STATUS_CONVITE_LINK[status]}{' '}
                   · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} · {c.assinado ? 'Assinado ✓' : 'Link simples'}
                 </div>

@@ -5,7 +5,7 @@
 // Sem CONVITE_SECRET, sem sessão do banco ou sem registro no banco,
 // recusa com erro honesto — NÃO cai para link simples (cv1 não vale).
 
-import { autenticarUsuarioBanco, gerarTokenConviteAssinado, registrarConviteServidorDetalhado, supabasePublicoDeEnv, DURACAO_CONVITE_MS, type ResultadoRegistroBanco } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, gerarTokenConviteAssinado, registrarConviteServidorDetalhado, supabasePublicoDeEnv, DURACAO_CONVITE_MS, type ResultadoRegistroBanco } from '../../../lib/convite-servidor';
 import { urlConvite } from '../../../lib/store';
 
 export async function POST(req: Request) {
@@ -53,8 +53,40 @@ export async function POST(req: Request) {
     );
   }
   // Quem convida é a conta do banco autenticada — o @ do corpo não
-  // manda; vale o e-mail da sessão conferida no servidor.
-  const convidadorUsuario = auth.usuario.email || (corpo.convidadorUsuario || '').trim();
+  // manda; vale o e-mail da sessão conferida no servidor (sem e-mail
+  // na sessão, o id da conta). É esta identidade que conta no limite.
+  const convidadorUsuario = (auth.usuario.email || auth.usuario.id).trim().toLowerCase();
+  // Limite de convites pendentes (máximo 3) conferido no servidor
+  // sobre o banco, antes de assinar/registrar: com 3 pendentes, tem
+  // que revogar um para criar outro. Sem limite: administrador
+  // reconhecido no banco ou passaporte cheio (nível máximo, carimbos
+  // e taxa reais do banco). Não deu para conferir = não cria no escuro.
+  const avaliacao = await avaliarLimiteConvitesBanco({
+    convidadorUsuario,
+    tokenAcesso: auth.tokenAcesso,
+    supabase,
+  });
+  if (!avaliacao.ok) {
+    if (avaliacao.motivo === 'limite' && avaliacao.limite) {
+      return Response.json(
+        {
+          ok: false,
+          erro: 'limite-convites',
+          limite: avaliacao.limite,
+          mensagem: `Você já tem ${avaliacao.limite.pendentes} convites pendentes, o máximo é ${avaliacao.limite.limite}. Se algum não for efetivado, revogue um convite pendente para liberar a vaga e criar outro. Nenhum convite novo foi criado.`,
+        },
+        { status: 409 },
+      );
+    }
+    return Response.json(
+      {
+        ok: false,
+        erro: 'nao-conferiu-limite',
+        mensagem: 'Não consegui conferir no banco quantos convites pendentes você tem, então nenhum convite foi criado agora. Tente de novo em instantes.',
+      },
+      { status: 503 },
+    );
+  }
   const expiraEm = Date.now() + DURACAO_CONVITE_MS;
   const { token } = gerarTokenConviteAssinado(
     { convidadorNome, convidadorUsuario, expiraEm, apresentacao },
@@ -84,5 +116,10 @@ export async function POST(req: Request) {
       { status: 503 },
     );
   }
-  return Response.json({ ok: true, token, expiraEm, url: urlConvite(token) });
+  const limiteDepois = {
+    ...avaliacao.limite,
+    pendentes: avaliacao.limite.pendentes + 1,
+    restantes: avaliacao.limite.restantes === null ? null : Math.max(0, avaliacao.limite.restantes - 1),
+  };
+  return Response.json({ ok: true, token, expiraEm, url: urlConvite(token), limite: limiteDepois });
 }

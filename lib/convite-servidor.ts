@@ -22,7 +22,9 @@
 //    só o hash SHA-256 do token.
 
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { decodificarTokenConvite, DURACAO_CONVITE_MS, type DadosTokenConvite } from './store';
+import { decodificarTokenConvite, DURACAO_CONVITE_MS, LIMITE_CONVITES_PENDENTES, passaporteCheio, type DadosTokenConvite } from './store';
+
+export { LIMITE_CONVITES_PENDENTES };
 
 export type EstadoConviteServidor =
   | 'valido'
@@ -246,21 +248,227 @@ export async function autenticarUsuarioBanco(
   cabecalhoAutorizacao: string | null,
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
-): Promise<{ usuario: UsuarioBanco | null; erro: 'sem-sessao' | 'sessao-invalida' | 'nao-configurado' | null }> {
-  if (!supabase) return { usuario: null, erro: 'nao-configurado' };
+): Promise<{ usuario: UsuarioBanco | null; erro: 'sem-sessao' | 'sessao-invalida' | 'nao-configurado' | null; tokenAcesso: string | null }> {
+  if (!supabase) return { usuario: null, erro: 'nao-configurado', tokenAcesso: null };
   const m = /^Bearer\s+(.+)$/i.exec((cabecalhoAutorizacao || '').trim());
-  if (!m) return { usuario: null, erro: 'sem-sessao' };
+  if (!m) return { usuario: null, erro: 'sem-sessao', tokenAcesso: null };
   try {
     const resp = await buscar(`${supabase.url}/auth/v1/user`, {
       headers: { apikey: supabase.chave, Authorization: `Bearer ${m[1].trim()}` },
     });
-    if (!resp.ok) return { usuario: null, erro: 'sessao-invalida' };
+    if (!resp.ok) return { usuario: null, erro: 'sessao-invalida', tokenAcesso: null };
     const dados = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!dados || typeof dados.id !== 'string' || !dados.id) return { usuario: null, erro: 'sessao-invalida' };
-    return { usuario: { id: dados.id, email: typeof dados.email === 'string' ? dados.email : '' }, erro: null };
+    if (!dados || typeof dados.id !== 'string' || !dados.id) return { usuario: null, erro: 'sessao-invalida', tokenAcesso: null };
+    return { usuario: { id: dados.id, email: typeof dados.email === 'string' ? dados.email : '' }, erro: null, tokenAcesso: m[1].trim() };
   } catch {
-    return { usuario: null, erro: 'sessao-invalida' };
+    return { usuario: null, erro: 'sessao-invalida', tokenAcesso: null };
   }
+}
+
+// ---------- Limite de convites pendentes (máximo 3) ----------
+// Regra do Leandro (2026-12-29): usuário comum tem no máximo 3
+// convites pendentes ao mesmo tempo — criados, dentro da validade,
+// não revogados e ainda não efetivados/aceitos. Com 3 pendentes, para
+// criar outro tem que revogar um antes; revogar libera a vaga.
+// Expirado não ocupa vaga e aceito sai da conta. A contagem é feita
+// AQUI, no servidor, sobre os registros reais do banco (convites ×
+// convites_revogados × aceites_convite) e só dos convites do próprio
+// usuário autenticado — esconder botão na tela não é a trava.
+// Administrador fica fora do limite (convidar a base inicial), mas só
+// quem o banco reconhece em public.admins via is_admin() com o token
+// da sessão real — nada de exceção por nome/e-mail digitado no corpo.
+
+export interface LimiteConvites {
+  pendentes: number;
+  limite: number;
+  restantes: number | null; // null = sem limite (administrador ou passaporte cheio)
+  admin: boolean;
+  // Passaporte cheio = nível máximo já existente no app ('Lenda do
+  // ParaLelo': último marco da escada, carimbos + taxa mínima),
+  // conferido com aceites reais do banco. Sem limite também.
+  passaporteCheio: boolean;
+  carimbos: number; // aceites reais dos convites deste usuário no banco
+  taxaAceitacao: number | null; // convites aceitos / convites enviados
+}
+
+// true = administrador reconhecido no banco; false = não é; null =
+// não deu para conferir (RPC fora/erro) — nesse caso vale o limite
+// comum, nunca a exceção no escuro.
+export async function verificarAdminBanco(
+  supabase: SupabaseRest | null,
+  tokenAcesso: string | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<boolean | null> {
+  if (!supabase || !tokenAcesso) return null;
+  try {
+    const resp = await buscar(`${supabase.url}/rest/v1/rpc/is_admin`, {
+      method: 'POST',
+      headers: {
+        apikey: supabase.chave,
+        Authorization: `Bearer ${tokenAcesso}`,
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    if (!resp.ok) return null;
+    const dados = (await resp.json().catch(() => null)) as unknown;
+    return dados === true;
+  } catch {
+    return null;
+  }
+}
+
+function escaparIlike(valor: string): string {
+  return valor.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+// Levanta do banco, só dos convites DESTE convidador: pendentes
+// (dentro da validade, não revogados, não aceitos), carimbos (aceites
+// reais) e taxa de aceitação (convites aceitos / enviados) para o
+// passaporte cheio. null = não deu para ler: quem chama recusa
+// honesto em vez de criar convite sem conferir limite/exceção.
+export interface SituacaoConvitesBanco {
+  pendentes: number;
+  carimbos: number;
+  taxaAceitacao: number | null;
+  passaporteCheio: boolean;
+}
+
+export async function situacaoConvitesBanco(
+  convidadorUsuario: string,
+  supabase: SupabaseRest | null,
+  agora: number = Date.now(),
+  buscar: FetchRest = buscarPadrao,
+): Promise<SituacaoConvitesBanco | null> {
+  if (!supabase) return null;
+  const identidade = convidadorUsuario.trim().toLowerCase();
+  if (!identidade) return null;
+  const linhas = await restSelect(
+    supabase,
+    'convites',
+    `select=token_hash,convidador_usuario,expira_em&convidador_usuario=ilike.${encodeURIComponent(escaparIlike(identidade))}&limit=1000`,
+    buscar,
+  );
+  if (linhas === null) return null;
+  const todos: { hash: string; expiraEm: number }[] = [];
+  for (const l of linhas) {
+    if (typeof l.token_hash !== 'string') continue;
+    // ilike é só o filtro grosso; a identidade confere exata aqui,
+    // para convite de outro usuário nunca entrar na conta.
+    if (typeof l.convidador_usuario !== 'string' || l.convidador_usuario.trim().toLowerCase() !== identidade) continue;
+    const expira = typeof l.expira_em === 'string' ? Date.parse(l.expira_em) : NaN;
+    todos.push({ hash: l.token_hash, expiraEm: Number.isFinite(expira) ? expira : 0 });
+  }
+  if (todos.length === 0) {
+    return { pendentes: 0, carimbos: 0, taxaAceitacao: null, passaporteCheio: false };
+  }
+  const lista = todos.map((c) => encodeURIComponent(c.hash)).join(',');
+  const aceites = await restSelect(
+    supabase,
+    'aceites_convite',
+    `select=token_hash,convidado_usuario&token_hash=in.(${lista})&limit=1000`,
+    buscar,
+  );
+  if (aceites === null) return null;
+  const hashesAceitos = new Set<string>();
+  const carimbosVistos = new Set<string>();
+  for (const l of aceites) {
+    if (typeof l.token_hash !== 'string') continue;
+    hashesAceitos.add(l.token_hash);
+    const quem = typeof l.convidado_usuario === 'string' ? l.convidado_usuario.trim().toLowerCase() : '';
+    carimbosVistos.add(`${l.token_hash}|${quem}`);
+  }
+  const carimbos = carimbosVistos.size;
+  const taxaAceitacao = todos.length === 0 ? null : hashesAceitos.size / todos.length;
+  const candidatos = todos.filter((c) => agora < c.expiraEm && !hashesAceitos.has(c.hash));
+  let pendentes = candidatos.length;
+  if (candidatos.length > 0) {
+    const listaPendentes = candidatos.map((c) => encodeURIComponent(c.hash)).join(',');
+    const revogados = await restSelect(
+      supabase,
+      'convites_revogados',
+      `select=token_hash&token_hash=in.(${listaPendentes})&limit=1000`,
+      buscar,
+    );
+    if (revogados === null) return null;
+    const hashesRevogados = new Set(
+      revogados.map((l) => l.token_hash).filter((h): h is string => typeof h === 'string'),
+    );
+    pendentes = candidatos.filter((c) => !hashesRevogados.has(c.hash)).length;
+  }
+  return {
+    pendentes,
+    carimbos,
+    taxaAceitacao,
+    passaporteCheio: passaporteCheio(carimbos, taxaAceitacao),
+  };
+}
+
+export async function contarConvitesPendentesBanco(
+  convidadorUsuario: string,
+  supabase: SupabaseRest | null,
+  agora: number = Date.now(),
+  buscar: FetchRest = buscarPadrao,
+): Promise<number | null> {
+  const situacao = await situacaoConvitesBanco(convidadorUsuario, supabase, agora, buscar);
+  return situacao ? situacao.pendentes : null;
+}
+
+// Avalia o limite para criar convite agora. ok=false com motivo
+// 'limite' = já tem 3 pendentes, precisa revogar um; 'falha-leitura'
+// = não deu para conferir no banco, nenhum convite é criado no escuro.
+// Sem limite: administrador reconhecido no banco OU passaporte cheio
+// (nível máximo da escada, carimbos/taxa reais do banco).
+export async function avaliarLimiteConvitesBanco(input: {
+  convidadorUsuario: string;
+  tokenAcesso: string | null;
+  supabase: SupabaseRest | null;
+  agora?: number;
+  buscar?: FetchRest;
+}): Promise<
+  | { ok: true; limite: LimiteConvites }
+  | { ok: false; motivo: 'limite' | 'falha-leitura'; limite: LimiteConvites | null }
+> {
+  const buscar = input.buscar ?? buscarPadrao;
+  const admin = (await verificarAdminBanco(input.supabase, input.tokenAcesso, buscar)) === true;
+  const situacao = await situacaoConvitesBanco(
+    input.convidadorUsuario,
+    input.supabase,
+    input.agora ?? Date.now(),
+    buscar,
+  );
+  if (admin) {
+    // Administrador reconhecido no banco: fora do limite. Se a
+    // leitura da situação falhar, não trava — a exceção é do banco,
+    // não da contagem.
+    return {
+      ok: true,
+      limite: {
+        pendentes: situacao?.pendentes ?? 0,
+        limite: LIMITE_CONVITES_PENDENTES,
+        restantes: null,
+        admin: true,
+        passaporteCheio: situacao?.passaporteCheio ?? false,
+        carimbos: situacao?.carimbos ?? 0,
+        taxaAceitacao: situacao?.taxaAceitacao ?? null,
+      },
+    };
+  }
+  if (situacao === null) return { ok: false, motivo: 'falha-leitura', limite: null };
+  const semLimite = situacao.passaporteCheio;
+  const limite: LimiteConvites = {
+    pendentes: situacao.pendentes,
+    limite: LIMITE_CONVITES_PENDENTES,
+    restantes: semLimite ? null : Math.max(0, LIMITE_CONVITES_PENDENTES - situacao.pendentes),
+    admin: false,
+    passaporteCheio: situacao.passaporteCheio,
+    carimbos: situacao.carimbos,
+    taxaAceitacao: situacao.taxaAceitacao,
+  };
+  if (!semLimite && situacao.pendentes >= LIMITE_CONVITES_PENDENTES) {
+    return { ok: false, motivo: 'limite', limite };
+  }
+  return { ok: true, limite };
 }
 
 // ---------- Validação no servidor ----------

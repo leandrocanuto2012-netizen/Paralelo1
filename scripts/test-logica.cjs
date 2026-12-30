@@ -2072,6 +2072,128 @@ test('convite expirado: nao trava novo, cancelar expirado grava, falha honesta',
 });
 
 
+// ---------- Limite de convites pendentes: máximo 3, revogar libera ----------
+// Sem limite: Admin reconhecido no banco e passaporte cheio (nível
+// máximo já existente: 'Lenda do ParaLelo', 25+ carimbos e taxa >= 80%).
+test('limite convites: 3 pendentes barra, revogar libera, expirado/aceito fora, admin e passaporte cheio sem limite', async () => {
+  const agora = Date.now();
+  eq(store.LIMITE_CONVITES_PENDENTES, 3);
+  eq(store.passaporteCheio(25, 0.8), true, 'nivel maximo Lenda = passaporte cheio');
+  eq(store.passaporteCheio(25, 0.79), false, '25 carimbos sem taxa nao e cheio');
+  eq(store.passaporteCheio(24, 1), false, '24 carimbos nao e cheio');
+  const tabelas = { convites: [], revogados: new Set(), aceites: [] };
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados });
+  const hashesDaUrl = (url) => {
+    const m = /in\.\(([^)]*)\)/.exec(decodeURIComponent(url));
+    return m ? m[1].split(',').filter(Boolean) : [];
+  };
+  const buscarBanco = async (url, init = {}) => {
+    if (url.includes('/rest/v1/rpc/is_admin')) {
+      const authz = (init.headers && init.headers.Authorization) || '';
+      return json(authz.includes('token-admin'));
+    }
+    if (init.method === 'POST') {
+      const linha = JSON.parse(init.body);
+      if (url.includes('/rest/v1/aceites_convite')) tabelas.aceites.push(linha);
+      else if (url.includes('/rest/v1/convites_revogados')) tabelas.revogados.add(linha.token_hash);
+      else if (!tabelas.convites.some((c) => c.token_hash === linha.token_hash)) tabelas.convites.push(linha);
+      return json({}, 201);
+    }
+    if (url.includes('/rest/v1/convites_revogados')) {
+      if (url.includes('token_hash=eq.')) {
+        const hash = decodeURIComponent(url.split('token_hash=eq.')[1] || '');
+        return json(tabelas.revogados.has(hash) ? [{ token_hash: hash }] : []);
+      }
+      return json(hashesDaUrl(url).filter((h) => tabelas.revogados.has(h)).map((h) => ({ token_hash: h })));
+    }
+    if (url.includes('/rest/v1/aceites_convite')) {
+      const hashes = hashesDaUrl(url);
+      return json(tabelas.aceites.filter((a) => hashes.includes(a.token_hash)));
+    }
+    if (url.includes('/rest/v1/convites')) return json(tabelas.convites);
+    return json([]);
+  };
+  const criar = async (usuario, expiraEm = agora + store.DURACAO_CONVITE_MS) => {
+    const { token } = conviteServidor.gerarTokenConviteAssinado(
+      { convidadorNome: 'Teste', convidadorUsuario: usuario, expiraEm, apresentacao: 'Vem!' }, SEGREDO_TESTE);
+    eq(await conviteServidor.registrarConviteServidor(token,
+      { convidadorNome: 'Teste', convidadorUsuario: usuario, apresentacao: 'Vem!', expiraEm },
+      SUPABASE_TESTE, buscarBanco), true, 'convite registra');
+    return token;
+  };
+  const avaliar = (usuario, tokenAcesso = 'token-comum') => conviteServidor.avaliarLimiteConvitesBanco({
+    convidadorUsuario: usuario, tokenAcesso, supabase: SUPABASE_TESTE, agora, buscar: buscarBanco,
+  });
+  // 0, 1, 2 pendentes: cria; com 3 pendentes: barra nomeando revogar.
+  let av = await avaliar('comum@exemplo.com');
+  eq(av.ok, true); eq(av.limite.pendentes, 0); eq(av.limite.restantes, 3);
+  const t1 = await criar('comum@exemplo.com');
+  await criar('comum@exemplo.com');
+  av = await avaliar('comum@exemplo.com');
+  eq(av.ok, true); eq(av.limite.pendentes, 2); eq(av.limite.restantes, 1, '2 pendentes ainda cria o terceiro');
+  await criar('comum@exemplo.com');
+  av = await avaliar('comum@exemplo.com');
+  eq(av.ok, false); eq(av.motivo, 'limite'); eq(av.limite.pendentes, 3); eq(av.limite.restantes, 0);
+  // Outro usuário não conta na conta do comum (e barra na dele).
+  await criar('outro@exemplo.com'); await criar('outro@exemplo.com'); await criar('outro@exemplo.com');
+  eq((await avaliar('comum@exemplo.com')).limite.pendentes, 3, 'outro usuario nao conta');
+  eq((await avaliar('outro@exemplo.com')).ok, false, 'outro barra no limite dele');
+  // Revogar um libera a vaga.
+  eq((await conviteServidor.registrarRevogacaoServidorDetalhado(t1, SUPABASE_TESTE, buscarBanco)).ok, true);
+  av = await avaliar('comum@exemplo.com');
+  eq(av.ok, true); eq(av.limite.pendentes, 2, 'revogar libera vaga');
+  // Expirado não ocupa vaga.
+  await criar('comum@exemplo.com', agora - 1000);
+  av = await avaliar('comum@exemplo.com');
+  eq(av.limite.pendentes, 2, 'expirado nao ocupa');
+  // Aceito/efetivado sai da conta de pendentes.
+  const tAceito = await criar('comum@exemplo.com');
+  eq((await avaliar('comum@exemplo.com')).limite.pendentes, 3);
+  const aceite = await conviteServidor.registrarAceiteServidor(tAceito,
+    { nome: 'Maria', usuario: 'maria' },
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: agora + 1000, buscar: buscarBanco });
+  eq(aceite.ok, true);
+  av = await avaliar('comum@exemplo.com');
+  eq(av.ok, true); eq(av.limite.pendentes, 2, 'aceito nao ocupa'); eq(av.limite.carimbos, 1);
+  // Admin reconhecido no banco: sem limite mesmo com 3+ pendentes.
+  await criar('admin@exemplo.com'); await criar('admin@exemplo.com');
+  await criar('admin@exemplo.com'); await criar('admin@exemplo.com');
+  av = await avaliar('admin@exemplo.com', 'token-admin');
+  eq(av.ok, true); eq(av.limite.admin, true); eq(av.limite.restantes, null); eq(av.limite.pendentes, 4);
+  eq((await avaliar('admin@exemplo.com', 'token-comum')).ok, false, 'sem is_admin no banco nao tem excecao');
+  // Passaporte cheio: 25 carimbos reais + taxa >= 80% cria além de 3.
+  for (let i = 0; i < 25; i++) {
+    const t = await criar('lenda@exemplo.com');
+    tabelas.aceites.push({ token_hash: conviteServidor.hashTokenConvite(t), convidado_nome: 'P' + i, convidado_usuario: 'p' + i });
+  }
+  await criar('lenda@exemplo.com'); await criar('lenda@exemplo.com');
+  await criar('lenda@exemplo.com'); await criar('lenda@exemplo.com');
+  av = await avaliar('lenda@exemplo.com');
+  eq(av.ok, true, 'passaporte cheio cria alem de 3');
+  eq(av.limite.passaporteCheio, true); eq(av.limite.carimbos, 25); eq(av.limite.restantes, null);
+  ok(av.limite.taxaAceitacao >= 0.8, 'taxa real do banco');
+  // Volume sem taxa não é passaporte cheio e continua barrado.
+  for (let i = 0; i < 25; i++) {
+    const t = await criar('volume@exemplo.com');
+    tabelas.aceites.push({ token_hash: conviteServidor.hashTokenConvite(t), convidado_nome: 'V' + i, convidado_usuario: 'v' + i });
+  }
+  for (let i = 0; i < 20; i++) await criar('volume@exemplo.com');
+  av = await avaliar('volume@exemplo.com');
+  eq(av.ok, false); eq(av.limite.passaporteCheio, false, 'volume sem taxa nao e cheio');
+  // Falha de leitura: não cria no escuro.
+  const avFalha = await conviteServidor.avaliarLimiteConvitesBanco({
+    convidadorUsuario: 'comum@exemplo.com', tokenAcesso: 'token-comum', supabase: SUPABASE_TESTE, agora,
+    buscar: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+  });
+  eq(avFalha.ok, false); eq(avFalha.motivo, 'falha-leitura');
+  // Rota e tela nomeiam a regra.
+  const rota = fs.readFileSync(path.join(__dirname, '..', 'app', 'api', 'convite-criar', 'route.ts'), 'utf8');
+  ok(rota.includes('limite-convites') && rota.includes('revogue um convite pendente'), 'rota recusa nomeando revogar');
+  const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
+  ok(amigos.includes('Convites pendentes no banco') && amigos.includes('passaporte cheio') && amigos.includes('ocupa 1 das 3 vagas'), 'tela mostra pendentes/restam/sem limite');
+});
+
+
 // ---------- Procurar amigo: só pessoa real do banco, sem lugar/cadastro por nome ----------
 test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, bloqueado fora', async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
