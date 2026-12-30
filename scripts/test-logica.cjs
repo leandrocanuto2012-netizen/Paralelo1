@@ -10,13 +10,17 @@
 // Roda com: node /tmp/test-logica.cjs (depois de compilar os módulos para /tmp/paralelo-test).
 
 // localStorage não existe no Node: stub mínimo antes de carregar o store.
-const _memoria = new Map();
-global.localStorage = {
-  getItem: (k) => (_memoria.has(k) ? _memoria.get(k) : null),
-  setItem: (k, v) => { _memoria.set(k, String(v)); },
-  removeItem: (k) => { _memoria.delete(k); },
-  clear: () => { _memoria.clear(); },
-};
+function _storageStub() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); },
+    clear: () => { m.clear(); },
+  };
+}
+global.localStorage = _storageStub();
+global.sessionStorage = _storageStub();
 
 const store = require('/tmp/paralelo-test/store.js');
 const lgpd = require('/tmp/paralelo-test/lgpd.js');
@@ -44,6 +48,7 @@ const saude = require('/tmp/paralelo-test/saude.js');
 const mensagensUsuario = require('/tmp/paralelo-test/mensagens-usuario.js');
 const visibilidadeRede = require('/tmp/paralelo-test/visibilidade-rede.js');
 const filtroMidia = require('/tmp/paralelo-test/filtro-midia.js');
+const gateBanco = require('/tmp/paralelo-test/gate-banco.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -1604,7 +1609,7 @@ test('feed: excluir post do banco de outro autor recusa; do dono libera', () => 
 test('persistência: quota cheia devolve false, não sucesso falso', () => {
   const original = global.localStorage.setItem;
   global.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
-  global.window = { localStorage: global.localStorage };
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage };
   try {
     eq(store.gravarJson('chave-teste-quota', { a: 1 }), false, 'quota cheia = false');
   } finally {
@@ -1822,7 +1827,7 @@ function prepararBancoVolta(cenario) {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
   global.window = {
-    localStorage: global.localStorage,
+    localStorage: global.localStorage, sessionStorage: global.sessionStorage,
     location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' },
     history: { replaceState: (_a, _b, url) => { global.window.location.pathname = url; } },
   };
@@ -1854,7 +1859,7 @@ function prepararBancoVolta(cenario) {
   return banco;
 }
 function voltarComToken(banco, token) {
-  global.localStorage.clear();
+  global.localStorage.clear(); global.sessionStorage.clear();
   global.window.location.hash = `#access_token=${token}&refresh_token=r-${token}&expires_in=3600&token_type=bearer`;
   global.window.location.search = '';
   return banco.capturarSessaoBancoDaUrl();
@@ -1928,7 +1933,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
   global.window = {
-    localStorage: global.localStorage,
+    localStorage: global.localStorage, sessionStorage: global.sessionStorage,
     location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' },
     history: { replaceState: () => {} },
   };
@@ -1945,7 +1950,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
     return responder(url, init);
   };
   // sem sessão: nenhuma leitura anon, nenhum 401/SQL na tela
-  global.localStorage.clear();
+  global.localStorage.clear(); global.sessionStorage.clear();
   global.localStorage.setItem('dado-local', 'preservado');
   chamadas = 0;
   let st = await supa401.testarSupabase();
@@ -1956,7 +1961,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   eq(chamadas, 0, 'nenhuma chamada anon');
   eq(global.localStorage.getItem('dado-local'), 'preservado', 'dado local preservado');
   // com sessão válida: lê autenticado com o token da sessão
-  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'token-sessao', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
     usuarioId: 'uid-1', email: 'a@exemplo.com', provedores: ['email'],
   }));
@@ -1970,7 +1975,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   eq(st.estado, 'sessao-vencida');
   ok(st.erro.includes('Entre de novo') && !st.erro.includes('SQL'), '401 autenticado pede entrar de novo');
   // sessão guardada vencida sem refresh: vencida, sem leitura anon
-  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'velho', refreshToken: '', expiraEm: Date.now() - 1000,
     usuarioId: 'uid-1', email: 'a@exemplo.com',
   }));
@@ -1979,7 +1984,7 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
   eq(st.estado, 'sessao-vencida'); eq(chamadas, 0, 'vencida não tenta leitura anon');
   eq(global.localStorage.getItem('dado-local'), 'preservado', 'dado local segue preservado');
   // sessão antiga sem provedor guardado: completa no banco e reconhece Meta
-  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'token-meta', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
     usuarioId: 'uid-meta', email: 'meta@exemplo.com',
   }));
@@ -2287,7 +2292,7 @@ test('passaporte visual: carimbo do estado real e impressao sem token por padrao
 test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, bloqueado fora', async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
-  global.window = { localStorage: global.localStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
   delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
   const bancoBusca = require('/tmp/paralelo-test/banco.js');
   eq(bancoBusca.classificarTermoBusca('@L'), 'nome');
@@ -2314,11 +2319,11 @@ test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, blo
     if (url.includes('/rest/v1/amizades')) return json([{ solicitante_id: 'eu', amigo_id: 'u-leandro', status: 'pendente' }], 201);
     return json({}, 404);
   };
-  global.localStorage.clear();
+  global.localStorage.clear(); global.sessionStorage.clear();
   chamadas = 0;
   let r = await bancoBusca.buscarAmigosBanco('@L');
   eq(r.estado, 'sem-sessao'); eq(chamadas, 0, 'sem sessão não busca nem finge');
-  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'token', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'eu', email: 'eu@exemplo.com',
   }));
   r = await bancoBusca.buscarAmigosBanco('@L');
@@ -2344,7 +2349,7 @@ test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, blo
 test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor declarado, forum real, mural grava/apaga', async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
-  global.window = { localStorage: global.localStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
   delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
   const bancoAreas = require('/tmp/paralelo-test/banco.js');
   const empresas = [
@@ -2393,11 +2398,11 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
     if (u.includes('/rest/v1/forum_mural')) return json(mural);
     return json({}, 404);
   };
-  global.localStorage.clear();
+  global.localStorage.clear(); global.sessionStorage.clear();
   chamadas = 0;
   let r = await bancoAreas.buscarEmpresasBanco('farmacias', 'vida');
   eq(r.estado, 'sem-sessao'); eq(chamadas, 0, 'sem sessão não busca nem finge');
-  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
     accessToken: 'token', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'eu', email: 'eu@exemplo.com',
   }));
   r = await bancoAreas.buscarEmpresasBanco('farmacias', 'manipulacao');
@@ -2739,4 +2744,18 @@ test('comunidades: busca só pública real, privada fora, tema/nome parcial, vaz
   eq(metaverso.filtrarComunidadesBusca(lista, 'fechado').length, 0);
   eq(metaverso.filtrarComunidadesBusca(lista, 'xyz').length, 0);
   eq(metaverso.filtrarComunidadesBusca([], 'a').length, 0);
+});
+
+test('gate banco-real: Gmail sem perfil trava, completo libera, storage sensível não grava', () => {
+  eq(gateBanco.avaliarGateBanco({ temSessao: false, perfil: null }).estado, 'travado');
+  eq(gateBanco.avaliarGateBanco({ temSessao: true, perfil: null }).passoFaltante, 'completar cadastro');
+  eq(gateBanco.avaliarGateBanco({ temSessao: true, perfil: { nome: 'Tanko', usuario: '@tanko', tipoConta: 'pessoal', visivelNaRede: null } }).estado, 'travado');
+  eq(gateBanco.avaliarGateBanco({ temSessao: true, perfil: { nome: 'Tanko', usuario: '@tanko', tipoConta: 'pessoal', visivelNaRede: true } }).estado, 'liberado');
+  eq(gateBanco.avaliarGateBanco({ temSessao: true, erroLeitura: true, perfil: null }).estado, 'travado', 'timeout/erro não libera nem inventa');
+  const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'store.ts'), 'utf8');
+  ok(storeSrc.includes('CHAVES_SENSIVEIS') && storeSrc.includes('limparStorageSensivel'), 'limpeza legado sensível');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('Complete seu cadastro para usar a rede') && page.includes('Migrar meu cadastro deste aparelho'), 'tela travada + migração consentida');
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(bancoSrc.includes('sessionStorage') && bancoSrc.includes('criarTopicoBanco'), 'token só sessão da aba; tópico confirmado');
 });

@@ -102,6 +102,7 @@ import {
   excluirPost,
   excluirTopico,
   gravarJson,
+  limparStorageSensivel,
   lerJson,
   marcarAlertasLidos,
   mencionaPerseguicao,
@@ -192,6 +193,7 @@ import {
   sincronizarPerfilBanco,
   sincronizarPerfilBancoConfirmado,
   buscarPerfilBanco,
+  criarTopicoBanco,
   trocarSenhaAdminBanco,
 } from '../lib/banco';
 import type { EmpresaBanco, PerfilBanco } from '../lib/banco';
@@ -220,6 +222,8 @@ import CriarPerfil from '../components/CriarPerfil';
 import { mensagemUsuario } from '../lib/mensagens-usuario';
 import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import { avaliarMidiaLocal, verificarMidia, type ContextoMidia } from '../lib/filtro-midia';
+import { avaliarGateBanco, type EstadoGateBanco } from '../lib/gate-banco';
+import ContaBanco from '../components/ContaBanco';
 import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
 import Novidades from '../components/Novidades';
@@ -240,7 +244,6 @@ import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
 import MinhaAcessibilidade from '../components/MinhaAcessibilidade';
 import Admin from '../components/Admin';
-import ContaBanco from '../components/ContaBanco';
 import Ferramentas from '../components/Ferramentas';
 import IconeRede from '../components/IconeRede';
 
@@ -481,6 +484,28 @@ function App() {
   const [bloqueados, setBloqueados] = useState<UsuarioBloqueado[]>([]);
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [adminAutenticado, setAdminAutenticado] = useState(false);
+  // Gate banco-real: storage não é rede.
+  const [gateBanco, setGateBanco] = useState<EstadoGateBanco>('conferindo');
+  const [gateMensagem, setGateMensagem] = useState('Conferindo seu cadastro…');
+  const conferirGateBanco = useCallback(async () => {
+    const sessao = lerSessaoBanco();
+    if (!sessao) {
+      const g = avaliarGateBanco({ temSessao: false, perfil: null });
+      setGateBanco(g.estado); setGateMensagem(g.mensagem); return g;
+    }
+    const r = await buscarPerfilBanco().catch(() => null);
+    const g = avaliarGateBanco({
+      temSessao: true,
+      erroLeitura: Boolean(r?.erro),
+      perfil: r?.perfil ? {
+        nome: r.perfil.nome, usuario: r.perfil.usuario, tipoConta: r.perfil.tipoConta,
+        visivelNaRede: r.perfil.visivelNaRede, statusEmpresa: r.perfil.statusEmpresa,
+      } : null,
+    });
+    setGateBanco(g.estado); setGateMensagem(g.mensagem);
+    if (g.estado === 'liberado') limparStorageSensivel();
+    return g;
+  }, []);
   const [ultimoBloqueio, setUltimoBloqueio] = useState<string | null>(null);
   const [marcos, setMarcos] = useState<MarcoUsuarios[]>([]);
   const [sessaoInicio, setSessaoInicio] = useState<number | null>(null);
@@ -630,6 +655,10 @@ function App() {
       .catch(() => setAvisoErro('Não foi possível conferir agora. Sua escolha anterior foi mantida.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hidratado]);
+
+  useEffect(() => {
+    if (hidratado && tela === 'app') void conferirGateBanco();
+  }, [hidratado, tela, adminAutenticado, conferirGateBanco]);
 
   // ---------- valores derivados (v3) ----------
   // Convite por link: o token autocontido da URL vale em qualquer aparelho
@@ -943,7 +972,7 @@ function App() {
       // Salvo só após escrita + leitura de volta confirmadas. Falha/
       // timeout avisa que não salvou e mantém a tentativa local.
       void sincronizarPerfilBancoConfirmado(novo)
-        .then((r) => { if (!r.ok) setAvisoErro(r.mensagem); })
+        .then((r) => { if (!r.ok) setAvisoErro(r.mensagem); else void conferirGateBanco(); })
         .catch(() => setAvisoErro('Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.'));
       if (fotoNova && avaliacaoFoto && avaliacaoFoto.decisao !== 'bloquear') {
         void verificarMidia({ tipo: 'foto', contexto: novo.tipoConta === 'empresarial' ? 'saude' : 'perfil', descricao: novo.bio, texto: novo.nome, midia: fotoNova })
@@ -1186,6 +1215,7 @@ function App() {
 
   const criarPostAcao = useCallback(
     (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }): string | null => {
+      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const temMidia = Boolean(input.foto || input.video);
         const avaliacao = temMidia
@@ -1220,19 +1250,19 @@ function App() {
           alertarPerseguicao(post.texto);
           return null;
         }
+        // Sem mídia: só entra no feed após gravar e ler de volta.
+        setPosts(posts);
         void publicarPostBanco(post, perfil).then((gravado) => {
           if (gravado) {
-            // Liga a cópia local ao registro do ParaLelo: ao reabrir não
-            // duplica, e excluir/reagir/comentar mexem no ParaLelo.
             setPosts((atuais) => {
-              const ligados = atuais.map((p) => (p.id === post.id ? { ...p, bancoId: gravado.bancoId, autorId: gravado.autorId } : p));
+              const ligados = [{ ...post, bancoId: gravado.bancoId, autorId: gravado.autorId }, ...atuais.filter((p) => p.id !== post.id)];
               gravarJson(CHAVES.posts, ligados);
               return ligados;
             });
           } else {
-            setAvisoErro('Post guardado só neste aparelho — não foi confirmado (sem login no ParaLelo ou sem conexão). Ele ainda não aparece para outras pessoas.');
+            setAvisoErro('Não foi publicado agora. Tente novamente.');
           }
-        }).catch(() => undefined);
+        }).catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
         alertarPerseguicao(post.texto);
         return null;
       } catch (e) {
@@ -1244,6 +1274,7 @@ function App() {
 
   const criarMomentoAcao = useCallback(
     (input: { texto?: string; foto?: string; fotoDescricao?: string }): string | null => {
+      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('momento', avaliacao.motivo); return avaliacao.mensagem; }
@@ -1263,7 +1294,11 @@ function App() {
             }).catch(() => undefined);
           return null;
         }
-        void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
+        setMomentos(momentos);
+        void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
+          if (gravou) setMomentos((atuais) => { const f = [novos[0], ...atuais]; gravarJson(CHAVES.momentos, f); return f; });
+          else setAvisoErro('Não foi publicado agora. Tente novamente.');
+        }).catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui publicar o momento.';
@@ -1275,6 +1310,7 @@ function App() {
   // Publica o vídeo gravado no ParaVivo: ele aparece em Momentos.
   const publicarParaVivoAcao = useCallback(
     (video: string, duracaoSegundos: number): string | null => {
+      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const moderacao = { status: 'retido' as const, motivo: 'sem-provedor-moderacao', criadoEm: Date.now() };
         const novos = publicarParaVivo(momentos, { video, duracaoSegundos, moderacao });
@@ -1484,6 +1520,7 @@ function App() {
 
   const criarTopicoAcao = useCallback(
     (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string }): string | null => {
+      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: `${input.titulo} ${input.texto}` }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('comunidade', avaliacao.motivo); return avaliacao.mensagem; }
@@ -1501,7 +1538,13 @@ function App() {
             }).catch(() => undefined);
           return null;
         }
-        espelhar('forum_topics', payloadTopico(novos[0], null));
+        setTopicos(topicos);
+        void criarTopicoBanco({ titulo: input.titulo, texto: input.texto, fotoDescricao: input.fotoDescricao })
+          .then((r) => {
+            if (r.ok) setTopicos((atuais) => { const f = [novos[0], ...atuais]; gravarJson(CHAVES.topicos, f); return f; });
+            else setAvisoErro(r.mensagem);
+          })
+          .catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui publicar o tópico.';
@@ -2850,6 +2893,28 @@ function App() {
   );
 
   const conteudoAba = useMemo(() => {
+    if (gateBanco !== 'liberado' && !adminAutenticado) {
+      return (
+        <div className="card">
+          <h2>{gateBanco === 'conferindo' ? 'Conferindo seu cadastro…' : 'Complete seu cadastro para usar a rede'}</h2>
+          <p className="card-sub" role="status">{gateMensagem}</p>
+          <p className="card-sub">
+            Dados guardados só neste aparelho são rascunho, não são a rede. Postar, comentar, reagir,
+            amigo, comunidade, Direct e momento só liberam com cadastro confirmado.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="btn" onClick={() => setTela('criar-perfil')}>Completar cadastro</button>
+            <button type="button" className="btn secundario" onClick={() => void conferirGateBanco()}>Conferir de novo</button>
+            {perfilExiste && (
+              <button type="button" className="btn secundario" onClick={() => salvarPerfil(perfil)}>
+                Migrar meu cadastro deste aparelho
+              </button>
+            )}
+          </div>
+          <ContaBanco perfil={perfil} />
+        </div>
+      );
+    }
     switch (aba) {
       case 'inicio':
         return (
@@ -3093,7 +3158,7 @@ function App() {
         );
     }
   }, [
-    aba, perfil, posts, momentos, config, memberships, topicos, conexoesEfetivas, externos, servicos,
+    aba, perfil, posts, momentos, config, memberships, topicos, conexoesEfetivas, externos, servicos, gateBanco, gateMensagem, adminAutenticado, conferirGateBanco, perfilExiste,
     consentimento, apagarDados, amigos, familiares, medicos, mentor, orientacoesMentor,
     criarPostAcao, criarMomentoAcao, reagir, comentar, salvar, excluir, alternarMembershipAcao,
     criarTopicoAcao, responderAcao, excluirTopicoAcao, salvarConexoes, adicionarExternoAcao, removerExterno,

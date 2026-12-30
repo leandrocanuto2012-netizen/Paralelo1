@@ -1,6 +1,5 @@
-// Armazenamento local-first da Rede Social ParaLelo.
-// Tudo vive no navegador (localStorage). O Supabase é só um espelho opcional
-// (lib/supabase.ts) e nunca é obrigatório: sem ele, o app funciona inteiro.
+// Estado em memória da tela + preferências do aparelho.
+// A rede de verdade vive na conta confirmada; storage não é rede.
 
 import {
   Acessibilidade,
@@ -139,11 +138,35 @@ export function lerJson<T>(chave: string, padrao: T): T {
   }
 }
 
+// Storage do navegador NÃO é rede: perfil, postagem, contato, receita,
+// documento e dado sensível não são gravados aqui. Só preferência do
+// aparelho/acessibilidade e rascunho explicitamente rotulado.
+export const CHAVES_SENSIVEIS = new Set<string>([
+  CHAVES.perfil, CHAVES.posts, CHAVES.momentos, CHAVES.memberships, CHAVES.topicos,
+  CHAVES.conexoes, CHAVES.contas, CHAVES.amigos, CHAVES.convites, CHAVES.historicoConvites,
+  CHAVES.denuncias, CHAVES.alertasAdmin, CHAVES.acessos, CHAVES.bloqueados,
+  CHAVES.familiares, CHAVES.medicos, CHAVES.farmacias, CHAVES.terapias,
+  CHAVES.receituario, CHAVES.grupos, CHAVES.convenios, CHAVES.mentor,
+  CHAVES.orientacoesMentor, CHAVES.admin, CHAVES.sessao,
+]);
+
 export function gravarJson(chave: string, valor: unknown): boolean {
+  if (CHAVES_SENSIVEIS.has(chave)) return false;
   try {
     return gravar(chave, JSON.stringify(valor));
   } catch {
     return false;
+  }
+}
+
+// Limpa legado sensível deste aparelho (após migração consentida
+// confirmada ou quando o cadastro já está confirmado na conta).
+export function limparStorageSensivel(): void {
+  for (const chave of CHAVES_SENSIVEIS) {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) window.localStorage.removeItem(chave);
+    } catch { /* ignora */ }
+    memoria.delete(chave);
   }
 }
 

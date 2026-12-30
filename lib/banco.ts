@@ -105,7 +105,16 @@ async function erroDe(resp: Response): Promise<string> {
 
 export function lerSessaoBanco(): SessaoBanco | null {
   try {
-    const bruto = window.localStorage.getItem(CHAVE_SESSAO);
+    // Token só na sessão da aba (sobrevive ao F5, expira ao fechar);
+    // legado em localStorage migra uma vez e é apagado de lá.
+    let bruto = window.sessionStorage.getItem(CHAVE_SESSAO);
+    if (!bruto) {
+      bruto = window.localStorage.getItem(CHAVE_SESSAO);
+      if (bruto) {
+        window.sessionStorage.setItem(CHAVE_SESSAO, bruto);
+        window.localStorage.removeItem(CHAVE_SESSAO);
+      }
+    }
     if (!bruto) return null;
     const s = JSON.parse(bruto) as SessaoBanco;
     if (!s.accessToken) return null;
@@ -117,8 +126,9 @@ export function lerSessaoBanco(): SessaoBanco | null {
 
 function gravarSessaoBanco(s: SessaoBanco | null): boolean {
   try {
-    if (s) window.localStorage.setItem(CHAVE_SESSAO, JSON.stringify(s));
-    else window.localStorage.removeItem(CHAVE_SESSAO);
+    if (s) window.sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(s));
+    else window.sessionStorage.removeItem(CHAVE_SESSAO);
+    window.localStorage.removeItem(CHAVE_SESSAO);
     return true;
   } catch {
     // Quota cheia/sem armazenamento: quem chamou precisa saber —
@@ -2603,4 +2613,32 @@ export async function sincronizarPerfilBancoConfirmado(
     return { ok: false, semConta: false, mensagem: 'Não consegui confirmar que salvou. Toque em salvar de novo.' };
   }
   return { ok: true, semConta: false, mensagem: 'Salvo e confirmado.' };
+}
+
+// Tópico de fórum só existe depois de gravar e ler de volta.
+export async function criarTopicoBanco(input: {
+  titulo: string;
+  texto: string;
+  fotoDescricao?: string;
+}): Promise<{ ok: boolean; mensagem: string; id?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na sua conta ParaLelo para publicar. Nada foi publicado.' };
+  const resp = await restBanco('forum_topics', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      author_id: sessao.usuarioId,
+      title: input.titulo.trim(),
+      content: input.texto.trim(),
+      image_description: input.fotoDescricao?.trim() || null,
+    }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: 'Não foi publicado agora. Tente novamente.' };
+  const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
+  const id = Array.isArray(linhas) ? linhas[0]?.id : undefined;
+  if (!id) return { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+  const volta = await linhasBanco<{ id: string }>(`forum_topics?select=id&id=eq.${encodeURIComponent(id)}`).catch(() => null);
+  return volta?.length
+    ? { ok: true, mensagem: 'Publicado e confirmado. ✓', id }
+    : { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
 }
