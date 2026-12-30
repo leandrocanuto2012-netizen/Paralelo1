@@ -5,9 +5,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade } from '../lib/types';
 import {
+  adicionarAmigoBanco,
   buscarEmpresasBanco,
   buscarMentoresBanco,
+  criarAgendamentoBanco,
+  meuAcessoSaudeBanco,
   salvarDeclaracaoMentorBanco,
+  solicitarVinculoBanco,
   type AreaBuscaEmpresa,
   type EmpresaBusca,
   type MentorBusca,
@@ -34,6 +38,12 @@ const TEXTOS: Record<AreaBuscaEmpresa | 'mentores', { titulo: string; rotulo: st
     exemplo: 'Ex.: @dra, cardiologia, São José',
     vazio: 'Nenhum médico ou clínica com registro profissional aprovado no banco encontrado com essa busca.',
   },
+  terapias: {
+    titulo: 'Procurar clínica de terapias / Localizar terapias',
+    rotulo: 'Nome, @, tipo de terapia ou cidade',
+    exemplo: 'Ex.: @ter, fisioterapia, psicologia, São José',
+    vazio: 'Nenhuma clínica de terapias aprovada e visível no banco encontrada com essa busca.',
+  },
   mentores: {
     titulo: 'Procurar mentor / Localizar mentor',
     rotulo: 'Nome, @ ou área',
@@ -59,6 +69,37 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
   const [souMentor, setSouMentor] = useState(false);
   const [minhaArea, setMinhaArea] = useState('');
   const seq = useRef(0);
+  const [meuId, setMeuId] = useState<string | null>(null);
+  const [agendandoId, setAgendandoId] = useState<string | null>(null);
+  const [dataHora, setDataHora] = useState('');
+  const [duracaoMin, setDuracaoMin] = useState('50');
+  const [modalidade, setModalidade] = useState<'presencial' | 'online' | 'entrega' | 'retirada'>('presencial');
+  const [motivoAgendamento, setMotivoAgendamento] = useState('');
+  const [acaoMsg, setAcaoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void meuAcessoSaudeBanco().then((r) => setMeuId(r.dados?.meuId || null)).catch(() => setMeuId(null));
+  }, []);
+
+  const avisarAcao = (m: string) => { setAcaoMsg(m); void falar(m, config); };
+
+  const solicitarAgendamento = async (e: EmpresaBusca) => {
+    if (!meuId) { avisarAcao('Entre na conta do banco para solicitar. Nada foi fingido.'); return; }
+    const inicio = new Date(dataHora);
+    if (!dataHora || Number.isNaN(inicio.getTime())) { avisarAcao('Escolha data e horário do atendimento.'); return; }
+    const fim = new Date(inicio.getTime() + Math.max(10, Number(duracaoMin) || 50) * 60000);
+    const tipo = area === 'farmacias'
+      ? (modalidade === 'entrega' || modalidade === 'retirada' ? 'produto-entrega' as const : 'orientacao-farmacia' as const)
+      : area === 'medicos' ? 'consulta' as const
+      : area === 'terapias' ? 'sessao' as const
+      : 'atendimento' as const;
+    const r = await criarAgendamentoBanco({
+      profissionalId: e.id, solicitanteId: meuId, tipo, modalidade,
+      inicio: inicio.toISOString(), fim: fim.toISOString(), motivo: motivoAgendamento,
+    }).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+    avisarAcao(r.mensagem);
+    if (r.ok) { setAgendandoId(null); setMotivoAgendamento(''); }
+  };
 
   const procurar = async (busca: string) => {
     const minhaSeq = ++seq.current;
@@ -157,6 +198,18 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
             )}
             {e.contatoPublico && <div className="lista-item-sub">Contato público cadastrado: {e.contatoPublico}</div>}
             {e.site && <div className="lista-item-sub">{e.site}</div>}
+            {e.registroProfissional && <div className="lista-item-sub">Registro profissional: {e.registroProfissional}</div>}
+            {e.enderecoPublico && <div className="lista-item-sub">Endereço: {e.enderecoPublico}</div>}
+            {e.atendimentoOnline && <div className="lista-item-sub">Atendimento online declarado</div>}
+            {e.tiposTerapia && <div className="lista-item-sub">Terapias: {e.tiposTerapia}{e.modalidadeSessao ? ` · sessão ${e.modalidadeSessao}` : ''}</div>}
+            {area === 'farmacias' && (
+              <div className="lista-item-sub">
+                {e.entregaRetirada === 'entrega' ? 'Entrega declarada pela farmácia'
+                  : e.entregaRetirada === 'retirada' ? 'Retirada no local declarada'
+                  : e.entregaRetirada === 'ambos' ? 'Entrega e retirada declaradas'
+                  : 'Entrega/retirada não declarada — combine com o local. Sem preço/estoque inventado e sem venda de controlado pela rede.'}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -174,8 +227,59 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
               Conversar no Direct
             </button>
           )}
+          {area !== 'mentores' && meuId !== e.id && (
+            <button type="button" className="btn pequeno" style={{ minHeight: 48 }} onClick={() => setAgendandoId(agendandoId === e.id ? null : e.id)}>
+              {area === 'farmacias' ? 'Solicitar atendimento / produto' : area === 'terapias' ? 'Solicitar sessão' : 'Solicitar agendamento'}
+            </button>
+          )}
+          {area === 'medicos' && meuId && meuId !== e.id && (
+            <>
+              <button type="button" className="btn secundario pequeno" style={{ minHeight: 48 }} onClick={async () => {
+                const r = await solicitarVinculoBanco({ medicoId: e.id, pacienteId: meuId }).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                avisarAcao(r.mensagem);
+              }}>
+                Solicitar vínculo medicinal (ser paciente)
+              </button>
+              <button type="button" className="btn secundario pequeno" style={{ minHeight: 48 }} onClick={async () => {
+                const r = await adicionarAmigoBanco(e.id).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                avisarAcao(r.mensagem);
+              }}>
+                Solicitar amizade
+              </button>
+            </>
+          )}
+          {agendandoId === e.id && (
+            <div style={{ flexBasis: '100%', marginTop: 10 }}>
+              <p className="ajuda">Horários reais declarados: {e.horarios || 'não informados — combine com o local'}. Pagamento: combinar com o local (sem cobrança pela rede).</p>
+              <div className="campo">
+                <label htmlFor={`agendar-quando-${e.id}`}>Data e horário</label>
+                <input id={`agendar-quando-${e.id}`} type="datetime-local" value={dataHora} onChange={(ev) => setDataHora(ev.target.value)} />
+              </div>
+              <div className="campo">
+                <label htmlFor={`agendar-modalidade-${e.id}`}>Como será</label>
+                <select id={`agendar-modalidade-${e.id}`} value={modalidade} onChange={(ev) => setModalidade(ev.target.value as typeof modalidade)}>
+                  <option value="presencial">Presencial</option>
+                  <option value="online">Online</option>
+                  {area === 'farmacias' && <option value="entrega">Entrega (se a farmácia declarou)</option>}
+                  {area === 'farmacias' && <option value="retirada">Retirada no local</option>}
+                </select>
+              </div>
+              <div className="campo">
+                <label htmlFor={`agendar-duracao-${e.id}`}>Duração (minutos)</label>
+                <input id={`agendar-duracao-${e.id}`} type="number" min={10} max={240} value={duracaoMin} onChange={(ev) => setDuracaoMin(ev.target.value)} />
+              </div>
+              <div className="campo">
+                <label htmlFor={`agendar-motivo-${e.id}`}>{area === 'farmacias' ? 'O que você precisa (produto/orientação, sem controlado)' : 'Motivo do atendimento'}</label>
+                <input id={`agendar-motivo-${e.id}`} type="text" value={motivoAgendamento} onChange={(ev) => setMotivoAgendamento(ev.target.value)} placeholder="Escreva de forma simples, sem detalhes íntimos" />
+              </div>
+              <button type="button" className="btn" style={{ minHeight: 52 }} onClick={() => void solicitarAgendamento(e)}>
+                Enviar solicitação gravando no banco
+              </button>
+            </div>
+          )}
         </div>
       ))}
+      {acaoMsg && <p className="ajuda" role="status" style={{ marginTop: 12 }}>{acaoMsg}</p>}
 
       {mentores.map((m) => (
         <div key={m.id} className="lista-item" style={{ flexWrap: 'wrap', marginTop: 10 }}>

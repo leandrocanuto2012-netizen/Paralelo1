@@ -11,6 +11,7 @@ import type { Acessibilidade, RegistroSaude } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 import BuscaAreas from './BuscaAreas';
+import PainelSaude from './PainelSaude';
 import type { PessoaBuscaAmigo } from '../lib/banco';
 
 interface Props {
@@ -240,6 +241,7 @@ export function Farmacias(props: Props) {
   return (
     <div>
       <BuscaAreas area="farmacias" config={props.config} onConversarDirect={props.onConversarDirect} />
+      <PainelSaude area="farmacias" config={props.config} onConversarDirect={props.onConversarDirect} />
       {props.itens.length > 0 && (
         <div className="card">
           <h3 style={{ margin: '8px 0 6px' }}>Farmácias que você guardou ({props.itens.length})</h3>
@@ -261,15 +263,31 @@ export function Farmacias(props: Props) {
 }
 
 export function Clinicas(props: { config: Acessibilidade; onConversarDirect?: (pessoa: PessoaBuscaAmigo) => void }) {
-  return <BuscaAreas area="clinicas" config={props.config} onConversarDirect={props.onConversarDirect} />;
+  return (
+    <div>
+      <BuscaAreas area="clinicas" config={props.config} onConversarDirect={props.onConversarDirect} />
+      <PainelSaude area="clinicas" config={props.config} onConversarDirect={props.onConversarDirect} />
+    </div>
+  );
 }
 
 export function Terapias(props: Props) {
-  return <TelaSaude area="terapias" {...props} />;
+  return (
+    <div>
+      <BuscaAreas area="terapias" config={props.config} onConversarDirect={props.onConversarDirect} />
+      <PainelSaude area="terapias" config={props.config} onConversarDirect={props.onConversarDirect} />
+      <TelaSaude area="terapias" {...props} />
+    </div>
+  );
 }
 
 export function Receituario(props: Props) {
-  return <TelaSaude area="receituario" {...props} />;
+  return (
+    <div>
+      <PainelSaude area="receituario" config={props.config} onConversarDirect={props.onConversarDirect} />
+      <TelaSaude area="receituario" {...props} />
+    </div>
+  );
 }
 
 export function DicasPersonalizadas(props: Props) {

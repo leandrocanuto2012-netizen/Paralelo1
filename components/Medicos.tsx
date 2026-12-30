@@ -6,6 +6,7 @@ import type { Acessibilidade, Medico } from '../lib/types';
 import { descrever } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
 import BuscaAreas from './BuscaAreas';
+import PainelSaude from './PainelSaude';
 import type { PessoaBuscaAmigo } from '../lib/banco';
 
 interface Props {
@@ -24,6 +25,7 @@ export default function Medicos({ medicos, config, onRemover, onConversarDirect 
   return (
     <div>
       <BuscaAreas area="medicos" config={config} onConversarDirect={onConversarDirect} />
+      <PainelSaude area="medicos" config={config} onConversarDirect={onConversarDirect} />
       {medicos.length > 0 && (
         <div className="card">
           <h3 style={{ margin: '8px 0 6px' }}>Médicos e profissionais que você guardou ({medicos.length})</h3>

@@ -40,6 +40,7 @@ const liveTransmissao = require('/tmp/paralelo-test/live-transmissao.js');
 const permissoes = require('/tmp/paralelo-test/permissoes.js');
 const direct = require('/tmp/paralelo-test/direct.js');
 const voltaLogin = require('/tmp/paralelo-test/volta-login.js');
+const saude = require('/tmp/paralelo-test/saude.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -2432,6 +2433,114 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
   ok(foruns.includes('Procurar fórum') && foruns.includes('Mural de avisos dos Fóruns'), 'fóruns com busca e mural');
   const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-buscas-areas.sql'), 'utf8');
   ok(sql.includes('public.forum_mural') && sql.includes('mentor boolean') && sql.includes('is_admin()'), 'SQL mentor + mural RLS dono/admin');
+});
+
+
+// ---------- Saúde completa: Médico/Farmácia/Clínica de Terapias ----------
+test('saude: segmento vira tipo de acesso, pendente/invisível fora de busca e painel', () => {
+  eq(saude.tipoAcessoSaude('Médico'), 'medico');
+  eq(saude.tipoAcessoSaude('Farmácia'), 'farmacia');
+  eq(saude.tipoAcessoSaude('Clínica de Terapias'), 'clinica-terapias');
+  eq(saude.tipoAcessoSaude('Terapias'), 'clinica-terapias');
+  eq(saude.tipoAcessoSaude('Mercado'), 'nenhum');
+  const medicoOk = { segmento: 'Médico', statusValidacao: 'aprovada', visivelNaRede: true, registroProfissional: 'CRM-PR 12345' };
+  ok(saude.podeUsarPainelProfissional(medicoOk), 'aprovado usa painel');
+  ok(saude.podeAparecerNaBuscaSaude(medicoOk, 'medicos'), 'aprovado+visível aparece');
+  ok(!saude.podeAparecerNaBuscaSaude({ ...medicoOk, statusValidacao: 'pendente' }, 'medicos'), 'pendente fora da busca');
+  ok(!saude.podeUsarPainelProfissional({ ...medicoOk, statusValidacao: 'pendente' }), 'pendente sem painel');
+  ok(!saude.podeAparecerNaBuscaSaude({ ...medicoOk, visivelNaRede: false }, 'medicos'), 'invisível fora da busca');
+  ok(!saude.podeAparecerNaBuscaSaude({ ...medicoOk, registroProfissional: '' }, 'medicos'), 'médico sem CRM fora');
+  ok(!saude.podeAparecerNaBuscaSaude({ segmento: 'Farmácia', statusValidacao: 'aprovada', visivelNaRede: true, registroProfissional: 'CRF-PR 1' }, 'medicos'), 'farmácia não é médico');
+  ok(saude.podeAparecerNaBuscaSaude({ segmento: 'Farmácia', statusValidacao: 'aprovada', visivelNaRede: true }, 'farmacias'), 'farmácia aprovada visível aparece');
+  ok(saude.podeAparecerNaBuscaSaude({ segmento: 'Clínica de Terapias', statusValidacao: 'aprovada', visivelNaRede: true }, 'terapias'), 'terapias aprovada visível aparece');
+  ok(!saude.podeReceberSolicitacaoSaude({ ...medicoOk, statusValidacao: 'rejeitada' }), 'rejeitado não recebe');
+});
+
+test('saude: cadastro rígido médico PF com CPF+CRM, farmácia e terapias exigentes', () => {
+  ok(cadastro.SEGMENTOS_EMPRESA.includes('Médico') && cadastro.SEGMENTOS_SAUDE.includes('Médico'), 'segmento Médico existe');
+  ok(cadastro.SEGMENTOS_EMPRESA.includes('Clínica de Terapias'), 'segmento Clínica de Terapias existe');
+  const base = {
+    nome: 'Dra. Ana Souza', razaoSocial: '', segmento: 'Médico', cnpj: '',
+    cpfResponsavel: '529.982.247-25', responsavel: 'Ana Souza', cargoResponsavel: 'médica',
+    registroProfissional: 'CRM-PR 12345', usuario: 'dra.ana', email: 'ana@exemplo.com',
+    whatsapp: '41999990000', cep: '', endereco: '', numero: '', bairro: '',
+    cidade: 'São José dos Pinhais', uf: 'PR', atendimentoOnline: true,
+    descricao: 'Atendimento médico humanizado e acessível para toda a família.',
+    especialidades: 'clínica geral', horarios: 'Seg a Sex, 8h às 18h',
+    acessibilidadeLocal: ['Atendimento online'], declaracaoResponsabilidade: true,
+  };
+  eq(Object.keys(cadastro.validarCadastroEmpresarial(base)), [], 'médico PF online com CPF+CRM válido passa');
+  ok(cadastro.validarCadastroEmpresarial({ ...base, cpfResponsavel: '111.111.111-11' }).cnpj, 'CPF inválido sem CNPJ recusa');
+  ok(cadastro.validarCadastroEmpresarial({ ...base, registroProfissional: '12345' }).registroProfissional, 'sem CRM com UF recusa');
+  ok(cadastro.validarCadastroEmpresarial({ ...base, atendimentoOnline: false }).endereco, 'sem endereço e sem online recusa');
+  const farmacia = { ...base, nome: 'Farmácia Vida', razaoSocial: 'Farmácia Vida Ltda', segmento: 'Farmácia',
+    cnpj: '11.222.333/0001-81', cpfResponsavel: '', registroProfissional: 'CRF-PR 1234',
+    cep: '83005-000', endereco: 'Rua das Flores', numero: '123', bairro: 'Centro', atendimentoOnline: false };
+  ok(cadastro.validarCadastroEmpresarial(farmacia).entregaRetirada, 'farmácia sem declarar entrega/retirada recusa');
+  eq(Object.keys(cadastro.validarCadastroEmpresarial({ ...farmacia, entregaRetirada: 'ambos' })), [], 'farmácia completa passa');
+  ok(cadastro.validarCadastroEmpresarial({ ...farmacia, cnpj: '', cpfResponsavel: '529.982.247-25', entregaRetirada: 'ambos' }).cnpj, 'farmácia sem CNPJ não afrouxa');
+  const terapias = { ...farmacia, nome: 'Clínica Terapias Luz', segmento: 'Clínica de Terapias', entregaRetirada: '' };
+  ok(cadastro.validarCadastroEmpresarial(terapias).tiposTerapia, 'terapias sem tipos recusa');
+  eq(Object.keys(cadastro.validarCadastroEmpresarial({ ...terapias, tiposTerapia: 'fisioterapia, psicologia', profissionaisRegistros: 'Ana Souza — CREFITO-PR 12345', modalidadeSessao: 'ambos' })), [], 'clínica de terapias completa passa');
+});
+
+test('saude: agenda conflito, duplicado, transições e papéis', () => {
+  const t0 = Date.now() + 86400000;
+  const existentes = [{ id: 'a1', profissionalId: 'med1', solicitanteId: 'pac1', tipo: 'consulta', modalidade: 'presencial', inicio: t0, fim: t0 + 3600000, status: 'confirmada' }];
+  ok(saude.conflitoDeAgenda(existentes, { profissionalId: 'med1', solicitanteId: 'pac2', tipo: 'consulta', inicio: t0 + 1800000, fim: t0 + 5400000 }), 'sobreposto conflita');
+  eq(saude.conflitoDeAgenda(existentes, { profissionalId: 'med1', solicitanteId: 'pac2', tipo: 'consulta', inicio: t0 + 3600000, fim: t0 + 7200000 }), null, 'encostado não conflita');
+  eq(saude.conflitoDeAgenda([{ ...existentes[0], status: 'cancelada' }], { profissionalId: 'med1', solicitanteId: 'pac2', tipo: 'consulta', inicio: t0, fim: t0 + 3600000 }), null, 'cancelado libera horário');
+  eq(saude.conflitoDeAgenda(existentes, { profissionalId: 'med1', solicitanteId: 'pac2', tipo: 'produto-entrega', inicio: t0, fim: t0 + 3600000 }), null, 'produto/entrega não ocupa cadeira');
+  eq(saude.transicaoAgendamento('solicitada', 'aceitar', 'profissional'), 'confirmada');
+  joga(() => saude.transicaoAgendamento('solicitada', 'aceitar', 'solicitante'), 'solicitante não aceita a própria');
+  joga(() => saude.transicaoAgendamento('solicitada', 'recusar', 'profissional', ''), 'recusa exige motivo');
+  eq(saude.transicaoAgendamento('confirmada', 'cancelar', 'solicitante', 'imprevisto'), 'cancelada', 'paciente cancela com motivo');
+  eq(saude.transicaoAgendamento('confirmada', 'concluir', 'profissional'), 'concluida');
+  joga(() => saude.transicaoAgendamento('concluida', 'cancelar', 'profissional', 'x'), 'concluído não cancela');
+  const medicoOk = { segmento: 'Médico', statusValidacao: 'aprovada', visivelNaRede: true, registroProfissional: 'CRM-PR 1' };
+  ok(saude.validarSolicitacaoAgendamento({ profissional: { ...medicoOk, statusValidacao: 'pendente' }, solicitanteId: 'p', profissionalId: 'm', tipo: 'consulta', modalidade: 'online', inicio: t0, fim: t0 + 3600000, motivo: 'retorno' }), 'pendente não agenda');
+  ok(saude.validarSolicitacaoAgendamento({ profissional: medicoOk, solicitanteId: 'p', profissionalId: 'm', tipo: 'consulta', modalidade: 'online', inicio: t0, fim: t0 + 3600000, motivo: 'retorno', bloqueado: true }), 'bloqueado não solicita');
+  eq(saude.validarSolicitacaoAgendamento({ profissional: medicoOk, solicitanteId: 'p', profissionalId: 'm', tipo: 'consulta', modalidade: 'online', inicio: t0, fim: t0 + 3600000, motivo: 'retorno' }), null, 'válido passa');
+});
+
+test('saude: vínculo e amizade separados, só com aceite dos dois lados', () => {
+  const v = { medicoId: 'med1', pacienteId: 'pac1', solicitadoPor: 'pac1', status: 'pendente' };
+  joga(() => saude.transicaoVinculo(v, 'aceitar', 'pac1'), 'quem solicitou não aceita o próprio vínculo');
+  eq(saude.transicaoVinculo(v, 'aceitar', 'med1'), 'ativo', 'outro lado aceita');
+  eq(saude.transicaoVinculo(v, 'recusar', 'med1'), 'recusado');
+  eq(saude.transicaoVinculo(v, 'cancelar', 'pac1'), 'cancelado');
+  joga(() => saude.transicaoVinculo(v, 'aceitar', 'terceiro'), 'terceiro não mexe');
+  eq(saude.transicaoVinculo({ ...v, status: 'ativo' }, 'desvincular', 'pac1'), 'desvinculado', 'desvincular dos dois lados');
+  joga(() => saude.transicaoAmizade('pendente', 'aceitar', true), 'amizade: quem solicitou não aceita');
+  eq(saude.transicaoAmizade('pendente', 'aceitar', false), 'aceita');
+  eq(saude.transicaoAmizade('pendente', 'cancelada'.slice(0, 8) === 'cancelad' ? 'cancelar' : 'cancelar', true), 'cancelada');
+});
+
+test('saude: receita só com vínculo, avaliação, documento e assinatura; farmácia só autorizada', () => {
+  const medicoOk = { segmento: 'Médico', statusValidacao: 'aprovada', visivelNaRede: true, registroProfissional: 'CRM-PR 1' };
+  ok(saude.validarSolicitacaoReceita({ medico: medicoOk, vinculoAtivo: false, medicamento: 'Remédio X', motivo: 'renovação mensal' }), 'sem vínculo não solicita receita');
+  eq(saude.validarSolicitacaoReceita({ medico: medicoOk, vinculoAtivo: true, medicamento: 'Remédio X', motivo: 'renovação mensal' }), null);
+  const r = { medicoId: 'med1', pacienteId: 'pac1', medicamento: 'Remédio X', motivo: 'renovação', status: 'solicitada' };
+  joga(() => saude.transicaoReceita(r, 'emitir', 'med1', { documentoUrl: 'https://exemplo.com/r.pdf', assinaturaValida: true }), 'sem avaliação não emite');
+  joga(() => saude.transicaoReceita(r, 'emitir', 'med1', { avaliacaoRegistrada: true, assinaturaValida: true }), 'sem documento não emite');
+  joga(() => saude.transicaoReceita(r, 'emitir', 'med1', { avaliacaoRegistrada: true, documentoUrl: 'https://exemplo.com/r.pdf' }), 'sem assinatura não emite');
+  joga(() => saude.transicaoReceita(r, 'emitir', 'outro-medico', { avaliacaoRegistrada: true, documentoUrl: 'https://exemplo.com/r.pdf', assinaturaValida: true }), 'receita alheia recusada');
+  eq(saude.transicaoReceita(r, 'pedir-consulta', 'med1'), 'precisa-consulta');
+  joga(() => saude.transicaoReceita(r, 'recusar', 'med1', {}), 'recusa de receita exige motivo');
+  eq(saude.transicaoReceita(r, 'emitir', 'med1', { avaliacaoRegistrada: true, documentoUrl: 'https://exemplo.com/r.pdf', assinaturaValida: true }), 'pronta');
+  const pronta = { ...r, status: 'pronta', documentoUrl: 'https://exemplo.com/r.pdf' };
+  ok(saude.podeVerDocumentoReceita(pronta, 'pac1'), 'dono vê');
+  ok(!saude.podeVerDocumentoReceita(pronta, 'farm1'), 'farmácia sem autorização não vê');
+  ok(saude.podeVerDocumentoReceita({ ...pronta, farmaciaAutorizadaId: 'farm1' }, 'farm1'), 'farmácia autorizada pelo paciente vê');
+  ok(!saude.podeVerDocumentoReceita({ ...pronta, status: 'em-analise' }, 'pac1'), 'sem pronta/documento não mostra');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-saude-completo.sql'), 'utf8');
+  ok(sql.includes('saude_vinculos') && sql.includes('saude_agendamentos') && sql.includes('saude_receitas'), 'SQL cria tabelas de saúde');
+  ok(sql.includes('excl_saude_agenda_profissional') && sql.includes('uq_saude_vinculo_vivo'), 'SQL anti-conflito e anti-duplicado');
+  ok(sql.includes('farmacia_autorizada_id') && sql.includes('avaliacao_registrada'), 'SQL receita pronta só avaliada/assinada e farmácia autorizada');
+  const painel = fs.readFileSync(path.join(__dirname, '..', 'components', 'PainelSaude.tsx'), 'utf8');
+  ok(painel.includes('Buscar pessoa / paciente / amigo') && painel.includes('Solicitar receita'), 'painel médico/paciente na tela');
+  const busca = fs.readFileSync(path.join(__dirname, '..', 'components', 'BuscaAreas.tsx'), 'utf8');
+  ok(busca.includes('Solicitar vínculo medicinal') && busca.includes('terapias'), 'busca com vínculo e terapias');
 });
 
 

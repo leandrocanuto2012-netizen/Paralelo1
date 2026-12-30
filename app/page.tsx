@@ -2759,9 +2759,9 @@ function App() {
       case 'clinicas':
         return <Clinicas config={config} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
       case 'terapias':
-        return <Terapias itens={terapias} config={config} onAdicionar={adicionarSaudeAcao('terapias')} onRemover={removerSaudeAcao('terapias')} />;
+        return <Terapias itens={terapias} config={config} onAdicionar={adicionarSaudeAcao('terapias')} onRemover={removerSaudeAcao('terapias')} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
       case 'receituario':
-        return <Receituario itens={receituario} config={config} onAdicionar={adicionarSaudeAcao('receituario')} onRemover={removerSaudeAcao('receituario')} />;
+        return <Receituario itens={receituario} config={config} onAdicionar={adicionarSaudeAcao('receituario')} onRemover={removerSaudeAcao('receituario')} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
       case 'dicas':
         return <DicasPersonalizadas itens={dicas} config={config} onAdicionar={adicionarSaudeAcao('dicas')} onRemover={removerSaudeAcao('dicas')} />;
       case 'convenios':

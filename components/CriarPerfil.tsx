@@ -14,6 +14,7 @@ import {
   UFS,
   formatarCep,
   formatarCnpj,
+  formatarCpf,
   formatarTelefone,
   cadastroCompleto,
   validarCadastroEmpresarial,
@@ -65,6 +66,12 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
   const [acessibilidadeLocal, setAcessibilidadeLocal] = useState<string[]>(emp?.acessibilidadeLocal || []);
   const [horarios, setHorarios] = useState(emp?.horarios || '');
   const [site, setSite] = useState(emp?.site || '');
+  const [cpfResponsavel, setCpfResponsavel] = useState(emp?.cpfResponsavel || '');
+  const [atendimentoOnline, setAtendimentoOnline] = useState(Boolean(emp?.atendimentoOnline));
+  const [entregaRetirada, setEntregaRetirada] = useState(emp?.entregaRetirada || '');
+  const [tiposTerapia, setTiposTerapia] = useState(emp?.tiposTerapia || '');
+  const [profissionaisRegistros, setProfissionaisRegistros] = useState(emp?.profissionaisRegistros || '');
+  const [modalidadeSessao, setModalidadeSessao] = useState(emp?.modalidadeSessao || '');
   const [declaracao, setDeclaracao] = useState(Boolean(emp?.declaracaoResponsabilidade));
   const [visivelNaRede, setVisivelNaRede] = useState(Boolean(perfilInicial.visivelNaRede));
   const [erros, setErros] = useState<ErrosCadastro>({});
@@ -105,6 +112,12 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
         horarios,
         site,
         declaracaoResponsabilidade: declaracao,
+        cpfResponsavel,
+        atendimentoOnline,
+        entregaRetirada,
+        tiposTerapia,
+        profissionaisRegistros,
+        modalidadeSessao,
       });
     }
     setErros(novosErros);
@@ -141,6 +154,12 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
             horarios: horarios.trim(),
             site: site.trim() || undefined,
             declaracaoResponsabilidade: declaracao,
+            cpfResponsavel: cpfResponsavel.trim() ? formatarCpf(cpfResponsavel) : undefined,
+            atendimentoOnline: atendimentoOnline || undefined,
+            entregaRetirada: entregaRetirada || undefined,
+            tiposTerapia: tiposTerapia.trim() || undefined,
+            profissionaisRegistros: profissionaisRegistros.trim() || undefined,
+            modalidadeSessao: modalidadeSessao || undefined,
           }
         : undefined;
     onSalvar({
@@ -342,7 +361,64 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
             {campo('responsavel', 'Nome completo do responsável', responsavel, setResponsavel, { exemplo: 'Ex.: Maria da Silva', autoComplete: 'name' })}
             {campo('cargoResponsavel', 'Cargo do responsável', cargoResponsavel, setCargoResponsavel, { exemplo: 'Ex.: sócia-diretora, gerente, administrador' })}
             {SEGMENTOS_SAUDE.includes(segmento) &&
-              campo('registroProfissional', 'Registro do responsável técnico (conselho e número)', registroProfissional, setRegistroProfissional, { exemplo: 'Ex.: CRM-PR 12345, CRO-PR 6789, CRF-PR 1234' })}
+              campo(
+                'registroProfissional',
+                segmento === 'Médico'
+                  ? 'CRM do médico (conselho, UF e número)'
+                  : segmento === 'Farmácia'
+                    ? 'Registro do responsável técnico farmacêutico'
+                    : 'Registro do responsável técnico (conselho e número)',
+                registroProfissional,
+                setRegistroProfissional,
+                { exemplo: 'Ex.: CRM-PR 12345, CRF-PR 1234, CREFITO-PR 6789' },
+              )}
+            {segmento === 'Médico' && (
+              <>
+                <p className="ajuda" role="status">
+                  Médico entra sem convite, com cadastro rígido, e nasce aguardando o
+                  administrador validar CRM e identidade. Sem CNPJ, declare o CPF válido:
+                  ele fica só neste aparelho para conferência e não é publicado na rede.
+                </p>
+                {campo('cpfResponsavel', 'CPF do médico (só se não tiver CNPJ)', cpfResponsavel, (v) => setCpfResponsavel(formatarCpf(v)), { exemplo: '000.000.000-00', obrigatorio: false })}
+              </>
+            )}
+            {segmento === 'Farmácia' && (
+              <div className="campo">
+                <label htmlFor="cadastro-entregaRetirada">Entrega / retirada declarada pela farmácia *</label>
+                <select id="cadastro-entregaRetirada" value={entregaRetirada} onChange={(e) => setEntregaRetirada(e.target.value)} aria-invalid={Boolean(erros.entregaRetirada)}>
+                  <option value="">Declare como a farmácia atende</option>
+                  <option value="entrega">Faz entrega</option>
+                  <option value="retirada">Retirada no local</option>
+                  <option value="ambos">Entrega e retirada</option>
+                  <option value="nao-declarado">Não declarado por enquanto</option>
+                </select>
+                {erros.entregaRetirada && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.entregaRetirada}</p>}
+              </div>
+            )}
+            {(segmento === 'Clínica de Terapias' || segmento === 'Terapias') && (
+              <>
+                {campo('tiposTerapia', 'Tipos de terapia oferecidos', tiposTerapia, setTiposTerapia, { exemplo: 'Ex.: fisioterapia, psicologia, fonoaudiologia' })}
+                {campo('profissionaisRegistros', 'Profissionais e registros (quando aplicável)', profissionaisRegistros, setProfissionaisRegistros, { exemplo: 'Ex.: Ana Souza — CREFITO-PR 12345' })}
+                <div className="campo">
+                  <label htmlFor="cadastro-modalidadeSessao">Sessão individual ou em grupo *</label>
+                  <select id="cadastro-modalidadeSessao" value={modalidadeSessao} onChange={(e) => setModalidadeSessao(e.target.value)} aria-invalid={Boolean(erros.modalidadeSessao)}>
+                    <option value="">Declare a modalidade</option>
+                    <option value="individual">Individual</option>
+                    <option value="grupo">Em grupo</option>
+                    <option value="ambos">Individual e em grupo</option>
+                  </select>
+                  {erros.modalidadeSessao && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.modalidadeSessao}</p>}
+                </div>
+              </>
+            )}
+            {(segmento === 'Médico' || segmento === 'Clínica de Terapias' || segmento === 'Terapias') && (
+              <div className="campo">
+                <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 44 }}>
+                  <input type="checkbox" checked={atendimentoOnline} onChange={(e) => setAtendimentoOnline(e.target.checked)} style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }} />
+                  <span><strong>Atendimento online</strong> — atendo também (ou somente) online. Sem endereço físico, cidade, UF e contatos continuam obrigatórios.</span>
+                </label>
+              </div>
+            )}
             {campo('usuario', 'Usuário da empresa (@)', usuario, setUsuario, { exemplo: 'Ex.: clinica.vidanova', autoComplete: 'username' })}
             {campo('email', 'E-mail comercial', email, setEmail, { tipo: 'email', exemplo: 'contato@empresa.com.br', autoComplete: 'email' })}
             {campo('whatsapp', 'WhatsApp comercial com DDD', whatsapp, (v) => setWhatsapp(formatarTelefone(v)), { tipo: 'tel', exemplo: '(41) 99999-0000', autoComplete: 'tel' })}

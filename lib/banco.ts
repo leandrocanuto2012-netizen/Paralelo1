@@ -11,6 +11,7 @@ import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './c
 import { statusValidacaoEmpresa } from './cadastro';
 import { decidirVoltaLogin, sanitizarErroProvedor } from './volta-login';
 import { filtrarComunidadesBusca } from './metaverso';
+import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
 
 export interface SessaoBanco {
@@ -357,8 +358,16 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   // Dados empresariais públicos da conta (contato comercial, endereço,
   // horários, acessibilidade). A declaração de responsabilidade fica só
   // no aparelho: não é dado público nem precisa ir para o banco.
+  // CPF do médico pessoa física NUNCA vai para o banco público: só a
+  // declaração de que foi informado (o Admin confere com o médico).
   const empresaPublica = perfil.empresa
-    ? { ...perfil.empresa, declaracaoResponsabilidade: undefined, validacao }
+    ? {
+        ...perfil.empresa,
+        declaracaoResponsabilidade: undefined,
+        cpfResponsavel: undefined,
+        cpfDeclarado: Boolean(perfil.empresa.cpfResponsavel?.trim()),
+        validacao,
+      }
     : null;
   const completo = {
     ...basico,
@@ -1423,15 +1432,23 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para adicionar amigo. Nada foi fingido.' };
   if (!pessoaId || pessoaId === sessao.usuarioId) return { ok: false, mensagem: 'Essa pessoa não pode ser adicionada.' };
+  // Amizade só ativa com aceite dos dois lados (30/12/2026): nasce
+  // solicitação pendente, igual ao vínculo medicinal (estados
+  // separados). Sem o SQL de saúde, avisa honesto — nada fingido.
   const resp = await restBanco('amizades', {
     method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ solicitante_id: sessao.usuarioId, amigo_id: pessoaId }),
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ solicitante_id: sessao.usuarioId, amigo_id: pessoaId, status: 'pendente' }),
   });
   if (!resp?.ok) {
-    return { ok: false, mensagem: 'O banco não gravou a amizade. Confira se o SQL da busca de amigos já rodou e tente de novo — nada foi fingido.' };
+    const texto = resp ? await resp.text().catch(() => '') : '';
+    if (/status|PGRST204|schema cache/i.test(texto))
+      return { ok: false, mensagem: 'Falta rodar o SQL de saúde (paralelo-saude-completo.sql) para a solicitação de amizade com aceite dos dois lados. Nada foi fingido.' };
+    if (/duplicate|unique|23505/i.test(texto))
+      return { ok: false, mensagem: 'Já existe solicitação ou amizade com essa pessoa. Não duplicamos.' };
+    return { ok: false, mensagem: 'O banco não gravou a solicitação de amizade. Tente de novo — nada foi fingido.' };
   }
-  return { ok: true, mensagem: 'Amigo adicionado e gravado no banco. ✓' };
+  return { ok: true, mensagem: 'Solicitação de amizade enviada e gravada no banco. Só vira amizade quando a pessoa aceitar. ✓' };
 }
 
 // ---------- Procurar nas áreas: Farmácias, Clínicas, Médicos,
@@ -1441,7 +1458,7 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
 // pendente/rejeitada nunca aparece como ativa. Nada inventado:
 // endereço, convênio, horário e contato só os que a própria empresa
 // cadastrou como dado público aprovado.
-export type AreaBuscaEmpresa = 'farmacias' | 'clinicas' | 'medicos';
+export type AreaBuscaEmpresa = 'farmacias' | 'clinicas' | 'medicos' | 'terapias';
 export interface EmpresaBusca {
   id: string;
   nome: string;
@@ -1456,12 +1473,14 @@ export interface EmpresaBusca {
   contatoPublico?: string;
   site?: string;
   foto?: string;
+  registroProfissional?: string;
+  enderecoPublico?: string;
+  atendimentoOnline?: boolean;
+  entregaRetirada?: string;
+  tiposTerapia?: string;
+  modalidadeSessao?: string;
 }
-const SEGMENTOS_POR_AREA: Record<AreaBuscaEmpresa, string[]> = {
-  farmacias: ['Farmácia'],
-  clinicas: ['Clínica', 'Consultório'],
-  medicos: ['Clínica', 'Consultório', 'Saúde', 'Terapias'],
-};
+const SEGMENTOS_POR_AREA: Record<AreaBuscaEmpresa, string[]> = SEGMENTOS_POR_AREA_SAUDE;
 function normalizarBusca(s: string): string {
   return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 }
@@ -1521,6 +1540,12 @@ export async function buscarEmpresasBanco(
           undefined,
         site: typeof dados.site === 'string' && dados.site ? dados.site : undefined,
         foto: typeof l.avatar_url === 'string' && l.avatar_url ? l.avatar_url : undefined,
+        registroProfissional: typeof dados.registroProfissional === 'string' ? dados.registroProfissional : undefined,
+        enderecoPublico: [dados.endereco, dados.numero, dados.bairro].filter((v) => typeof v === 'string' && v).join(', ') || undefined,
+        atendimentoOnline: dados.atendimentoOnline === true,
+        entregaRetirada: typeof dados.entregaRetirada === 'string' ? dados.entregaRetirada : undefined,
+        tiposTerapia: typeof dados.tiposTerapia === 'string' ? dados.tiposTerapia : undefined,
+        modalidadeSessao: typeof dados.modalidadeSessao === 'string' ? dados.modalidadeSessao : undefined,
       };
       if (t) {
         const texto = normalizarBusca(
@@ -1855,4 +1880,465 @@ export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok:
   });
   if (!resp?.ok) return { ok: false, mensagem: 'O banco não gravou sua entrada na comunidade. Tente de novo — nada foi fingido.' };
   return { ok: true, mensagem: 'Você entrou na comunidade e isso foi gravado no banco. ✓' };
+}
+
+// ---------- Saúde completa: Médico / Farmácia / Clínica de Terapias
+// (30/12/2026) ----------
+// Tabelas saude_vinculos, saude_agendamentos e saude_receitas do
+// paralelo-saude-completo.sql (pendente Leandro rodar no Supabase do
+// ParaLelo). Sem SQL rodado, toda função avisa honestamente que falta
+// rodar — nunca finge gravado. RLS: só participantes (e Admin onde
+// cabe moderação); receita só médico+paciente+farmácia autorizada.
+export const MSG_SQL_SAUDE_PENDENTE =
+  'A saúde completa ainda não está ligada no banco: falta rodar o SQL paralelo-saude-completo.sql no Supabase do ParaLelo. Nada foi fingido.';
+
+async function erroSaudeBanco(resp: Response | null, padrao: string): Promise<string> {
+  if (!resp) return 'Sem conexão com o banco agora. Nada foi fingido.';
+  const texto = await resp.text().catch(() => '');
+  if (/saude_vinculos|saude_agendamentos|saude_receitas|PGRST205|42P01|schema cache|does not exist/i.test(texto))
+    return MSG_SQL_SAUDE_PENDENTE;
+  if (/exclusion|23P01|conflito/i.test(texto))
+    return 'Horário em conflito com outro atendimento já gravado. Escolha outro horário — nada foi duplicado.';
+  if (/duplicate|unique|23505/i.test(texto))
+    return 'Isso já existe no banco (duplicado recusado). Nada foi duplicado.';
+  if (/bloqueio/i.test(texto)) return 'Não é possível: há bloqueio entre vocês.';
+  if (/aprovad|visivel|vinculo|validacao/i.test(texto))
+    return 'O banco recusou: profissional não aprovado/visível ou vínculo medicinal não ativo.';
+  if (/receita|assinatura|documento|avaliacao/i.test(texto))
+    return 'O banco recusou a receita: só fica pronta com avaliação registrada, documento real anexado e assinatura válida do médico.';
+  return padrao;
+}
+
+export interface MeuAcessoSaude {
+  meuId: string;
+  acesso: AcessoSaude;
+  tipo: ReturnType<typeof tipoAcessoSaude>;
+  nome: string;
+  horarios?: string;
+  especialidades?: string;
+  descricao?: string;
+}
+
+export async function meuAcessoSaudeBanco(): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; dados: MeuAcessoSaude | null; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', dados: null };
+  const linhas = await linhasBanco<Record<string, unknown>>(
+    `profiles?select=id,name,account_type,business_data,business_status,visivel_na_rede&id=eq.${encodeURIComponent(sessao.usuarioId)}`,
+  );
+  if (!linhas || !linhas.length)
+    return { estado: 'erro', dados: null, mensagem: 'Não achei seu perfil no banco. Entre na conta do banco (Perfil → Banco do ParaLelo).' };
+  const l = linhas[0];
+  const dados = (l.business_data || {}) as Record<string, unknown>;
+  const segmento = l.account_type === 'empresarial' && typeof dados.segmento === 'string' ? dados.segmento : null;
+  const acesso: AcessoSaude = {
+    segmento,
+    statusValidacao: typeof l.business_status === 'string' ? l.business_status : null,
+    visivelNaRede: l.visivel_na_rede === true,
+    registroProfissional: typeof dados.registroProfissional === 'string' ? dados.registroProfissional : null,
+  };
+  return {
+    estado: 'ok',
+    dados: {
+      meuId: sessao.usuarioId,
+      acesso,
+      tipo: tipoAcessoSaude(segmento),
+      nome: typeof dados.nome === 'string' && dados.nome ? dados.nome : String(l.name || 'Meu perfil'),
+      horarios: typeof dados.horarios === 'string' ? dados.horarios : undefined,
+      especialidades: typeof dados.especialidades === 'string' ? dados.especialidades : undefined,
+      descricao: typeof dados.descricao === 'string' ? dados.descricao : undefined,
+    },
+  };
+}
+
+async function nomesDePerfis(ids: string[]): Promise<Map<string, { nome: string; usuario?: string }>> {
+  const unicos = [...new Set(ids.filter(Boolean))];
+  const mapa = new Map<string, { nome: string; usuario?: string }>();
+  if (!unicos.length) return mapa;
+  const linhas = await linhasBanco<{ id: string; name: string; handle: string | null }>(
+    `profiles?select=id,name,handle&id=in.(${unicos.join(',')})`,
+  );
+  for (const l of linhas || [])
+    mapa.set(String(l.id), {
+      nome: l.name || 'Pessoa do ParaLelo',
+      usuario: l.handle ? `@${String(l.handle).replace(/^@/, '')}` : undefined,
+    });
+  return mapa;
+}
+
+// ----- Vínculo médico-paciente -----
+export interface VinculoBanco {
+  id: string;
+  medicoId: string;
+  pacienteId: string;
+  solicitadoPor: string;
+  status: StatusVinculo;
+  outroNome: string;
+  outroUsuario?: string;
+  souMedico: boolean;
+  criadoEm: string;
+}
+
+export async function listarVinculosBanco(): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; vinculos: VinculoBanco[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', vinculos: [] };
+  const resp = await restBanco('saude_vinculos?select=*&order=criado_em.desc&limit=200');
+  if (!resp?.ok) return { estado: 'erro', vinculos: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura dos vínculos.') };
+  const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.medico_id), String(l.paciente_id)]));
+  return {
+    estado: 'ok',
+    vinculos: linhas.map((l) => {
+      const souMedico = String(l.medico_id) === sessao.usuarioId;
+      const outroId = souMedico ? String(l.paciente_id) : String(l.medico_id);
+      return {
+        id: String(l.id),
+        medicoId: String(l.medico_id),
+        pacienteId: String(l.paciente_id),
+        solicitadoPor: String(l.solicitado_por),
+        status: String(l.status) as StatusVinculo,
+        outroNome: nomes.get(outroId)?.nome || 'Pessoa do ParaLelo',
+        outroUsuario: nomes.get(outroId)?.usuario,
+        souMedico,
+        criadoEm: String(l.criado_em || ''),
+      };
+    }),
+  };
+}
+
+export async function solicitarVinculoBanco(input: { medicoId: string; pacienteId: string }): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para solicitar o vínculo. Nada foi fingido.' };
+  if (sessao.usuarioId !== input.medicoId && sessao.usuarioId !== input.pacienteId)
+    return { ok: false, mensagem: 'Você só solicita vínculo em que você é o médico ou o paciente.' };
+  if (input.medicoId === input.pacienteId) return { ok: false, mensagem: 'Vínculo consigo mesmo não existe.' };
+  const resp = await restBanco('saude_vinculos', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      medico_id: input.medicoId,
+      paciente_id: input.pacienteId,
+      solicitado_por: sessao.usuarioId,
+      status: 'pendente',
+    }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou a solicitação de vínculo.') };
+  return { ok: true, mensagem: 'Solicitação de vínculo medicinal gravada no banco. Só ativa com o aceite do outro lado. ✓' };
+}
+
+export async function responderVinculoBanco(id: string, status: StatusVinculo): Promise<{ ok: boolean; mensagem: string }> {
+  const resp = await restBanco(`saude_vinculos?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ status, respondido_em: new Date().toISOString() }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta ao vínculo.') };
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  if (!Array.isArray(linhas) || !linhas.length)
+    return { ok: false, mensagem: 'O banco não gravou: essa transição não é permitida para você neste vínculo.' };
+  return { ok: true, mensagem: 'Vínculo atualizado e gravado no banco. ✓' };
+}
+
+// ----- Amizade com aceite (separada do vínculo) -----
+export interface AmizadeBanco {
+  solicitanteId: string;
+  amigoId: string;
+  status: string;
+  outroNome: string;
+  outroUsuario?: string;
+  euSolicitei: boolean;
+}
+
+export async function listarAmizadesBanco(): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; amizades: AmizadeBanco[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', amizades: [] };
+  const resp = await restBanco('amizades?select=solicitante_id,amigo_id,status&limit=200');
+  if (!resp?.ok) {
+    const texto = resp ? await resp.text().catch(() => '') : '';
+    return {
+      estado: 'erro',
+      amizades: [],
+      mensagem: /status|PGRST204|schema cache/i.test(texto) ? MSG_SQL_SAUDE_PENDENTE : 'O banco recusou a leitura das amizades.',
+    };
+  }
+  const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.solicitante_id), String(l.amigo_id)]));
+  return {
+    estado: 'ok',
+    amizades: linhas.map((l) => {
+      const euSolicitei = String(l.solicitante_id) === sessao.usuarioId;
+      const outroId = euSolicitei ? String(l.amigo_id) : String(l.solicitante_id);
+      return {
+        solicitanteId: String(l.solicitante_id),
+        amigoId: String(l.amigo_id),
+        status: String(l.status || 'aceita'),
+        outroNome: nomes.get(outroId)?.nome || 'Pessoa do ParaLelo',
+        outroUsuario: nomes.get(outroId)?.usuario,
+        euSolicitei,
+      };
+    }),
+  };
+}
+
+export async function responderAmizadeBanco(
+  solicitanteId: string,
+  amigoId: string,
+  status: 'aceita' | 'recusada' | 'cancelada',
+): Promise<{ ok: boolean; mensagem: string }> {
+  const resp = await restBanco(
+    `amizades?solicitante_id=eq.${encodeURIComponent(solicitanteId)}&amigo_id=eq.${encodeURIComponent(amigoId)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ status, respondido_em: new Date().toISOString() }),
+    },
+  );
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta à amizade.') };
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  if (!Array.isArray(linhas) || !linhas.length)
+    return { ok: false, mensagem: 'O banco não gravou: quem solicitou não aceita a própria amizade.' };
+  return { ok: true, mensagem: 'Amizade atualizada e gravada no banco. ✓' };
+}
+
+// ----- Agendamentos / atendimentos -----
+export interface AgendamentoBanco {
+  id: string;
+  profissionalId: string;
+  solicitanteId: string;
+  criadoPor: string;
+  tipo: TipoAgendamento;
+  modalidade: ModalidadeAgendamento;
+  inicio: string;
+  fim: string;
+  status: StatusAgendamento;
+  motivo?: string;
+  motivoEncerramento?: string;
+  outroNome: string;
+  souProfissional: boolean;
+}
+
+export async function listarAgendamentosBanco(): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; agendamentos: AgendamentoBanco[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', agendamentos: [] };
+  const resp = await restBanco('saude_agendamentos?select=*&order=inicio.asc&limit=300');
+  if (!resp?.ok) return { estado: 'erro', agendamentos: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura da agenda.') };
+  const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.profissional_id), String(l.solicitante_id)]));
+  return {
+    estado: 'ok',
+    agendamentos: linhas.map((l) => {
+      const souProfissional = String(l.profissional_id) === sessao.usuarioId;
+      const outroId = souProfissional ? String(l.solicitante_id) : String(l.profissional_id);
+      return {
+        id: String(l.id),
+        profissionalId: String(l.profissional_id),
+        solicitanteId: String(l.solicitante_id),
+        criadoPor: String(l.criado_por),
+        tipo: String(l.tipo) as TipoAgendamento,
+        modalidade: String(l.modalidade) as ModalidadeAgendamento,
+        inicio: String(l.inicio),
+        fim: String(l.fim),
+        status: String(l.status) as StatusAgendamento,
+        motivo: typeof l.motivo === 'string' ? l.motivo : undefined,
+        motivoEncerramento: typeof l.motivo_encerramento === 'string' ? l.motivo_encerramento : undefined,
+        outroNome: nomes.get(outroId)?.nome || 'Pessoa do ParaLelo',
+        souProfissional,
+      };
+    }),
+  };
+}
+
+export async function criarAgendamentoBanco(input: {
+  profissionalId: string;
+  solicitanteId: string;
+  tipo: TipoAgendamento;
+  modalidade: ModalidadeAgendamento;
+  inicio: string;
+  fim: string;
+  motivo: string;
+}): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para agendar. Nada foi fingido.' };
+  if (sessao.usuarioId !== input.profissionalId && sessao.usuarioId !== input.solicitanteId)
+    return { ok: false, mensagem: 'Você só agenda atendimento em que você participa.' };
+  if (input.motivo.trim().length < 3) return { ok: false, mensagem: 'Escreva o motivo do atendimento.' };
+  const resp = await restBanco('saude_agendamentos', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      profissional_id: input.profissionalId,
+      solicitante_id: input.solicitanteId,
+      criado_por: sessao.usuarioId,
+      tipo: input.tipo,
+      modalidade: input.modalidade,
+      inicio: input.inicio,
+      fim: input.fim,
+      motivo: input.motivo.trim(),
+      status: sessao.usuarioId === input.profissionalId ? 'confirmada' : 'solicitada',
+    }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou o agendamento.') };
+  return {
+    ok: true,
+    mensagem:
+      sessao.usuarioId === input.profissionalId
+        ? 'Atendimento agendado e gravado no banco. ✓'
+        : 'Solicitação de agendamento gravada no banco. Aguarde o profissional aceitar. ✓',
+  };
+}
+
+export async function atualizarAgendamentoBanco(
+  id: string,
+  mudanca: { status?: StatusAgendamento; inicio?: string; fim?: string; motivoEncerramento?: string },
+): Promise<{ ok: boolean; mensagem: string }> {
+  const corpo: Record<string, unknown> = { atualizado_em: new Date().toISOString() };
+  if (mudanca.status) corpo.status = mudanca.status;
+  if (mudanca.inicio) corpo.inicio = mudanca.inicio;
+  if (mudanca.fim) corpo.fim = mudanca.fim;
+  if (mudanca.motivoEncerramento) corpo.motivo_encerramento = mudanca.motivoEncerramento.trim();
+  const resp = await restBanco(`saude_agendamentos?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(corpo),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa mudança na agenda.') };
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  if (!Array.isArray(linhas) || !linhas.length)
+    return { ok: false, mensagem: 'O banco não gravou: essa mudança não é permitida para você neste agendamento.' };
+  return { ok: true, mensagem: 'Agenda atualizada e gravada no banco. ✓' };
+}
+
+// ----- Receitas -----
+export interface ReceitaBanco {
+  id: string;
+  medicoId: string;
+  pacienteId: string;
+  medicamento: string;
+  uso?: string;
+  motivo: string;
+  anexoAnteriorUrl?: string;
+  status: StatusReceita;
+  motivoRecusa?: string;
+  avaliacaoRegistrada: boolean;
+  documentoUrl?: string;
+  assinaturaValida: boolean;
+  farmaciaAutorizadaId?: string | null;
+  outroNome: string;
+  souMedico: boolean;
+  criadoEm: string;
+}
+
+export async function listarReceitasBanco(): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; receitas: ReceitaBanco[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', receitas: [] };
+  const resp = await restBanco('saude_receitas?select=*&order=criado_em.desc&limit=300');
+  if (!resp?.ok) return { estado: 'erro', receitas: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura das receitas.') };
+  const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.medico_id), String(l.paciente_id)]));
+  return {
+    estado: 'ok',
+    receitas: linhas.map((l) => {
+      const souMedico = String(l.medico_id) === sessao.usuarioId;
+      const outroId = souMedico ? String(l.paciente_id) : String(l.medico_id);
+      return {
+        id: String(l.id),
+        medicoId: String(l.medico_id),
+        pacienteId: String(l.paciente_id),
+        medicamento: String(l.medicamento || ''),
+        uso: typeof l.uso === 'string' ? l.uso : undefined,
+        motivo: String(l.motivo || ''),
+        anexoAnteriorUrl: typeof l.anexo_anterior_url === 'string' ? l.anexo_anterior_url : undefined,
+        status: String(l.status) as StatusReceita,
+        motivoRecusa: typeof l.motivo_recusa === 'string' ? l.motivo_recusa : undefined,
+        avaliacaoRegistrada: l.avaliacao_registrada === true,
+        documentoUrl: typeof l.documento_url === 'string' ? l.documento_url : undefined,
+        assinaturaValida: l.assinatura_valida === true,
+        farmaciaAutorizadaId: typeof l.farmacia_autorizada_id === 'string' ? l.farmacia_autorizada_id : null,
+        outroNome: nomes.get(outroId)?.nome || 'Pessoa do ParaLelo',
+        souMedico,
+        criadoEm: String(l.criado_em || ''),
+      };
+    }),
+  };
+}
+
+export async function solicitarReceitaBanco(input: {
+  medicoId: string;
+  medicamento: string;
+  uso?: string;
+  motivo: string;
+  anexoAnteriorUrl?: string;
+}): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para solicitar receita. Nada foi fingido.' };
+  if (input.medicamento.trim().length < 3) return { ok: false, mensagem: 'Escreva o medicamento como está na receita anterior.' };
+  if (input.motivo.trim().length < 5) return { ok: false, mensagem: 'Escreva o motivo da solicitação/renovação.' };
+  const resp = await restBanco('saude_receitas', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      medico_id: input.medicoId,
+      paciente_id: sessao.usuarioId,
+      medicamento: input.medicamento.trim(),
+      uso: input.uso?.trim() || null,
+      motivo: input.motivo.trim(),
+      anexo_anterior_url: input.anexoAnteriorUrl?.trim() || null,
+      status: 'solicitada',
+    }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou a solicitação de receita.') };
+  return {
+    ok: true,
+    mensagem:
+      'Solicitação de receita gravada no banco. Nada é automático: o médico avalia e pode pedir consulta, recusar com motivo ou anexar a receita assinada. ✓',
+  };
+}
+
+export async function responderReceitaBanco(
+  id: string,
+  mudanca: {
+    status: StatusReceita;
+    motivoRecusa?: string;
+    avaliacaoRegistrada?: boolean;
+    documentoUrl?: string;
+    assinaturaValida?: boolean;
+  },
+): Promise<{ ok: boolean; mensagem: string }> {
+  const corpo: Record<string, unknown> = { status: mudanca.status, atualizado_em: new Date().toISOString() };
+  if (mudanca.motivoRecusa) corpo.motivo_recusa = mudanca.motivoRecusa.trim();
+  if (mudanca.avaliacaoRegistrada !== undefined) corpo.avaliacao_registrada = mudanca.avaliacaoRegistrada;
+  if (mudanca.documentoUrl) corpo.documento_url = mudanca.documentoUrl.trim();
+  if (mudanca.assinaturaValida !== undefined) corpo.assinatura_valida = mudanca.assinaturaValida;
+  const resp = await restBanco(`saude_receitas?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(corpo),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta à receita.') };
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  if (!Array.isArray(linhas) || !linhas.length)
+    return { ok: false, mensagem: 'O banco não gravou: só o médico da solicitação responde a receita.' };
+  return { ok: true, mensagem: 'Receita atualizada e gravada no banco. ✓' };
+}
+
+// Farmácia só recebe a receita se o paciente enviar/autorizar
+// expressamente — e só receita pronta, com documento real.
+export async function autorizarFarmaciaReceitaBanco(
+  receitaId: string,
+  farmaciaId: string | null,
+): Promise<{ ok: boolean; mensagem: string }> {
+  const resp = await restBanco(`saude_receitas?id=eq.${encodeURIComponent(receitaId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ farmacia_autorizada_id: farmaciaId, atualizado_em: new Date().toISOString() }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou a autorização para a farmácia.') };
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  if (!Array.isArray(linhas) || !linhas.length)
+    return { ok: false, mensagem: 'O banco não gravou: só o paciente dono autoriza a farmácia, e só com receita pronta.' };
+  return {
+    ok: true,
+    mensagem: farmaciaId
+      ? 'Receita enviada/autorizada para a farmácia escolhida, gravado no banco. ✓'
+      : 'Autorização da farmácia retirada e gravada no banco.',
+  };
 }

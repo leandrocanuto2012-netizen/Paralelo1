@@ -36,6 +36,17 @@ export interface DadosEmpresa {
   horarios: string;
   site?: string;
   declaracaoResponsabilidade?: boolean;
+  // Saúde (30/12/2026): médico pessoa física pode entrar sem CNPJ se
+  // declarar CPF válido + CRM (substituto rígido, conferido pelo
+  // Admin); atendimento online declarado substitui endereço físico;
+  // farmácia declara entrega/retirada; clínica de terapias declara
+  // tipos de terapia, profissionais/registros e modalidade da sessão.
+  cpfResponsavel?: string;
+  atendimentoOnline?: boolean;
+  entregaRetirada?: string; // entrega | retirada | ambos | nao-declarado
+  tiposTerapia?: string;
+  profissionaisRegistros?: string;
+  modalidadeSessao?: string; // individual | grupo | ambos
 }
 
 export interface CadastroPessoal {
@@ -57,11 +68,15 @@ export const UFS = [
 ];
 
 export const SEGMENTOS_EMPRESA = [
-  'Clínica', 'Consultório', 'Farmácia', 'Terapias', 'Saúde', 'Mercado',
-  'Restaurante', 'Educação', 'Serviços', 'Comércio', 'Outra empresa',
+  'Médico', 'Clínica', 'Consultório', 'Farmácia', 'Clínica de Terapias',
+  'Terapias', 'Saúde', 'Mercado', 'Restaurante', 'Educação', 'Serviços',
+  'Comércio', 'Outra empresa',
 ];
 
-export const SEGMENTOS_SAUDE = ['Clínica', 'Consultório', 'Farmácia', 'Terapias', 'Saúde'];
+export const SEGMENTOS_SAUDE = [
+  'Médico', 'Clínica', 'Consultório', 'Farmácia', 'Clínica de Terapias',
+  'Terapias', 'Saúde',
+];
 
 export const RECURSOS_ACESSIBILIDADE_EMPRESA = [
   'Entrada sem degraus / rampa',
@@ -124,6 +139,23 @@ export function cnpjValido(valor: string): boolean {
   return d1 === Number(cnpj[12]) && d2 === Number(cnpj[13]);
 }
 
+export function cpfValido(valor: string): boolean {
+  const cpf = valor.replace(/\D/g, '');
+  if (cpf.length !== 11 || /^(\d)\1+$/.test(cpf)) return false;
+  const digito = (base: string, pesoInicial: number) => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) soma += Number(base[i]) * (pesoInicial - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+  return digito(cpf.slice(0, 9), 10) === Number(cpf[9]) && digito(cpf.slice(0, 10), 11) === Number(cpf[10]);
+}
+
+export function formatarCpf(valor: string): string {
+  const d = valor.replace(/\D/g, '').slice(0, 11);
+  return d.replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1-$2');
+}
+
 export function formatarCnpj(valor: string): string {
   const d = valor.replace(/\D/g, '').slice(0, 14);
   return d
@@ -180,20 +212,54 @@ export function validarCadastroPessoal(d: CadastroPessoal): ErrosCadastro {
 export function validarCadastroEmpresarial(d: DadosEmpresa & { usuario: string }): ErrosCadastro {
   const erros: ErrosCadastro = {};
   if (d.nome.trim().length < 3) erros.empresaNome = 'Escreva o nome fantasia da empresa ou clínica.';
-  if (!d.razaoSocial || d.razaoSocial.trim().length < 5)
-    erros.razaoSocial = 'Escreva a razão social completa, como está no CNPJ.';
+  const ehMedico = d.segmento === 'Médico';
+  const medicoPf = ehMedico && !d.cnpj?.trim() && Boolean(d.cpfResponsavel?.trim());
+  if (!medicoPf && (!d.razaoSocial || d.razaoSocial.trim().length < 5))
+    erros.razaoSocial = ehMedico
+      ? 'Escreva a razão social (com CNPJ) ou, médico pessoa física, declare o CPF válido abaixo.'
+      : 'Escreva a razão social completa, como está no CNPJ.';
   if (!SEGMENTOS_EMPRESA.includes(d.segmento))
     erros.segmento = 'Escolha o tipo/segmento (ex.: Clínica).';
-  if (!d.cnpj?.trim()) erros.cnpj = 'CNPJ é obrigatório para conta empresarial.';
-  else if (!cnpjValido(d.cnpj)) erros.cnpj = 'CNPJ inválido. Confira os 14 números e os dígitos finais.';
+  if (!d.cnpj?.trim()) {
+    // Único afrouxamento, com substituto rígido: médico pessoa física
+    // sem CNPJ exige CPF válido (dígito verificador) + CRM abaixo, e
+    // continua nascendo pendente até o Admin validar. Farmácia,
+    // clínica de terapias e demais empresas: CNPJ obrigatório.
+    if (!ehMedico) erros.cnpj = 'CNPJ é obrigatório para conta empresarial.';
+    else if (!d.cpfResponsavel?.trim())
+      erros.cnpj = 'Médico: escreva o CNPJ ou, pessoa física, declare o CPF válido no campo próprio.';
+  } else if (!cnpjValido(d.cnpj)) erros.cnpj = 'CNPJ inválido. Confira os 14 números e os dígitos finais.';
+  if (d.cpfResponsavel?.trim() && !cpfValido(d.cpfResponsavel))
+    erros.cpfResponsavel = 'CPF inválido. Confira os 11 números e os dígitos finais.';
+  if (ehMedico && !d.cnpj?.trim() && d.cpfResponsavel?.trim() && !cpfValido(d.cpfResponsavel))
+    erros.cnpj = 'Sem CNPJ, o médico pessoa física precisa de CPF válido + CRM para o Admin validar.';
   if (!nomeCompletoValido(d.responsavel)) erros.responsavel = 'Escreva o nome completo do responsável.';
   if (!d.cargoResponsavel || d.cargoResponsavel.trim().length < 3)
     erros.cargoResponsavel = 'Escreva o cargo do responsável (ex.: diretor, sócio, gerente).';
   if (SEGMENTOS_SAUDE.includes(d.segmento)) {
     const reg = (d.registroProfissional || '').trim();
-    if (!/^[A-Za-zÀ-ÿ]{2,}.*\d{3,}/.test(reg))
+    if (ehMedico) {
+      if (!/^CRM[\s-]*[A-Za-z]{2}[\s-]*\d{3,}$/i.test(reg))
+        erros.registroProfissional = 'Médico: escreva o CRM com UF e número, ex.: CRM-PR 12345.';
+    } else if (!/^[A-Za-zÀ-ÿ]{2,}.*\d{3,}/.test(reg)) {
       erros.registroProfissional =
-        'Clínica/saúde: escreva o registro do responsável técnico (conselho e número, ex.: CRM-PR 12345).';
+        d.segmento === 'Farmácia'
+          ? 'Farmácia: escreva o registro do responsável técnico farmacêutico (ex.: CRF-PR 1234).'
+          : 'Clínica/saúde: escreva o registro do responsável técnico (conselho e número, ex.: CRM-PR 12345).';
+    }
+  }
+  if (d.segmento === 'Farmácia') {
+    if (!['entrega', 'retirada', 'ambos', 'nao-declarado'].includes(d.entregaRetirada || ''))
+      erros.entregaRetirada = 'Farmácia: declare se faz entrega, retirada no local, os dois ou não declarado.';
+  }
+  if (d.segmento === 'Clínica de Terapias' || d.segmento === 'Terapias') {
+    if (!d.tiposTerapia || d.tiposTerapia.trim().length < 5)
+      erros.tiposTerapia = 'Clínica de terapias: escreva os tipos de terapia oferecidos.';
+    if (!d.profissionaisRegistros || d.profissionaisRegistros.trim().length < 5)
+      erros.profissionaisRegistros =
+        'Escreva os profissionais e registros quando aplicável (ex.: Ana Souza — CREFITO 12345).';
+    if (!['individual', 'grupo', 'ambos'].includes(d.modalidadeSessao || ''))
+      erros.modalidadeSessao = 'Declare se a sessão é individual, em grupo ou os dois.';
   }
   if (!usuarioValido(d.usuario)) erros.usuario = 'Usuário: de 3 a 30 letras, números, ponto, underline ou hífen, sem começar/terminar com ponto.';
   if (!emailValido(d.email)) erros.email = 'Escreva o e-mail comercial válido.';
@@ -201,11 +267,17 @@ export function validarCadastroEmpresarial(d: DadosEmpresa & { usuario: string }
   if (d.telefone?.trim() && !telefoneValido(d.telefone))
     erros.telefone = 'Telefone inválido. Escreva com DDD ou deixe em branco.';
   const cep = (d.cep || '').replace(/\D/g, '');
-  if (cep.length !== 8 || /^(\d)\1+$/.test(cep)) erros.cep = 'Escreva o CEP com 8 números, ex.: 83005-000.';
-  if (d.endereco.trim().length < 5) erros.endereco = 'Escreva a rua/avenida do endereço.';
-  if (!d.numero?.trim() || !/^(\d+[A-Za-z]?|s\/?n)$/i.test(d.numero.trim()))
+  // Endereço físico completo OU atendimento online declarado (médico/
+  // terapias): online não apaga cidade/UF nem os contatos exigentes.
+  const soOnline = d.atendimentoOnline === true && d.endereco.trim().length < 5;
+  if (!soOnline && (cep.length !== 8 || /^(\d)\1+$/.test(cep)))
+    erros.cep = 'Escreva o CEP com 8 números, ex.: 83005-000 — ou declare atendimento somente online.';
+  if (cep && cep.length !== 8) erros.cep = 'CEP inválido: escreva os 8 números ou deixe em branco no atendimento online.';
+  if (!soOnline && d.endereco.trim().length < 5)
+    erros.endereco = 'Escreva a rua/avenida do endereço — ou declare atendimento somente online.';
+  if (!soOnline && (!d.numero?.trim() || !/^(\d+[A-Za-z]?|s\/?n)$/i.test(d.numero.trim())))
     erros.numero = 'Escreva o número do endereço (ou S/N).';
-  if (!d.bairro || d.bairro.trim().length < 2) erros.bairro = 'Escreva o bairro.';
+  if (!soOnline && (!d.bairro || d.bairro.trim().length < 2)) erros.bairro = 'Escreva o bairro.';
   if (d.cidade.trim().length < 2) erros.cidade = 'Escreva a cidade.';
   if (!UFS.includes(d.uf.trim().toUpperCase())) erros.uf = 'Escolha o estado (UF).';
   if (d.descricao.trim().length < 40)
@@ -298,7 +370,7 @@ export function resolverValidacaoEmpresa(
 
 function dadosCriticosEmpresa(e?: DadosEmpresa): string {
   if (!e) return '';
-  return [e.cnpj || '', e.razaoSocial || '', e.registroProfissional || '']
+  return [e.cnpj || '', e.cpfResponsavel || '', e.razaoSocial || '', e.registroProfissional || '', e.segmento || '']
     .map((v) => v.replace(/\D/g, '') || v.trim().toLowerCase())
     .join('|');
 }
