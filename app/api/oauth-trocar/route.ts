@@ -80,7 +80,16 @@ export async function POST(req: Request) {
   const rede = corpo.rede as Rede | undefined;
   const code = (corpo.code || '').trim();
   const redirectUri = (corpo.redirectUri || '').trim();
-  if ((rede !== 'facebook' && rede !== 'instagram' && rede !== 'x') || !code || !redirectUri) {
+  const redirectPermitido = (() => {
+    try {
+      const url = new URL(redirectUri);
+      const origemApp = new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://paralelo1.onrender.com').origin;
+      return url.origin === origemApp && url.pathname === '/' && url.searchParams.get('rede') === rede;
+    } catch {
+      return false;
+    }
+  })();
+  if ((rede !== 'facebook' && rede !== 'instagram' && rede !== 'x') || !code || code.length > 4096 || !redirectUri || !redirectPermitido || (corpo.codeVerifier || '').length > 512) {
     return Response.json({ ok: false, erro: 'Faltam os dados do retorno do login.' }, { status: 400 });
   }
   try {

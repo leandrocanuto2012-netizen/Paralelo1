@@ -348,7 +348,7 @@ export default function Perfil({
             </div>
             <div className="campo">
               <label>Foto de perfil</label>
-              <input ref={inputFoto} type="file" accept="image/*" onChange={(e) => escolherFoto(e.target.files?.[0])} />
+              <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
             </div>
             {erroPerfil && <p className="erro" role="alert">{erroPerfil}</p>}
             <button type="button" className="btn" onClick={salvar}>Salvar perfil</button>
@@ -558,7 +558,7 @@ export default function Perfil({
           {okLaudo && <p role="status">Laudo enviado para validação.</p>}
           <div className="campo">
             <label htmlFor="laudo-arquivo">Arquivo do laudo (PDF ou imagem, até 4 MB)</label>
-            <input ref={inputLaudo} id="laudo-arquivo" type="file" accept="application/pdf,image/*" onChange={(e) => escolherLaudo(e.target.files?.[0])} />
+            <input ref={inputLaudo} id="laudo-arquivo" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherLaudo(e.target.files?.[0])} />
           </div>
         </div>
       </div>
@@ -702,23 +702,25 @@ export default function Perfil({
           </div>
         )}
         <div style={{ marginTop: 18, borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
-          <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Apagar todos os meus dados</h3>
+          <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Apagar dados deste aparelho</h3>
           <p className="card-sub">
-            Apaga perfil, posts, momentos, tópicos, links, comunidades e a conta deste aparelho, na hora.
-            Depois disso, o app volta para a tela de boas-vindas.
+            Apaga só os dados guardados neste aparelho e volta para a tela de boas-vindas.
+            Isso não apaga sua conta nem seus dados no ParaLelo. Para pedir exclusão da conta/dados,
+            fale pelo e-mail da Política de Privacidade.
           </p>
+          <p className="card-sub"><a href="/privacidade">Abrir Política de Privacidade e contato</a></p>
           {!confirmarApagar ? (
             <button type="button" className="btn perigo" onClick={() => setConfirmarApagar(true)}>
-              Apagar todos os meus dados
+              Apagar dados deste aparelho
             </button>
           ) : (
             <div className="aviso">
               <p style={{ marginBottom: 10 }}>
-                <b>Tem certeza?</b> Isso apaga tudo e não dá para desfazer.
+                <b>Tem certeza?</b> Isso apaga os dados deste aparelho e não dá para desfazer. Sua conta no ParaLelo continua existindo.
               </p>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button type="button" className="btn perigo" onClick={onApagarDados}>
-                  Sim, apagar tudo
+                  Sim, apagar deste aparelho
                 </button>
                 <button type="button" className="btn secundario" onClick={() => setConfirmarApagar(false)}>
                   Cancelar

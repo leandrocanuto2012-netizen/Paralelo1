@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const token = (corpo.token || '').trim();
   const convidadoNome = (corpo.convidadoNome || '').trim();
   const convidadoUsuario = (corpo.convidadoUsuario || '').trim();
-  if (!token || !convidadoNome || !convidadoUsuario) {
+  if (!token || token.length > 4096 || !convidadoNome || convidadoNome.length > 120 || !convidadoUsuario || convidadoUsuario.length > 160) {
     return Response.json({ ok: false, erro: 'Faltam os dados de quem entrou.' }, { status: 400 });
   }
   const supabase = supabasePublicoDeEnv(process.env);

@@ -6,6 +6,18 @@ import { avaliarMidiaLocal, resultadoDeProvedor, type EntradaFiltroMidia } from 
 
 export async function POST(req: Request) {
   const entrada = (await req.json().catch(() => ({}))) as EntradaFiltroMidia & { midia?: string };
+  if (
+    (entrada.tipo !== 'foto' && entrada.tipo !== 'video') ||
+    (entrada.descricao?.length || 0) > 2000 ||
+    (entrada.texto?.length || 0) > 2000 ||
+    (entrada.nomeArquivo?.length || 0) > 255 ||
+    (entrada.midia?.length || 0) > 6_000_000
+  ) {
+    return Response.json(
+      { decisao: 'reter-moderacao', mensagem: 'Foto/vídeo enviado para verificação. Ele só aparece depois da aprovação.', motivo: 'entrada-invalida-retem' },
+      { status: 400 },
+    );
+  }
   const local = avaliarMidiaLocal(entrada);
   if (local.decisao === 'bloquear') return Response.json(local);
   const url = process.env.FILTRO_MIDIA_URL || '';

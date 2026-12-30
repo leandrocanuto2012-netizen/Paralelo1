@@ -229,7 +229,7 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
       </div>
       <div className="campo">
         <label>Foto (opcional)</label>
-        <input ref={inputFoto} type="file" accept="image/*" onChange={(e) => escolherFoto(e.target.files?.[0])} />
+        <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
         {foto && (
           <>
             <img src={foto} alt="Pré-visualização da foto do aviso" style={{ marginTop: 10, borderRadius: 12, maxHeight: 200 }} />
@@ -332,7 +332,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
         </div>
         <div className="campo">
           <label>Foto (opcional)</label>
-          <input ref={inputFoto} type="file" accept="image/*" onChange={(e) => escolherFoto(e.target.files?.[0])} />
+          <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
           {foto && (
             <>
               <img src={foto} alt="Pré-visualização da foto do tópico" style={{ marginTop: 10, borderRadius: 12, maxHeight: 200 }} />

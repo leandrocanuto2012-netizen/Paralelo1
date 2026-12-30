@@ -32,6 +32,7 @@ interface Props {
 const REDES = [
   { chave: 'facebook', nome: 'Facebook' },
   { chave: 'instagram', nome: 'Instagram' },
+  { chave: 'linkedin', nome: 'LinkedIn' },
   { chave: 'x', nome: 'X' },
 ] as const;
 
@@ -40,6 +41,7 @@ type ChaveRede = (typeof REDES)[number]['chave'];
 const ROTULO_OAUTH: Record<ChaveRede, string> = {
   facebook: 'Entrar com Facebook',
   instagram: 'Entrar com Instagram (Meta)',
+  linkedin: 'Entrar com LinkedIn',
   x: 'Entrar com X',
 };
 
@@ -196,7 +198,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
       return;
     }
     const destino = `${window.location.origin}${window.location.pathname}?aba=metaverso`;
-    const erroLogin = entrarComProvedorBanco('facebook', destino);
+    const erroLogin = entrarComProvedorBanco(rede === 'linkedin' ? 'linkedin_oidc' : 'facebook', destino);
     if (erroLogin) setErro(erroLogin);
   };
 

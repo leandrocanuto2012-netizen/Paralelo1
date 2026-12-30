@@ -1,0 +1,57 @@
+# SQL do ParaLelo — índice e ordem
+
+Todos os SQL versionados do ParaLelo ficam nesta pasta `sql/`, com os
+nomes históricos preservados. Cópias soltas entregues para colar no
+Supabase são cópias de entrega; a fonte organizada é este repositório.
+
+## Antes de rodar qualquer arquivo
+
+1. Confirme o projeto: **Supabase do ParaLelo**
+   (`gkovthtnhnpizmhydwce`). Nunca rode estes arquivos no ERP ou no
+   EDRAS.
+2. Faça backup/exportação quando o arquivo alterar políticas, tabelas
+   ou administradores.
+3. Rode **um arquivo por vez**, leia o resultado inteiro e só continue
+   sem erro.
+4. Não apague dados para “fazer passar”. Erro é sinal para parar e
+   diagnosticar.
+5. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
+   não prova que foi executado no banco.
+
+## Ordem para banco novo ou conferência histórica
+
+| Ordem | Arquivo | Finalidade | Estado conhecido em 30/12/2026 |
+|---:|---|---|---|
+| 1 | `paralelo-banco.sql` | Tabelas-base históricas | Base antiga já existente. **Não rerodar depois da v2**: ele recria políticas públicas históricas. |
+| 2 | `paralelo-banco-v2-rls.sql` | RLS por dono, Admin no banco e validações | Rodado por Leandro em 29/12/2026 (partes 1–3; parte 4 era só comentário). |
+| 3 | `paralelo-convites.sql` | Convites, aceites, revogações, WhatsApp e ciclo atual ao final | Rodado e atualizado; conferir grants se registro de convite falhar. |
+| 4 | `paralelo-direct.sql` | Direct entre participantes, bloqueio e denúncia | Rodado por Leandro em 29/12/2026. |
+| 5 | `paralelo-busca-amigos.sql` | Localizar pessoa com privacidade de contato | Rodado por Leandro em 29/12/2026. |
+| 6 | `paralelo-buscas-areas.sql` | Mentores e mural dos Fóruns | Rodado por Leandro em 29/12/2026. |
+| 7 | `paralelo-visibilidade-comunidades.sql` | “Ficar visível na rede” e busca de comunidades | Entregue; confirmação individual pendente. |
+| 8 | `paralelo-saude-completo.sql` | Médico, farmácia, terapias, agenda, vínculo e receituário | Entregue; confirmação individual pendente. |
+| 9 | `paralelo-tanko-convite-visibilidade.sql` | Só `leandrocanuto2012@gmail.com` como Admin e conferências de convite/visibilidade | Entregue; decisão/SQL de Admin relatados, lista final e reteste pendentes. |
+| 10 | `paralelo-admin-logins-moderacao.sql` | Admin listar logins reais e fila de moderação | Entregue; execução não confirmada. |
+| 11 | `paralelo-perfil-login-recuperacao.sql` | Recuperação login/perfil/convite e diagnósticos sem apagar | Rodado; resultado relatado incluiu um perfil órfão antigo. Demais consultas/reteste pendentes. |
+| 12 | `paralelo-convite-ciclo.sql` | Convite de 12h: expirado cancela, recusado libera, aceite permanece, revogar só antes | **Pendente de execução e reteste.** Também está anexado ao final de `paralelo-convites.sql`. |
+| 13 | `paralelo-feed-publico.sql` | Visibilidade e RLS do feed público/amigos/comunidade/privado | **Pendente de execução e reteste.** |
+| 14 | `paralelo-seguranca-protocolo.sql` | Rate limit post/comentário/momento/Direct, auditoria mínima e solicitação de exclusão | **Pendente de execução e teste de permissão negativa.** |
+
+## Regras de manutenção
+
+- SQL novo entra nesta pasta, com cabeçalho dizendo projeto, ordem,
+  idempotência, o que cria/altera e o que nunca apaga.
+- Não renomear arquivo histórico sem atualizar este índice, README,
+  código, testes e Hub na mesma publicação.
+- Preferir `create ... if not exists`, `add column if not exists`,
+  `drop policy if exists` seguido da política nova e verificações de
+  leitura no final.
+- `delete`, `truncate`, `drop table` e troca de dono exigem decisão
+  explícita, backup e roteiro de volta.
+- Política pública (`using (true)` / `with check (true)`) precisa de
+  justificativa escrita e revisão de segurança. Os arquivos históricos
+  de convite ainda têm metadados com inserção/leitura pública; ver o
+  risco residual em `../SECURITY.md`.
+- Depois de rodar, testar com Admin, usuário comum e usuário convidado:
+  leitura própria, leitura de outro, escrita de outro, invisível,
+  bloqueado e vazio honesto.

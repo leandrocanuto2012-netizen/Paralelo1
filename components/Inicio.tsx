@@ -217,7 +217,7 @@ export default function Inicio({
           </div>
           <div className="campo">
             <label>Foto (opcional)</label>
-            <input ref={inputMomentoFoto} type="file" accept="image/*" onChange={(e) => void escolherFoto(e.target.files?.[0], 'momento')} />
+            <input ref={inputMomentoFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => void escolherFoto(e.target.files?.[0], 'momento')} />
             {momentoFoto && (
               <>
                 <img src={momentoFoto} alt="Pré-visualização do momento" style={{ marginTop: 10, borderRadius: 12, maxHeight: 220 }} />
@@ -314,11 +314,11 @@ export default function Inicio({
           </div>
         )}
         <div className="composer-acoes">
-          <input ref={inputFoto} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => void escolherFoto(e.target.files?.[0], 'post')} />
+          <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }} onChange={(e) => void escolherFoto(e.target.files?.[0], 'post')} />
           <button type="button" className="btn secundario" onClick={() => inputFoto.current?.click()}>
             📷 Foto
           </button>
-          <input ref={inputVideo} type="file" accept="video/*" style={{ display: 'none' }} onChange={(e) => void escolherVideo(e.target.files?.[0])} />
+          <input ref={inputVideo} type="file" accept="video/mp4,video/webm,video/ogg,video/quicktime" style={{ display: 'none' }} onChange={(e) => void escolherVideo(e.target.files?.[0])} />
           <button type="button" className="btn secundario" onClick={() => inputVideo.current?.click()}>
             🎬 Vídeo
           </button>

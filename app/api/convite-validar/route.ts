@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, erro: 'Pedido inválido.' }, { status: 400 });
   }
   const token = (corpo.token || '').trim();
-  if (!token) {
+  if (!token || token.length > 4096) {
     return Response.json({ ok: false, erro: 'Falta o link do convite.' }, { status: 400 });
   }
   const resultado = await validarConviteNoServidor(token, {

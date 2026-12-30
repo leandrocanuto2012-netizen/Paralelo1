@@ -1,6 +1,6 @@
 // Metaverso — visão sistema solar. As redes da pessoa giram como
 // planetas ao redor dela. Puro e testável: recebe as conexões reais e
-// devolve os 4 planetas com o estado (conectado ou não), a cor e o
+// devolve os 5 planetas com o estado (conectado ou não), a cor e o
 // detalhe de cada um. Rede não conectada aparece apagada, fora da
 // órbita, com a opção de conectar.
 
@@ -53,7 +53,7 @@ export function centroFicaColorido(online: boolean, jaColorida: boolean): boolea
 
 import type { Conexoes } from './types';
 
-export type ChaveRede = 'whatsapp' | 'facebook' | 'instagram' | 'x';
+export type ChaveRede = 'whatsapp' | 'facebook' | 'instagram' | 'linkedin' | 'x';
 
 export interface PlanetaRede {
   chave: ChaveRede;
@@ -72,12 +72,13 @@ export const CORES_REDES: Record<ChaveRede, string> = {
   whatsapp: '#25D366',
   facebook: '#1877F2',
   instagram: '#E1306C',
+  linkedin: '#0A66C2',
   x: '#111111',
 };
 
 export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
   const whats = conexoes.whatsapp;
-  const rede = (chave: 'facebook' | 'instagram' | 'x', nome: string): PlanetaRede => {
+  const rede = (chave: 'facebook' | 'instagram' | 'linkedin' | 'x', nome: string): PlanetaRede => {
     const c = conexoes[chave];
     const confirmado = Boolean(c?.origem === 'oauth' && c.confirmado);
     return {
@@ -86,7 +87,7 @@ export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
       conectado: confirmado,
       confirmado,
       cor: CORES_REDES[chave],
-      letra: chave === 'facebook' ? 'f' : chave === 'instagram' ? 'I' : 'X',
+      letra: chave === 'facebook' ? 'f' : chave === 'instagram' ? 'I' : chave === 'linkedin' ? 'in' : 'X',
       detalhe: !c
         ? 'Não conectado'
         : confirmado
@@ -110,6 +111,7 @@ export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
     },
     rede('facebook', 'Facebook'),
     rede('instagram', 'Instagram'),
+    rede('linkedin', 'LinkedIn'),
     rede('x', 'X'),
   ];
 }
@@ -147,6 +149,18 @@ export function conexoesComSessaoBanco(conexoes: Conexoes, sessao: SessaoRedesBa
         ...(resultado.instagram || { nome, usuario: 'via Meta/Facebook' }),
         nome: resultado.instagram?.nome || nome,
         usuario: resultado.instagram?.usuario || 'via Meta/Facebook',
+        origem: 'oauth',
+        confirmado: true,
+      },
+    };
+  }
+  if (provedores.has('linkedin_oidc') || provedores.has('linkedin')) {
+    resultado = {
+      ...resultado,
+      linkedin: {
+        ...(resultado.linkedin || { nome, usuario: '' }),
+        nome: resultado.linkedin?.nome || nome,
+        usuario: resultado.linkedin?.usuario || '',
         origem: 'oauth',
         confirmado: true,
       },

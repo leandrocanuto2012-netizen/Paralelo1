@@ -51,6 +51,7 @@ const filtroMidia = require('/tmp/paralelo-test/filtro-midia.js');
 const gateBanco = require('/tmp/paralelo-test/gate-banco.js');
 const guardaStorage = require('/tmp/paralelo-test/guarda-storage.js');
 const feedPublico = require('/tmp/paralelo-test/feed-publico.js');
+const seguranca = require('/tmp/paralelo-test/seguranca.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -100,11 +101,10 @@ const VIDEO_PEQUENO = 'data:video/webm;base64,AAAA';
 const VIDEO_GRANDE = 'data:video/webm;base64,' + 'A'.repeat(5_000_000);
 
 // ---------- Posts ----------
-test('posts: seed tem o post Teate do Leandro', () => {
-  const p = store.postsPadrao();
-  eq(p.length, 1);
-  eq(p[0].texto, 'Teate');
-  eq(p[0].autor, 'Leandro');
+test('posts: nenhum post seed/forçado nasce no app', () => {
+  eq(store.postsPadrao, undefined);
+  const fonte = fs.readFileSync(path.join(__dirname, '..', 'lib', 'store.ts'), 'utf8');
+  ok(!fonte.includes('seed-teate') && !fonte.includes("texto: 'Teate'"), 'sem post fictício');
 });
 test('posts: criar post guarda autor e comunidade', () => {
   const p = store.criarPost([], { texto: 'Olá rede', cor: 'verde', comunidade: 'Saúde', autor: 'Leandro' });
@@ -152,7 +152,7 @@ test('momentos: criar momento e só ativos (24h) aparecem', () => {
 // ---------- Comunidades ----------
 test('comunidades: entrar e sair alterna membership', () => {
   let mem = store.membershipsPadrao();
-  ok(mem.length > 0, 'seed tem comunidades');
+  eq(mem, [], 'ninguém nasce membro de comunidade');
   const antes = mem.length;
   mem = store.alternarMembership(mem, 'Saúde');
   ok(mem.includes('Saúde'), 'devia entrar em Saúde');
@@ -590,7 +590,7 @@ test('novidades: lista fiel, ids únicos e texto de leitura completo', () => {
 // ---------- Metaverso ----------
 test('metaverso: redes conectadas orbitam; desconectadas ficam apagadas', () => {
   const redes = metaverso.redesDoMetaverso({ whatsapp: { numeroMascarado: '**** 5913', conectadoEm: 1 }, facebook: null, instagram: null, x: null });
-  eq(redes.length, 4);
+  eq(redes.length, 5);
   const whats = redes.find((r) => r.chave === 'whatsapp');
   ok(whats.conectado, 'whatsapp conectado');
   const face = redes.find((r) => r.chave === 'facebook');
@@ -787,10 +787,13 @@ test('feed: desligar o feed de amigos esconde os posts de amigos em tudo', () =>
   eq(store.filtrarPosts(posts, 'amigos', amigos, [], false).length, 0);
   eq(store.filtrarPosts(posts, 'interesses', amigos, ['Saúde'], false).length, 1);
 });
-test('feed: perfil padrão tem interesses vazios e feed de amigos ligado', () => {
+test('feed: perfil padrão vazio, sem identidade forçada, feed de amigos ligado', () => {
   const p = store.perfilPadrao();
+  eq([p.nome, p.usuario, p.bio, p.cidade], ['', '', '', '']);
   eq(p.interesses, []);
   eq(p.feedAmigosAtivo, true);
+  const c = store.conexoesPadrao();
+  eq([c.whatsapp, c.facebook, c.instagram, c.linkedin, c.x], [null, null, null, null, null], 'nenhuma rede/telefone forçado');
 });
 
 // ---------- ParaVivo ----------
@@ -818,7 +821,7 @@ test('paravivo: vídeo de 31s não publica; vídeo grande demais não publica', 
   joga(() => paravivo.publicarParaVivo([], { video: VIDEO_GRANDE, duracaoSegundos: 10 }));
   ok(paravivo.MENSAGEM_SEM_CAMERA.includes('câmera'), 'aviso de câmera existe e é honesto');
   eq(paravivo.validarVideo(VIDEO_GRANDE), 'Vídeo muito grande para guardar no aparelho. Grave um vídeo mais curto e tente de novo.');
-  eq(paravivo.validarVideo('data:image/png;base64,AAA'), 'Esse arquivo não é um vídeo.');
+  eq(paravivo.validarVideo('data:image/png;base64,AAA'), 'Esse arquivo não é um vídeo válido (use MP4, WEBM, OGG ou MOV).');
 });
 
 // ---------- Vídeo como post ----------
@@ -1827,7 +1830,7 @@ test('direct: bloqueado não manda nem recebe; denúncia de mensagem registra', 
   }), 'denúncia duplicada recusa');
 });
 test('direct: SQL com RLS de participante/bloqueio e entrada na navegação', () => {
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-direct.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-direct.sql'), 'utf8');
   ok(sql.includes('direct_conversas') && sql.includes('direct_mensagens') && sql.includes('direct_bloqueios'), 'tabelas do Direct');
   ok(sql.includes('enable row level security') && sql.includes('direct_bloqueio_entre'), 'RLS + bloqueio no banco');
   ok(sql.includes('unique (participante_a, participante_b)'), 'par único sem duplicar');
@@ -2054,7 +2057,7 @@ test('convite caminho completo: gerar, registrar, validar, aceitar; espera/falha
   ok(page.includes("conferenciaConvite === 'falha'") && page.includes('Tentar conferir de novo'), 'falha tem tentar de novo');
   const passaporte = fs.readFileSync(path.join(__dirname, '..', 'components', 'PassaporteConvite.tsx'), 'utf8');
   ok(passaporte.includes('linkVale') && passaporte.includes('barraria quem recebesse'), 'link antigo não compartilha');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convites.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-convites.sql'), 'utf8');
   ok(sql.includes('grant select, insert on table') && sql.includes('public.convites_revogados'), 'grants só das tabelas de convite');
 });
 
@@ -2360,7 +2363,7 @@ test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, blo
   ok(amigos.includes('Procurar amigo / Localizar pessoa'), 'busca existe');
   ok(!amigos.includes('amigo-nome') && !amigos.includes('Mandar convite de amizade'), 'sem cadastrar amigo por nome');
   ok(!amigos.includes('amigo-lugar') && !amigos.includes('MapaLugar') && !amigos.includes('Editar lugar'), 'sem lugar/localização em amigos');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-busca-amigos.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-busca-amigos.sql'), 'utf8');
   ok(sql.includes('localizar_email') && sql.includes('buscar_pessoa_contato_exato') && sql.includes('public.amizades'), 'SQL consentimento + amizade no banco');
 });
 
@@ -2459,7 +2462,7 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
   ok(mentor.includes('BuscaAreas') && !mentor.includes('mentor-nome'), 'mentor sem cadastrar por nome');
   const foruns = fs.readFileSync(path.join(__dirname, '..', 'components', 'Foruns.tsx'), 'utf8');
   ok(foruns.includes('Procurar fórum') && foruns.includes('Mural de avisos dos Fóruns'), 'fóruns com busca e mural');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-buscas-areas.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-buscas-areas.sql'), 'utf8');
   ok(sql.includes('public.forum_mural') && sql.includes('mentor boolean') && sql.includes('is_admin()'), 'SQL mentor + mural RLS dono/admin');
 });
 
@@ -2561,7 +2564,7 @@ test('saude: receita só com vínculo, avaliação, documento e assinatura; farm
   ok(!saude.podeVerDocumentoReceita(pronta, 'farm1'), 'farmácia sem autorização não vê');
   ok(saude.podeVerDocumentoReceita({ ...pronta, farmaciaAutorizadaId: 'farm1' }, 'farm1'), 'farmácia autorizada pelo paciente vê');
   ok(!saude.podeVerDocumentoReceita({ ...pronta, status: 'em-analise' }, 'pac1'), 'sem pronta/documento não mostra');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-saude-completo.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-saude-completo.sql'), 'utf8');
   ok(sql.includes('saude_vinculos') && sql.includes('saude_agendamentos') && sql.includes('saude_receitas'), 'SQL cria tabelas de saúde');
   ok(sql.includes('excl_saude_agenda_profissional') && sql.includes('uq_saude_vinculo_vivo'), 'SQL anti-conflito e anti-duplicado');
   ok(sql.includes('farmacia_autorizada_id') && sql.includes('avaliacao_registrada'), 'SQL receita pronta só avaliada/assinada e farmácia autorizada');
@@ -2649,7 +2652,7 @@ test('tanko: aceite idempotente, expirado/revogado recusam, sem duplicar carimbo
     false,
     'revogado recusa aceite',
   );
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-tanko-convite-visibilidade.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-tanko-convite-visibilidade.sql'), 'utf8');
   ok(sql.includes("lower(email) = 'leandrocanuto2012@gmail.com'"), 'SQL só 2012 ADM');
   ok(sql.indexOf('insert into public.admins') < sql.indexOf('delete from public.admins'), 'garante 2012 antes de remover demais');
   ok(sql.includes('uq_aceites_convite_token_convidado') && sql.includes('convidador_id'), 'SQL aceite único e dono por id');
@@ -2882,7 +2885,7 @@ test('ciclo convite 12h: expirado cancela libera, recusado aparece, revogar so a
   eq(tentativaRevogar.ok, false); eq(tentativaRevogar.codigo, 'convite-aceito');
   eq((await conviteServidor.registrarRecusaServidor(aceito, { ...opts, convidadoUsuario: 'maria' })).ok, false);
   eq((await conviteServidor.validarConviteNoServidor(aceito, { ...opts, agora: agora + 13 * 60 * 60 * 1000, convidadoUsuario: 'maria' })).estado, 'aceito', 'aceite permanece apos validade');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convite-ciclo.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-convite-ciclo.sql'), 'utf8');
   ok(sql.includes('recusas_convite') && sql.includes('convite ja aceito'), 'SQL trava revogar/recusar apos aceite');
 });
 
@@ -2906,7 +2909,7 @@ test('feed publico: amigos primeiro, recentes no grupo, privado/invisivel/bloque
   const ordenado = feedPublico.ordenarFeedPublico(posts, { meuAutorId: 'eu', amigosIds: ['maria'] });
   eq(ordenado.map((p) => p.id), ['amigo-recente', 'so-amigos-maria', 'amigo-antigo', 'nao-amigo-recente'], 'amigo antigo antes de nao amigo recente; recentes primeiro no grupo');
   eq(feedPublico.ordenarFeedPublico([], { meuAutorId: 'eu' }), [], 'vazio honesto');
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-feed-publico.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-feed-publico.sql'), 'utf8');
   ok(sql.includes('posts_leitura_feed_publico') && sql.includes("post.visibility = 'amigos'") && sql.includes('autor.visivel_na_rede'), 'RLS feed publico/privado/invisivel');
   const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
   ok(banco.includes('autoresPrioritarios') && banco.includes('idsAmigosAceitosBanco'), 'busca amigos separados nao perde amigo antigo');
@@ -2932,6 +2935,45 @@ test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restau
   ok(banco.includes('sessaoBancoValidaDetalhada') && banco.includes('restaurar-sessao-f5') && banco.includes('CHAVE_REFRESH'), 'diagnostico Admin + refresh');
 });
 
+
+test('LinkedIn: provedor OIDC oficial, sessão confirma conexão, manual não finge', () => {
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  const login = fs.readFileSync(path.join(__dirname, '..', 'components', 'Login.tsx'), 'utf8');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(banco.includes("'linkedin_oidc'") && login.includes("entrarComProvedorBanco('linkedin_oidc')"), 'botão login LinkedIn OIDC');
+  ok(admin.includes("entrarComProvedorBanco('linkedin_oidc')"), 'Admin também confere banco, sem atalho');
+  const base = store.conexoesPadrao();
+  eq(metaverso.redesDoMetaverso(base).find((p) => p.chave === 'linkedin').conectado, false, 'sem sessão não conectado');
+  const manual = { ...base, linkedin: { nome: 'Maria', usuario: 'maria', origem: 'manual', confirmado: false } };
+  eq(metaverso.redesDoMetaverso(manual).find((p) => p.chave === 'linkedin').conectado, false, 'manual só salvo');
+  const sessao = metaverso.conexoesComSessaoBanco(base, { provedores: ['linkedin_oidc'], nome: 'Maria', email: 'maria@exemplo.com' });
+  eq(sessao.linkedin.confirmado, true); eq(sessao.linkedin.origem, 'oauth');
+  eq(metaverso.redesDoMetaverso(sessao).find((p) => p.chave === 'linkedin').conectado, true, 'sessão LinkedIn confirma');
+});
+
+test('segurança: rate limit, URL https, upload estrito, headers e SQL sem dado sensível', () => {
+  const registros = new Map();
+  eq(seguranca.consumirLimite(registros, 'a', 2, 60000, 1000).permitido, true);
+  eq(seguranca.consumirLimite(registros, 'a', 2, 60000, 2000).permitido, true);
+  const barrado = seguranca.consumirLimite(registros, 'a', 2, 60000, 3000);
+  eq(barrado.permitido, false); ok(barrado.tentarEmSegundos > 0);
+  eq(seguranca.consumirLimite(registros, 'a', 2, 60000, 62000).permitido, true, 'janela renova');
+  eq(seguranca.urlHttpsSegura('https://exemplo.com/perfil'), true);
+  eq(seguranca.urlHttpsSegura('javascript:alert(1)'), false);
+  eq(seguranca.urlHttpsSegura('https://usuario:senha@exemplo.com'), false);
+  ok(store.validarVideo('data:video/mp4;base64,AAAA') === null, 'mp4 válido');
+  ok(store.validarVideo('data:video/svg+xml;base64,AAAA') !== null, 'svg como vídeo recusado');
+  ok(store.validarLaudo({ nome: 'laudo.svg', tipo: 'image/svg+xml', tamanhoBytes: 10 }) !== null, 'laudo svg recusado');
+  const config = fs.readFileSync(path.join(__dirname, '..', 'next.config.mjs'), 'utf8');
+  ok(config.includes('Content-Security-Policy') && config.includes('Permissions-Policy') && config.includes('Strict-Transport-Security'), 'headers segurança');
+  const middleware = fs.readFileSync(path.join(__dirname, '..', 'middleware.ts'), 'utf8');
+  ok(middleware.includes('429') && middleware.includes('413') && middleware.includes('no-store'), 'rate limit/tamanho API');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-seguranca-protocolo.sql'), 'utf8');
+  ok(sql.includes('direct_mensagens_limite_escrita') && sql.includes('auditoria_seguranca') && sql.includes('solicitacoes_exclusao_dados'), 'SQL segurança');
+  ok(!/senha|token|conteudo|contato/.test(sql.split('create table if not exists public.auditoria_seguranca')[1].split(');')[0]), 'auditoria sem dado sensível');
+  const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
+  ok(indice.includes('paralelo-seguranca-protocolo.sql') && indice.includes('paralelo-feed-publico.sql'), 'índice SQL completo');
+});
 
 // ---------- Resultado ----------
 (async () => {

@@ -573,7 +573,7 @@ function App() {
     [conexoes, sessaoRedesBanco],
   );
 
-  // Carrega o que está guardado no navegador (seed quando é a primeira vez).
+  // Carrega preferências/estado permitido; rede e identidade vêm do banco.
   useEffect(() => {
     const p = lerJson<Perfil | null>(CHAVES.perfil, null);
     setPerfilExiste(Boolean(p));
@@ -597,7 +597,7 @@ function App() {
     // live: normaliza para o canal abrir sem quebrar.
     setGrupos(normalizarGrupos(lerJson<unknown>(CHAVES.grupos, [])));
     setTopicos(lerJson<Topico[]>(CHAVES.topicos, []));
-    setConexoes(lerJson<Conexoes>(CHAVES.conexoes, conexoesPadrao()));
+    setConexoes({ ...conexoesPadrao(), ...lerJson<Partial<Conexoes>>(CHAVES.conexoes, {}) });
     setExternos(lerJson<LinkExterno[]>(CHAVES.externos, []));
     setServicos(lerJson<ServicoLink[]>(CHAVES.servicos, []));
     setAmigos(lerJson<Amigo[]>(CHAVES.amigos, []));
@@ -1623,6 +1623,9 @@ function App() {
       if (provedores.has('facebook') || provedores.has('meta') || provedores.has('instagram')) {
         if (!(conexoes.facebook?.origem === 'oauth' && conexoes.facebook.confirmado)) paraSalvar.facebook = conexoes.facebook;
         if (!(conexoes.instagram?.origem === 'oauth' && conexoes.instagram.confirmado)) paraSalvar.instagram = conexoes.instagram;
+      }
+      if (provedores.has('linkedin_oidc') || provedores.has('linkedin')) {
+        if (!(conexoes.linkedin?.origem === 'oauth' && conexoes.linkedin.confirmado)) paraSalvar.linkedin = conexoes.linkedin;
       }
       setConexoes(paraSalvar);
       manterEstadoRede(CHAVES.conexoes, paraSalvar);
@@ -2792,9 +2795,9 @@ function App() {
   const navegarRedeAcao = useCallback(
     (rede: ChaveRede) => {
       const planeta = redesDoMetaverso(conexoesEfetivas).find((p) => p.chave === rede);
-      if ((rede === 'facebook' || rede === 'instagram') && !planeta?.conectado) {
+      if ((rede === 'facebook' || rede === 'instagram' || rede === 'linkedin') && !planeta?.conectado) {
         const destino = `${window.location.origin}${window.location.pathname}?aba=metaverso`;
-        const erroLogin = entrarComProvedorBanco('facebook', destino);
+        const erroLogin = entrarComProvedorBanco(rede === 'linkedin' ? 'linkedin_oidc' : 'facebook', destino);
         if (erroLogin) {
           setAvisoLoginRede(erroLogin);
           irParaAba('redes');

@@ -213,6 +213,7 @@ export interface Conexoes {
   } | null;
   facebook: ConexaoRede | null;
   instagram: ConexaoRede | null;
+  linkedin: ConexaoRede | null;
   x: ConexaoRede | null;
 }
 

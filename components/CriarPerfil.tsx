@@ -539,7 +539,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
 
         <div className="campo">
           <label>{tipoConta === 'empresarial' ? 'Logo da empresa (opcional)' : 'Foto de perfil (opcional)'}</label>
-          <input ref={inputFoto} type="file" accept="image/*" onChange={(e) => escolherFoto(e.target.files?.[0])} />
+          <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
           {foto && <img src={foto} alt="Pré-visualização da foto" style={{ marginTop: 10, borderRadius: 12, maxHeight: 180 }} />}
         </div>
         <button type="button" className="btn grande" onClick={salvar}>

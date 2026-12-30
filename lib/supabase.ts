@@ -156,7 +156,7 @@ export async function espelharERetornar(
 }
 
 // ---------- espelho por entidade (payloads no formato das 11 tabelas) ----------
-// As 11 tabelas do paralelo-banco.sql. Os inserts omitem o id (o banco
+// As 11 tabelas do sql/paralelo-banco.sql. Os inserts omitem o id (o banco
 // gera o uuid) e nunca mandam foto nem número completo. O id do perfil
 // remoto, quando existir, vai como author_id/user_id.
 // HONESTO: a escrita usa a sessão autenticada (o SQL v2 tirou o anon);

@@ -12,8 +12,7 @@
 #   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 #   CONVITE_SECRET — segredo SÓ do servidor para assinar os links de
 #     convite (HMAC). Gere com: openssl rand -hex 32 — e cole o valor
-#     no Render. Sem ele, os links nascem simples (cv1, sem assinatura)
-#     e a validação assinada responde 'nao-configurado'.
+#     no Render. Sem ele, nenhum convite assinado é criado/validado.
 
 services:
   - type: web

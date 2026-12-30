@@ -296,7 +296,7 @@ export default function Admin(props: Props) {
           </div>
           <div className="divisor">ou entre como administrador com a sua conta</div>
           <p className="card-sub">
-            Google, Facebook, Instagram (Meta), X ou link no e-mail: depois de autorizar, você volta
+            Google, Facebook, Instagram (Meta), LinkedIn, X ou link no e-mail: depois de autorizar, você volta
             para cá e o ParaLelo confere se esse usuário é o administrador. Conta nova sem ser
             administrador confirmado não abre o Admin.
           </p>
@@ -304,6 +304,7 @@ export default function Admin(props: Props) {
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('google'); if (e) setErro(e); }}>Google</button>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}><IconeRede rede="facebook" /> Facebook</button>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}><IconeRede rede="instagram" /> Instagram (Meta)</button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('linkedin_oidc'); if (e) setErro(e); }}><IconeRede rede="linkedin" /> LinkedIn</button>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('twitter'); if (e) setErro(e); }}><IconeRede rede="x" /> X</button>
             <button
               type="button"

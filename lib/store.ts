@@ -225,51 +225,30 @@ export function apagarTodosOsDados(): void {
   }
 }
 
-// ---------- seed (dados reais existentes; nada inventado) ----------
+// ---------- estados iniciais vazios (sem dado forçado) ----------
+// Nenhum nome, @, bio, cidade, comunidade, telefone ou post nasce
+// preenchido: identidade e rede só vêm do cadastro/banco real.
 export function perfilPadrao(): Perfil {
   return {
-    nome: 'Leandro',
-    usuario: '@leandro',
-    bio: 'Primeiro post do ParaLelo',
-    cidade: 'São José dos Pinhais',
+    nome: '',
+    usuario: '',
+    bio: '',
+    cidade: '',
     interesses: [],
     feedAmigosAtivo: true,
   };
 }
 
-export function postsPadrao(): Post[] {
-  return [
-    {
-      id: 'seed-teate',
-      texto: 'Teate',
-      cor: 'verde',
-      comunidade: 'São José dos Pinhais',
-      autor: 'Leandro',
-      criadoEm: Date.now() - 24 * 60 * 60 * 1000,
-      reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
-      minhaReacao: null,
-      salvo: false,
-      comentarios: [],
-    },
-  ];
-}
-
 export function membershipsPadrao(): string[] {
-  return [
-    'São José dos Pinhais',
-    'Acessibilidade para Todos',
-    'Tecnologia & IA',
-    'Empreender no Bairro',
-    'Música & Cultura',
-    'Esporte & Saúde',
-  ];
+  return [];
 }
 
 export function conexoesPadrao(): Conexoes {
   return {
-    whatsapp: { numeroMascarado: '(41) 98486-**13', confirmado: false },
+    whatsapp: null,
     facebook: null,
     instagram: null,
+    linkedin: null,
     x: null,
   };
 }
@@ -315,8 +294,11 @@ export function validarPost(input: {
 
 export function validarServicoLink(input: { nome: string; url: string }): string | null {
   if (!input.nome.trim()) return 'Dê um nome para o link.';
-  if (!/^https:\/\//i.test(input.url.trim())) {
-    return 'O endereço precisa começar com https://';
+  try {
+    const url = new URL(input.url.trim());
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) throw new Error('url');
+  } catch {
+    return 'O endereço precisa ser um link https:// válido.';
   }
   return null;
 }
@@ -356,7 +338,9 @@ export function videoCabeNoArmazenamento(videoDataUrl: string): boolean {
 // Valida um vídeo (data URL) antes de guardar: vazio ou grande demais.
 export function validarVideo(videoDataUrl: string | undefined): string | null {
   if (!videoDataUrl) return null;
-  if (!videoDataUrl.startsWith('data:video/')) return 'Esse arquivo não é um vídeo.';
+  if (!/^data:video\/(mp4|webm|ogg|quicktime);base64,[A-Za-z0-9+/=\s]+$/.test(videoDataUrl)) {
+    return 'Esse arquivo não é um vídeo válido (use MP4, WEBM, OGG ou MOV).';
+  }
   if (!videoCabeNoArmazenamento(videoDataUrl)) {
     return 'Vídeo muito grande para guardar no aparelho. Grave um vídeo mais curto e tente de novo.';
   }
@@ -529,8 +513,11 @@ export function adicionarLinkExterno(
   links: LinkExterno[],
   input: { rede: RedeExterna; url: string; nota?: string },
 ): LinkExterno[] {
-  if (!/^https:\/\//i.test(input.url.trim())) {
-    throw new Error('O endereço precisa começar com https://');
+  try {
+    const url = new URL(input.url.trim());
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) throw new Error('url');
+  } catch {
+    throw new Error('O endereço precisa ser um link https:// válido.');
   }
   const link: LinkExterno = {
     id: novoId(),
@@ -1876,7 +1863,7 @@ export const TAMANHO_MAX_LAUDO_BYTES = 4_000_000;
 export function validarLaudo(input: { nome: string; tipo: string; tamanhoBytes: number }): string | null {
   if (!input.nome.trim()) return 'Escolha o arquivo do laudo.';
   const ehPdf = input.tipo === 'application/pdf';
-  const ehImagem = input.tipo.startsWith('image/');
+  const ehImagem = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(input.tipo);
   if (!ehPdf && !ehImagem) return 'O laudo precisa ser um PDF ou uma imagem (foto do laudo).';
   if (input.tamanhoBytes > TAMANHO_MAX_LAUDO_BYTES) {
     return 'Arquivo do laudo muito grande para guardar no aparelho. Use um arquivo menor e tente de novo.';

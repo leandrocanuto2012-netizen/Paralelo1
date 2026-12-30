@@ -230,7 +230,7 @@ export default function ParaLook({ config }: Props) {
                   <input
                     ref={inputArquivoRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     style={{ display: 'none' }}
                     onChange={(e) => escolherArquivo(e.target.files?.[0])}
                   />

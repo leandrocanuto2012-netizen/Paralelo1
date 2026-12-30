@@ -46,10 +46,10 @@ export default function PoliticaPrivacidade() {
                 foto de perfil e senha (guardada de forma protegida, nunca em texto puro).
               </li>
               <li>
-                <strong>Login com Google ou Facebook:</strong> quando você escolhe entrar com uma
-                dessas contas, recebemos apenas nome, e-mail e foto de perfil que a entrada
-                compartilha com a sua autorização. Não recebemos sua senha do Google ou do
-                Facebook, nem acessamos suas publicações, amigos ou mensagens nessas plataformas.
+                <strong>Login com Google, Facebook, Instagram via Meta, LinkedIn ou X:</strong> quando você escolhe entrar com uma
+                dessas contas, recebemos apenas os dados básicos que a entrada compartilha com a sua
+                autorização, como nome, e-mail e foto. Não recebemos sua senha dessas plataformas, nem
+                acessamos suas publicações, amigos ou mensagens nelas.
               </li>
               <li>
                 <strong>Conteúdo que você publica:</strong> textos, fotos (sempre com descrição
@@ -84,7 +84,7 @@ export default function PoliticaPrivacidade() {
           <section aria-labelledby="privacidade-uso">
             <h2 id="privacidade-uso">2. Para que usamos</h2>
             <ul>
-              <li>Criar e manter sua conta e permitir o login (inclusive com Google ou Facebook).</li>
+              <li>Criar e manter sua conta e permitir o login (inclusive com provedor oficial autorizado por você).</li>
               <li>
                 Fazer a rede funcionar: feed, Momentos, fóruns, comunidades, Direct, busca de
                 amigos e de áreas (farmácias, clínicas, médicos, mentores) apenas entre cadastros
@@ -107,7 +107,7 @@ export default function PoliticaPrivacidade() {
             <p>
               Apenas com os fornecedores necessários para operar o serviço, que tratam os dados em
               nosso nome: serviços necessários para operar a rede (
-              nuvem). Quando você escolhe entrar com Google ou Facebook, abrir o WhatsApp ou usar
+              nuvem). Quando você escolhe entrar com um provedor oficial, abrir o WhatsApp ou usar
               um recurso externo de acessibilidade, esse serviço recebe apenas os dados necessários
               para aquela ação que você pediu. Nenhum dado é vendido ou cedido para marketing.
               Dados só são fornecidos a autoridades quando houver obrigação legal.
@@ -118,7 +118,7 @@ export default function PoliticaPrivacidade() {
             <h2 id="privacidade-prazo">4. Por quanto tempo guardamos</h2>
             <p>
               Mantemos seus dados enquanto sua conta existir. Você pode apagar os dados guardados
-              neste aparelho em Perfil, na opção &ldquo;Apagar todos os meus dados&rdquo;, e pode
+              neste aparelho em Perfil, na opção &ldquo;Apagar dados deste aparelho&rdquo;, e pode
               pedir a exclusão da conta e dos dados pessoais do ParaLelo pelo e-mail de contato
               abaixo. Ao excluir a conta, apagamos ou anonimizamos seus dados pessoais, exceto o
               que a lei obrigar a guardar por prazo determinado (por exemplo, registros de acesso).

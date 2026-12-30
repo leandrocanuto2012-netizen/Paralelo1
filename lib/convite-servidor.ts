@@ -8,7 +8,7 @@
 //    cv1 forjado era aceito ao vivo): devolve 'forjado' (ou 'expirado').
 //    Quem tem link cv1 precisa pedir um convite novo assinado.
 //  - Revogação de verdade: a tabela convites_revogados no Supabase
-//    (paralelo-convites.sql). Um link revogado é recusado na validação
+//    (sql/paralelo-convites.sql). Um link revogado é recusado na validação
 //    em qualquer aparelho — não só na lista local de quem criou.
 //  - Aceite registrado: a tabela aceites_convite guarda quem entrou com
 //    cada link, para o carimbo chegar ao passaporte do convidador.

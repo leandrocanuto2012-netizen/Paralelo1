@@ -23,7 +23,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (!convidadorNome) {
+  if (!convidadorNome || convidadorNome.length > 120) {
     return Response.json({ ok: false, erro: 'Não consegui identificar quem está convidando.' }, { status: 400 });
   }
   const supabase = supabasePublicoDeEnv(process.env);

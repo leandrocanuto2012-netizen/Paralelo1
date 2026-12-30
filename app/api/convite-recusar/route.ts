@@ -11,7 +11,7 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, erro: 'Pedido inválido.' }, { status: 400 });
   }
   const token = (corpo.token || '').trim();
-  if (!token) return Response.json({ ok: false, erro: 'Falta o link do convite.' }, { status: 400 });
+  if (!token || token.length > 4096) return Response.json({ ok: false, erro: 'Falta o link do convite.' }, { status: 400 });
   const supabase = supabasePublicoDeEnv(process.env);
   if (!supabase) {
     return Response.json({ ok: false, erro: 'nao-configurado', mensagem: 'Não foi possível concluir agora. Tente novamente.' }, { status: 501 });

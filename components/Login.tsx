@@ -287,7 +287,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         <div className="divisor">ou entre com a sua conta</div>
 
         <div className="whats-box">
-          <h3>Entrar com Google, Facebook, Instagram ou X</h3>
+          <h3>Entrar com Google, Facebook, Instagram, LinkedIn ou X</h3>
           <p style={{ color: 'var(--muted)', marginBottom: 12 }}>
             Login de verdade pelo ParaLelo do ParaLelo. Instagram entra pela conta Meta/Facebook.
             Depois de autorizar, você volta para cá já dentro.
@@ -301,6 +301,9 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             </button>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('facebook'); if (e) setErro(e); }}>
               <IconeRede rede="instagram" /> Instagram (Meta)
+            </button>
+            <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('linkedin_oidc'); if (e) setErro(e); }}>
+              <IconeRede rede="linkedin" /> LinkedIn
             </button>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('twitter'); if (e) setErro(e); }}>
               <IconeRede rede="x" /> X

@@ -1296,14 +1296,14 @@ export async function registrarAcessoBanco(usuario: string, acao: string): Promi
 }
 
 // ---------- Login social + link por e-mail (banco real) ----------
-// Google, Facebook e X sãa entradaes do Supabase Auth; Instagram
+// Google, Facebook, LinkedIn (OIDC) e X são entradas do Supabase Auth; Instagram
 // entra pela conta Meta/Facebook (o Supabase não tem provedor
 // Instagram separado — declarado na tela, sem fingir). Cada provedor
 // precisa estar ligado no painel do Supabase (Authentication →
 // Providers) com as chaves do Leandro fora do chat; desligado, o
 // banco devolve o erro na volta e nada é fingido. O link por e-mail
 // (magic link) usa o e-mail já configurado no Supabase.
-export type ProvedorBanco = 'google' | 'facebook' | 'twitter';
+export type ProvedorBanco = 'google' | 'facebook' | 'linkedin_oidc' | 'twitter';
 
 export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string): string | null {
   const cfg = base();
@@ -1555,7 +1555,7 @@ export async function resolverVoltaLoginBanco(
 }
 
 // Confirmação de WhatsApp gravada NO BANCO (tabela
-// whatsapp_confirmacoes, SQL em paralelo-convites.sql). Só é chamada
+// whatsapp_confirmacoes, SQL em sql/paralelo-convites.sql). Só é chamada
 // depois que o ParaLelo conferiu o código; se a gravação falhar
 // (tabela ainda não criada, sem sessão), devolve false e a tela NÃO
 // marca confirmado — regra do Leandro: sem banco, não valida feito.
@@ -1582,7 +1582,7 @@ export async function gravarConfirmacaoWhatsAppBanco(numeroMascarado: string): P
 
 // ---------- Direct (mensagens diretas no ParaLelo) ----------
 // Tabelas direct_conversas/direct_mensagens/direct_bloqueios do
-// paralelo-direct.sql. Sem sessão da conta ou sem SQL rodado, as
+// sql/paralelo-direct.sql. Sem sessão da conta ou sem SQL rodado, as
 // funções devolvem vazio/null/false e a tela avisa — nada fingido.
 import type { CategoriaErroDirect, ClienteDirect, DiagnosticoDirect, MensagemDirect, PessoaDirect } from './direct';
 
@@ -2087,7 +2087,7 @@ export async function buscarEmpresasBanco(
 }
 
 // Mentores: só quem se declarou mentor no próprio perfil, gravado no
-// banco (colunas mentor/mentor_area do paralelo-buscas-areas.sql).
+// banco (colunas mentor/mentor_area do sql/paralelo-buscas-areas.sql).
 // Sem declaração, ninguém é listado como mentor.
 export interface MentorBusca {
   id: string;
@@ -2226,7 +2226,7 @@ export async function entrarForumBanco(comunidadeId: string): Promise<{ ok: bool
 }
 
 // ---------- Mural de avisos dos Fóruns (ordem do Leandro) ----------
-// Tabela forum_mural (paralelo-buscas-areas.sql): publicar grava no
+// Tabela forum_mural (sql/paralelo-buscas-areas.sql): publicar grava no
 // banco e só aparece como publicado depois da confirmação; listar só
 // publicação real com autor real; apagar só dono ou admin (RLS).
 export interface PublicacaoMural {
@@ -2413,7 +2413,7 @@ export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok:
 // ---------- Saúde completa: Médico / Farmácia / Clínica de Terapias
 // (30/12/2026) ----------
 // Tabelas saude_vinculos, saude_agendamentos e saude_receitas do
-// paralelo-saude-completo.sql (pendente Leandro rodar no Supabase do
+// sql/paralelo-saude-completo.sql (pendente Leandro rodar no Supabase do
 // ParaLelo). Sem SQL rodado, toda função avisa honestamente que falta
 // rodar — nunca finge gravado. RLS: só participantes (e Admin onde
 // cabe moderação); receita só médico+paciente+farmácia autorizada.

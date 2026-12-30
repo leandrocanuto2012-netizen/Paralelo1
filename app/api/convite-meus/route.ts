@@ -12,7 +12,9 @@ export async function POST(req: Request) {
   } catch {
     return Response.json({ ok: false, erro: 'Pedido inválido.' }, { status: 400 });
   }
-  const hashes = Array.isArray(corpo.hashes) ? corpo.hashes.filter((h): h is string => typeof h === 'string') : [];
+  const hashes = Array.isArray(corpo.hashes)
+    ? corpo.hashes.filter((h): h is string => typeof h === 'string' && /^[a-f0-9]{64}$/i.test(h)).slice(0, 100)
+    : [];
   const supabase = supabasePublicoDeEnv(process.env);
   if (!supabase) {
     if (hashes.length === 0) return Response.json({ ok: true, aceites: [], estados: [], limite: null });

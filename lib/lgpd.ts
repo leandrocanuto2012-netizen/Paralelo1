@@ -51,9 +51,10 @@ export const TERMO_LGPD_SECOES: { titulo: string; texto: string }[] = [
   {
     titulo: 'Onde os dados ficam',
     texto:
-      'Não foi possível concluir agora. Tente novamente.' +
-      'uma cópia simples também vai para lá, só para espelhar: as fotos nunca saem do aparelho e o número ' +
-      'Não foi possível concluir agora. Tente novamente.',
+      'Os dados da conta e da rede ficam no banco do ParaLelo, com acesso por login e regras de ' +
+      'permissão. No aparelho ficam só preferências e dados permitidos; perfil, post, Direct, contato, ' +
+      'receita e documento não viram verdade em armazenamento local. Se o banco não confirmar, o app ' +
+      'não diz que salvou.',
   },
   {
     titulo: 'Nada é vendido a terceiros',
@@ -64,9 +65,9 @@ export const TERMO_LGPD_SECOES: { titulo: string; texto: string }[] = [
   {
     titulo: 'Você pode pedir a exclusão dos dados',
     texto:
-      'Você pode apagar todos os seus dados quando quiser, direto no app: vá em Perfil, no final da página, ' +
-      'e toque em "Apagar todos os meus dados". Isso apaga perfil, posts, momentos, tópicos, links e a conta ' +
-      'deste aparelho na hora. Você também pode pedir a exclusão falando com o responsável pelo contato abaixo.',
+      'Em Perfil, "Apagar dados deste aparelho" apaga só o que está guardado neste aparelho; isso não ' +
+      'apaga sua conta nem seus dados no ParaLelo. Para pedir exclusão da conta e dos dados, fale com o ' +
+      'responsável pelo contato abaixo ou pelo e-mail da Política de Privacidade.',
   },
   {
     titulo: 'Responsável e contato',
