@@ -120,6 +120,7 @@ export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
 // e a tela declara isso. Salvo à mão continua NÃO conectado; sem
 // provedor na sessão, nada é inventado.
 export interface SessaoRedesBanco {
+  usuarioId?: string | null;
   provedores?: string[] | null;
   nome?: string | null;
   email?: string | null;

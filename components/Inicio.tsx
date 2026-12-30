@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { Acessibilidade, AlvoDenuncia, CorPost, DescricaoAcessibilidade, Momento, MotivoDenuncia, Perfil, Post, Reacao } from '../lib/types';
+import type { Acessibilidade, AlvoDenuncia, CorPost, DescricaoAcessibilidade, Momento, MotivoDenuncia, Perfil, Post, Reacao, VisibilidadePost } from '../lib/types';
 import { COMUNIDADES, CORES_POST } from '../lib/types';
 import ParaVivo from './ParaVivo';
 import MinhaAcessibilidade from './MinhaAcessibilidade';
@@ -14,7 +14,7 @@ interface Props {
   posts: Post[];
   momentos: Momento[];
   config: Acessibilidade;
-  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }) => string | null;
+  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; visibilidade: VisibilidadePost }) => string | null;
   onCriarMomento: (input: { texto?: string; foto?: string; fotoDescricao?: string }) => string | null;
   onReagir: (postId: string, reacao: Reacao) => void;
   onComentar: (postId: string, texto: string) => void;
@@ -25,6 +25,8 @@ interface Props {
   filtroFeed: FiltroFeed;
   onMudarFiltroFeed: (f: FiltroFeed) => void;
   amigos: Amigo[];
+  meuAutorId?: string | null;
+  bloqueadosNomes?: string[];
   onAlternarFeedAmigos: () => void;
   // Publicar o vídeo gravado no ParaVivo (vai para Momentos).
   onPublicarParaVivo: (video: string, duracaoSegundos: number) => string | null;
@@ -59,6 +61,8 @@ export default function Inicio({
   filtroFeed,
   onMudarFiltroFeed,
   amigos,
+  meuAutorId,
+  bloqueadosNomes,
   onAlternarFeedAmigos,
   onPublicarParaVivo,
   verificado = false,
@@ -68,6 +72,7 @@ export default function Inicio({
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState<CorPost>('verde');
   const [comunidade, setComunidade] = useState<string>('');
+  const [visibilidade, setVisibilidade] = useState<VisibilidadePost>('publico');
   const [foto, setFoto] = useState<string | undefined>();
   const [fotoDescricao, setFotoDescricao] = useState('');
   const [videoPost, setVideoPost] = useState<string | undefined>();
@@ -89,7 +94,7 @@ export default function Inicio({
   // Primeiro o filtro do feed (Todos / Só amigos / Assuntos de interesse),
   // depois o filtro por comunidade, se escolhido.
   const interesses = Array.isArray(perfil.interesses) ? perfil.interesses : [];
-  const postsDoFiltro = filtrarPosts(posts, filtroFeed, amigos, interesses, perfil.feedAmigosAtivo !== false);
+  const postsDoFiltro = filtrarPosts(posts, filtroFeed, amigos, interesses, perfil.feedAmigosAtivo !== false, { meuAutorId, bloqueadosNomes });
   const filtrados = filtro === 'Tudo' ? postsDoFiltro : postsDoFiltro.filter((p) => p.comunidade === filtro);
 
   const escolherFoto = async (arquivo: File | undefined, onde: 'post' | 'momento') => {
@@ -137,6 +142,10 @@ export default function Inicio({
   };
 
   const publicar = () => {
+    if (visibilidade === 'comunidade' && !comunidade) {
+      setErro('Escolha a comunidade para publicar só nela.');
+      return;
+    }
     const msg = onCriarPost({
       texto,
       cor,
@@ -144,6 +153,7 @@ export default function Inicio({
       foto,
       fotoDescricao: foto ? fotoDescricao : undefined,
       video: videoPost,
+      visibilidade,
     });
     if (msg) {
       setErro(msg);
@@ -156,6 +166,7 @@ export default function Inicio({
     setVideoPost(undefined);
     setMostrarGravadorPost(false);
     setComunidade('');
+    setVisibilidade('publico');
     void falar('Post publicado!', config);
   };
 
@@ -334,6 +345,12 @@ export default function Inicio({
               <option key={c.nome} value={c.nome}>{c.nome}</option>
             ))}
           </select>
+          <select className="select-comunidade" value={visibilidade} onChange={(e) => setVisibilidade(e.target.value as VisibilidadePost)} aria-label="Quem pode ver o post">
+            <option value="publico">Público — todos no feed</option>
+            <option value="amigos">Só amigos</option>
+            <option value="comunidade">Só a comunidade escolhida</option>
+            <option value="so-eu">Só eu</option>
+          </select>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn" onClick={publicar}>Publicar</button>
         </div>
@@ -411,8 +428,8 @@ export default function Inicio({
               </>
             ) : (
               <>
-                <p><strong>Nenhum post por aqui ainda.</strong></p>
-                <p>Escreva o primeiro post no compositor acima.</p>
+                <p><strong>Nenhum post público por aqui ainda.</strong></p>
+                <p>Quando alguém visível no ParaLelo publicar, aparece aqui — amigos primeiro. Você também pode escrever o primeiro post acima.</p>
               </>
             )}
           </div>

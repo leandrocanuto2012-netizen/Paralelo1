@@ -3,7 +3,7 @@
 // IndexedDB/cache do navegador. Tentativa sobe erro explícito,
 // registra diagnóstico só para Admin e avisa simples a pessoa.
 // Permitido: preferência acessibilidade/aparelho não sensível e
-// token de sessão/convite/OAuth na sessão da aba.
+// access token na sessão da aba e refresh token rotativo no aparelho.
 
 export const EVENTO_STORAGE_REDE_PROIBIDO = 'paralelo-storage-rede-proibido';
 export const MENSAGEM_STORAGE_REDE_USUARIO =
@@ -30,6 +30,7 @@ export const CHAVES_PREFERENCIA_PERMITIDAS = new Set<string>([
 
 export const CHAVES_TOKEN_SESSAO_PERMITIDAS = new Set<string>([
   'paralelo-banco-sessao-v1',
+  'paralelo-banco-refresh-v1',
   'paralelo-convite-pendente',
   'paralelo-oauth-estado',
   'paralelo-oauth-rede',
@@ -71,6 +72,9 @@ export class ErroStorageRedeProibido extends Error {
 
 export function chaveStoragePermitida(chave: string, destino = 'localStorage'): boolean {
   if (CHAVES_PREFERENCIA_PERMITIDAS.has(chave)) return destino === 'localStorage' || destino === 'sessionStorage';
+  // Refresh token rotativo pode ficar no aparelho para reabrir dentro;
+  // access token completo continua só na sessão da aba.
+  if (chave === 'paralelo-banco-refresh-v1') return destino === 'localStorage';
   if (CHAVES_TOKEN_SESSAO_PERMITIDAS.has(chave)) return destino === 'sessionStorage';
   return false;
 }

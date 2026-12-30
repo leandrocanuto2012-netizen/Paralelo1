@@ -117,7 +117,6 @@ import {
   novosMarcos,
   perfilPadrao,
   pontuacaoConvidador,
-  postsPadrao,
   privacidadePadrao,
   recusarConviteAmizade,
   registrarAcesso,
@@ -194,6 +193,7 @@ import {
   resolverVoltaLoginBanco,
   sairBanco,
   sessaoBancoValida,
+  temSessaoBancoParaRestaurar,
   sincronizarPerfilBanco,
   sincronizarPerfilBancoConfirmado,
   buscarPerfilBanco,
@@ -448,6 +448,10 @@ function App() {
   // Abertura do app: depois de entrar, abre direto no Metaverso.
   const [aba, setAba] = useState<Aba>(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : ABA_ABERTURA);
   const [hidratado, setHidratado] = useState(false);
+  // F5/reabrir: enquanto a sessão do banco está sendo conferida, a
+  // tela inicial NÃO decide login/cadastro por estado local apagado.
+  const [restaurandoSessao, setRestaurandoSessao] = useState(true);
+  const [falhaRestauracao, setFalhaRestauracao] = useState<string | null>(null);
   // Para onde voltar depois da tela de permissões (quem já usa o app
   // vê a configuração uma vez na abertura e segue para onde iria).
   const [voltarAposPermissoes, setVoltarAposPermissoes] = useState<Tela | null>(null);
@@ -458,7 +462,7 @@ function App() {
   const [cadastroEmpresarial, setCadastroEmpresarial] = useState(false);
   const [perfilCadastroInicial, setPerfilCadastroInicial] = useState<Perfil | null>(null);
   const [tentativaVoltaLogin, setTentativaVoltaLogin] = useState(0);
-  const [posts, setPosts] = useState<Post[]>(postsPadrao());
+  const [posts, setPosts] = useState<Post[]>([]);
   const [momentos, setMomentos] = useState<Momento[]>([]);
   const [memberships, setMemberships] = useState<string[]>(membershipsPadrao());
   const [grupos, setGrupos] = useState<GrupoParaLelo[]>([]);
@@ -584,17 +588,9 @@ function App() {
         feedAmigosAtivo: p.feedAmigosAtivo !== false,
       });
     }
-    // Post antigo pode não ter reações/comentários/texto: completa.
-    setPosts(
-      lerJson<Post[]>(CHAVES.posts, postsPadrao()).map((post) => ({
-        ...post,
-        texto: post.texto || '',
-        reacoes: post.reacoes || { Amei: 0, Curti: 0, 'Boa ideia': 0 },
-        minhaReacao: post.minhaReacao ?? null,
-        salvo: Boolean(post.salvo),
-        comentarios: Array.isArray(post.comentarios) ? post.comentarios : [],
-      })),
-    );
+    // Feed é banco-real: seed/post local antigo não entra como se
+    // fosse post existente da rede. Posts chegam de buscarPostsBanco.
+    setPosts([]);
     setMomentos(lerJson<Momento[]>(CHAVES.momentos, []));
     setMemberships(lerJson<string[]>(CHAVES.memberships, membershipsPadrao()));
     // Grupo guardado em versão antiga pode vir sem membros/publicações/
@@ -761,7 +757,7 @@ function App() {
 
   // Decide a tela inicial a partir do estado guardado (só depois de hidratar).
   useEffect(() => {
-    if (!hidratado || telaParam) return;
+    if (!hidratado || telaParam || restaurandoSessao || falhaRestauracao) return;
     const sessao = lerJson<string | null>(CHAVES.sessao, null);
     const viuBoasVindas = lerJson<string | null>(CHAVES.boasVindasVista, null);
     if (!viuBoasVindas) {
@@ -781,7 +777,7 @@ function App() {
       return;
     }
     setTela(destino);
-  }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada]);
+  }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada, restaurandoSessao, falhaRestauracao]);
 
   // Aplica as preferências de acessibilidade no documento.
   // Sem autorização para gravar, nada é persistido (só aplicado na tela).
@@ -806,14 +802,14 @@ function App() {
   // com o local, sem duplicar. É isto que faz post de outro aparelho
   // aparecer aqui. Sem banco/sem posts remotos, nada muda.
   useEffect(() => {
-    if (!hidratado) return;
+    if (!hidratado || restaurandoSessao) return;
     void buscarPostsBanco()
       .then((remotos) => {
         if (!remotos.length) return;
         setPosts((locais) => mesclarPostsBanco(locais, remotos));
       })
       .catch(() => undefined);
-  }, [hidratado, tela, adminAutenticado]);
+  }, [hidratado, tela, adminAutenticado, restaurandoSessao, falhaRestauracao]);
 
   // Persistir aqui é só preferência do aparelho. Chave da rede é
   // no-op silencioso (verdade é o banco); preferência sem espaço
@@ -1231,6 +1227,9 @@ function App() {
         manterEstadoRede(CHAVES.conexoes, c);
       }
       setAdminAutenticado(false);
+      setSessaoRedesBanco(null);
+      void sairBanco().catch(() => undefined);
+      try { localStorage.removeItem('paralelo-ultima-aba'); sessionStorage.removeItem('paralelo-ultima-aba'); } catch { /* ok */ }
       persistir(CHAVES.sessao, 'fora');
       manterEstadoRede(CHAVES.usuarioLogado, null);
       setTela('login');
@@ -1261,7 +1260,7 @@ function App() {
   }, [perfil.nome]);
 
   const criarPostAcao = useCallback(
-    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }): string | null => {
+    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; visibilidade: Post['visibilidade'] }): string | null => {
       if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const temMidia = Boolean(input.foto || input.video);
@@ -1270,7 +1269,7 @@ function App() {
           : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('post', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
-        const novos = criarPost(posts, { ...input, autor: perfil.nome, moderacao });
+        const novos = criarPost(posts, { ...input, autor: perfil.nome, autorId: sessaoRedesBanco?.usuarioId || undefined, moderacao });
         setPosts(novos);
         const post = novos[0];
         if (moderacao) {
@@ -1313,7 +1312,7 @@ function App() {
         return e instanceof Error ? e.message : 'Não consegui publicar.';
       }
     },
-    [posts, perfil, persistir, espelhar, alertarPerseguicao, registrarMidia],
+    [posts, perfil, persistir, espelhar, alertarPerseguicao, registrarMidia, sessaoRedesBanco, gateBanco, gateMensagem, adminAutenticado],
   );
 
   const criarMomentoAcao = useCallback(
@@ -2168,16 +2167,17 @@ function App() {
     setAba(nova);
     // Recarregar a página volta para esta aba (sessionStorage: só nesta
     // sessão do navegador; abertura nova continua no Metaverso).
-    try { sessionStorage.setItem('paralelo-ultima-aba', nova); } catch { /* sem storage, segue */ }
+    try { localStorage.setItem('paralelo-ultima-aba', nova); sessionStorage.setItem('paralelo-ultima-aba', nova); } catch { /* sem storage, segue */ }
     const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({ top: 0, behavior: reduzMovimento ? 'auto' : 'smooth' });
   }, []);
 
-  // Recarregou a página já dentro do app: volta à última aba da sessão.
+  // F5/reabrir já dentro do app: volta à última aba. Admin só volta
+  // depois que o banco valida o administrador (efeito da volta).
   useEffect(() => {
     if (abaParam) return;
     try {
-      const salva = sessionStorage.getItem('paralelo-ultima-aba') as Aba | null;
+      const salva = (localStorage.getItem('paralelo-ultima-aba') || sessionStorage.getItem('paralelo-ultima-aba')) as Aba | null;
       if (salva && ABAS_VALIDAS.has(salva) && salva !== 'admin') setAba(salva);
     } catch { /* sem storage, abre no Metaverso */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2566,7 +2566,7 @@ function App() {
         if (!vivo) return;
         setSessaoRedesBanco(
           sessao
-            ? { provedores: sessao.provedores || [], nome: sessao.nomeProvedor || '', email: sessao.email }
+            ? { usuarioId: sessao.usuarioId, provedores: sessao.provedores || [], nome: sessao.nomeProvedor || '', email: sessao.email }
             : null,
         );
       })
@@ -2582,13 +2582,21 @@ function App() {
   // do Leandro com Google, 29/12 noite). Agora nenhum caminho é
   // silencioso — ver lib/volta-login.ts.
   useEffect(() => {
-    if (!hidratado || adminAutenticado || voltaLoginProcessada.current) return;
-    // Com link de convite na URL, espera o veredicto do ParaLelo
-    // antes de decidir: convite válido não pode ser recusado por
-    // pressa da volta social.
-    if (conviteToken && !veredictoServidor) return;
-    voltaLoginProcessada.current = true;
+    if (!hidratado || voltaLoginProcessada.current) return;
+    if (adminAutenticado) { setRestaurandoSessao(false); setFalhaRestauracao(null); return; }
+    // Convite só espera enquanto está conferindo. Se a conferência
+    // falhou, quem já tem sessão/perfil restaura normalmente; conta
+    // nova cai em criar-perfil com tentar de novo, sem travar no login.
+    if (conviteToken && conferenciaConvite === 'verificando') return;
     const volta = capturarSessaoBancoDaUrl();
+    if (!volta.entrou && !volta.erro && !temSessaoBancoParaRestaurar()) {
+      setRestaurandoSessao(false);
+      setFalhaRestauracao(null);
+      return;
+    }
+    voltaLoginProcessada.current = true;
+    setRestaurandoSessao(true);
+    setFalhaRestauracao(null);
     let vivo = true;
     resolverVoltaLoginBanco(volta, {
       perfilLocalExiste: perfilExiste,
@@ -2596,16 +2604,29 @@ function App() {
       empresaLocalBloqueada: empresaBloqueada,
       conviteValido: Boolean(conviteAtivo),
       aceiteRegistrado: veredictoServidor?.estado === 'aceito',
+      conviteNaoConferido: Boolean(conviteToken && conferenciaConvite === 'falha'),
     })
       .then(async (r) => {
         if (!vivo) return;
         // Abertura comum, sem volta social: só administrador
         // reconhecido abre direto (comportamento anterior). Sessão
         // do ParaLelo esquecida no aparelho não abre a rede sozinha.
+        if (r.destino === 'tentar-novamente') {
+          setFalhaRestauracao(r.aviso);
+          setRestaurandoSessao(false);
+          return;
+        }
+        setRestaurandoSessao(false);
+        setFalhaRestauracao(null);
         if (!volta.entrou && !volta.erro && !r.sessao) return;
-        setAvisoLoginRede(r.aviso);
+        // F5/reabrir com sessão válida não repete aviso de entrada.
+        setAvisoLoginRede(volta.entrou || volta.erro || (r.destino !== 'app' && r.destino !== 'admin') ? r.aviso : null);
+        if (r.perfilBanco || r.destino === 'admin') {
+          try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
+        }
         if (r.sessao && !r.limparSessao) {
           setSessaoRedesBanco({
+            usuarioId: r.sessao.usuarioId,
             provedores: r.sessao.provedores || [],
             nome: r.sessao.nomeProvedor || '',
             email: r.sessao.email,
@@ -2625,6 +2646,8 @@ function App() {
             nome: pb.nome || perfil.nome,
             usuario: pb.usuario || perfil.usuario,
             email: pb.email,
+            bio: pb.bio || perfil.bio,
+            foto: pb.foto || perfil.foto,
             tipoConta: pb.tipoConta,
             visivelNaRede: reconciliarVisivelNaRede(perfil.visivelNaRede, pb.visivelNaRede),
             empresa: pb.empresa || perfil.empresa,
@@ -2635,12 +2658,16 @@ function App() {
           manterEstadoRede(CHAVES.perfil, novo);
           return novo;
         };
+        const abaSalva = (() => {
+          try { return (localStorage.getItem('paralelo-ultima-aba') || sessionStorage.getItem('paralelo-ultima-aba')) as Aba | null; }
+          catch { return null; }
+        })();
         if (r.destino === 'admin' && r.sessao) {
           setAdminEmail(r.sessao.email);
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(perfil.usuario || r.sessao.email);
-          setAba(abaParam === 'metaverso' || abaParam === 'redes' ? abaParam : 'admin');
+          setAba(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : abaSalva && ABAS_VALIDAS.has(abaSalva) ? abaSalva : 'admin');
           setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);
           return;
@@ -2670,7 +2697,7 @@ function App() {
           }
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(pb.usuario || r.sessao?.email || perfil.usuario);
-          if (r.destino === 'app') setAba(ABA_ABERTURA);
+          if (r.destino === 'app') setAba(abaParam && ABAS_VALIDAS.has(abaParam) && abaParam !== 'admin' ? abaParam : abaSalva && ABAS_VALIDAS.has(abaSalva) && abaSalva !== 'admin' ? abaSalva : ABA_ABERTURA);
           setTela(r.destino);
           return;
         }
@@ -2711,11 +2738,8 @@ function App() {
       })
       .catch(() => {
         if (vivo) {
-          voltaLoginProcessada.current = false;
-          setAvisoLoginRede(
-            'Não consegui concluir a entrada agora. Toque em Tentar novamente ou troque de conta.',
-          );
-          setTela('login');
+          setFalhaRestauracao('Não foi possível conferir sua entrada agora. Sua conta não foi fechada; toque em Tentar novamente.');
+          setRestaurandoSessao(false);
         }
       });
     return () => { vivo = false; };
@@ -2734,6 +2758,8 @@ function App() {
     persistir,
     iniciarSessao,
     tentativaVoltaLogin,
+    conferenciaConvite,
+    abaParam,
   ]);
 
   // Consentimento dado depois da volta social: conclui a entrada
@@ -3014,6 +3040,8 @@ function App() {
             filtroFeed={filtroFeed}
             onMudarFiltroFeed={mudarFiltroFeedAcao}
             amigos={amigosVisiveis}
+            meuAutorId={sessaoRedesBanco?.usuarioId || null}
+            bloqueadosNomes={bloqueados.map((b) => b.usuario)}
             onAlternarFeedAmigos={alternarFeedAmigosAcao}
             onPublicarParaVivo={publicarParaVivoAcao}
             verificado={verificado}
@@ -3286,6 +3314,42 @@ function App() {
     </div>
   ) : null;
 
+  // F5/reabrir: conferindo sessão do banco. Timeout/rede mostra
+  // tentar novamente aqui, sem cair no login e sem apagar a conta.
+  if ((restaurandoSessao || falhaRestauracao) && tela !== 'app') {
+    return (
+      <>
+        <header className="header">
+          <div className="header-inner">
+            <span className="logo logo-canto"><img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span></span>
+            <span className="header-spacer" />
+            <AcessibilidadeBar config={config} onChange={setConfig} compacto />
+          </div>
+        </header>
+        <div className="tela-centro">
+          <div className="tela-card" role="status" aria-live="polite">
+            <div className="tela-logo">
+              <img className="tela-logo-img" src="/logo-paralelo.svg" alt="Universo ParaLelo — inclusão, mobilidade e acessibilidade" width={1200} height={386} />
+              <h1 className="tela-titulo">{falhaRestauracao ? 'Não consegui conferir sua entrada' : 'Conferindo sua entrada…'}</h1>
+              <p className="tela-sub">{falhaRestauracao || 'Um instante: estamos confirmando sua conta e seu cadastro para você continuar de onde estava.'}</p>
+            </div>
+            {falhaRestauracao && (
+              <>
+                <button type="button" className="btn grande" onClick={() => { voltaLoginProcessada.current = false; setFalhaRestauracao(null); setRestaurandoSessao(true); setTentativaVoltaLogin((n) => n + 1); }}>
+                  Tentar novamente
+                </button>
+                <button type="button" className="btn secundario grande" style={{ marginTop: 12 }} onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setFalhaRestauracao(null); setRestaurandoSessao(false); setTela('login'); }}>
+                  Sair / trocar conta
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
+      </>
+    );
+  }
+
   // ---------- telas de primeiro acesso ----------
   if (tela === 'bemvindo') {
     return (
@@ -3501,7 +3565,7 @@ function App() {
               type="button"
               className="btn secundario grande"
               style={{ marginTop: 12 }}
-              onClick={() => { persistir(CHAVES.sessao, 'fora'); setTela('login'); }}
+              onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); persistir(CHAVES.sessao, 'fora'); setTela('login'); }}
             >
               Sair
             </button>

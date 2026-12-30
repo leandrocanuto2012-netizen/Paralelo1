@@ -50,6 +50,7 @@ import {
   novoId,
 } from './types';
 import { assertStoragePermitido } from './guarda-storage';
+import { ordenarFeedPublico, postEhDeAmigo, type OpcoesFeedPublico } from './feed-publico';
 
 export const CHAVES = {
   perfil: 'paralelo-perfil-v1',
@@ -363,7 +364,7 @@ export function validarVideo(videoDataUrl: string | undefined): string | null {
 }
 export function criarPost(
   posts: Post[],
-  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; video?: string; moderacao?: Post['moderacao'] },
+  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; video?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
 ): Post[] {
   const erro = validarPost(input);
   if (erro) throw new Error(erro);
@@ -377,6 +378,8 @@ export function criarPost(
     cor: input.cor,
     comunidade: input.comunidade,
     autor: input.autor?.trim() || undefined,
+    autorId: input.autorId,
+    visibilidade: input.visibilidade || 'publico',
     foto: input.foto,
     video: input.video,
     fotoDescricao: input.fotoDescricao?.trim(),
@@ -431,23 +434,15 @@ export function excluirPost(posts: Post[], postId: string, meuAutorId?: string |
   return posts.filter((p) => p.id !== postId);
 }
 
-// Junta o feed do ParaLelo com o local sem duplicar o próprio post:
-// casa por bancoId e, para posts antigos ainda sem bancoId gravado,
-// por autor+texto+descrição em janela de 10 minutos. O local fica
-// (reações/salvo deste aparelho); o remoto repetido não entra.
+// Junta o feed do ParaLelo com o estado da tela sem duplicar e sem
+// ressuscitar post apagado em outro aparelho: o banco manda nos posts
+// gravados; local só fica mídia retida aguardando moderação (fora do
+// feed público) e o marcador "salvo" deste aparelho é preservado.
 export function mesclarPostsBanco(locais: Post[], remotos: Post[]): Post[] {
-  const bancoIds = new Set(locais.map((p) => p.bancoId).filter(Boolean));
-  const novos = remotos.filter((r) => {
-    if (r.bancoId && bancoIds.has(r.bancoId)) return false;
-    const repetido = locais.some((l) =>
-      !l.bancoId &&
-      l.texto.trim() === r.texto.trim() &&
-      (l.fotoDescricao || '') === (r.fotoDescricao || '') &&
-      (!l.autor || !r.autor || l.autor === r.autor) &&
-      Math.abs(l.criadoEm - r.criadoEm) < 10 * 60 * 1000);
-    return !repetido;
-  });
-  return novos.length ? [...novos, ...locais] : locais;
+  const salvos = new Set(locais.filter((p) => p.salvo && p.bancoId).map((p) => p.bancoId as string));
+  const doBanco = remotos.map((r) => ({ ...r, salvo: Boolean(r.salvo || (r.bancoId && salvos.has(r.bancoId))) }));
+  const retidosLocais = locais.filter((p) => !p.bancoId && p.moderacao?.status === 'retido');
+  return ordenarFeedPublico([...doBanco, ...retidosLocais]);
 }
 
 export function criarMomento(
@@ -1049,22 +1044,20 @@ export function filtrarPosts(
   amigos: Amigo[],
   interesses: string[],
   feedAmigosAtivo: boolean,
+  opcoes: OpcoesFeedPublico = {},
 ): Post[] {
-  const nomesAmigos = new Set(amigos.map((a) => a.nome.toLowerCase()));
-  const ehDeAmigo = (p: Post) => !!p.autor && nomesAmigos.has(p.autor.toLowerCase());
+  const opcoesComAmigos: OpcoesFeedPublico = { ...opcoes, amigos: opcoes.amigos || amigos };
+  let visiveis = ordenarFeedPublico(posts, opcoesComAmigos);
   if (!feedAmigosAtivo) {
-    const semAmigos = posts.filter((p) => !ehDeAmigo(p));
+    visiveis = visiveis.filter((p) => !postEhDeAmigo(p, opcoesComAmigos));
     if (filtro === 'amigos') return [];
-    if (filtro === 'interesses') {
-      const lista = new Set(interesses);
-      return semAmigos.filter((p) => p.comunidade && lista.has(p.comunidade));
-    }
-    return semAmigos;
   }
-  if (filtro === 'todos') return posts;
-  if (filtro === 'amigos') return posts.filter(ehDeAmigo);
-  const lista = new Set(interesses);
-  return posts.filter((p) => p.comunidade && lista.has(p.comunidade));
+  if (filtro === 'amigos') return visiveis.filter((p) => postEhDeAmigo(p, opcoesComAmigos));
+  if (filtro === 'interesses') {
+    const lista = new Set(interesses);
+    return visiveis.filter((p) => p.comunidade && lista.has(p.comunidade));
+  }
+  return visiveis;
 }
 
 // Marca/desmarca um assunto como interesse da pessoa (fica salvo no perfil).

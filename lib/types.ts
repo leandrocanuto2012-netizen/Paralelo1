@@ -120,8 +120,20 @@ export interface Comentario {
   bancoId?: string;
 }
 
+export type VisibilidadePost = 'publico' | 'amigos' | 'comunidade' | 'so-eu';
+
 export interface Post {
   moderacao?: ModeracaoMidia;
+  // Quem pode ver no feed. Ausente em post antigo/local = público
+  // somente quando ele já era público; post do banco sempre traz o
+  // valor gravado (ou o padrão público dos posts anteriores ao SQL).
+  visibilidade?: VisibilidadePost;
+  autorVisivelNaRede?: boolean | null;
+  autorTipoConta?: 'pessoal' | 'empresarial' | null;
+  autorStatusEmpresa?: 'pendente' | 'aprovada' | 'rejeitada' | null;
+  autorBloqueado?: boolean;
+  ehAmigo?: boolean;
+  comunidadeMembro?: boolean;
   id: string;
   texto: string;
   cor: CorPost;

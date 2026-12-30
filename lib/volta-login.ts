@@ -13,6 +13,7 @@ export type DestinoVoltaLogin =
   | 'app'
   | 'aguardando-validacao'
   | 'criar-perfil'
+  | 'tentar-novamente'
   | 'login';
 
 export interface PerfilBancoVolta {
@@ -32,6 +33,10 @@ export interface EntradaVoltaLogin {
   empresaLocalBloqueada: boolean;
   conviteValido: boolean;
   aceiteRegistrado?: boolean;
+  // F5/reabrir: timeout/rede/erro de leitura não é sessão expirada.
+  erroTransitorio?: boolean;
+  sessaoExpirada?: boolean;
+  conviteNaoConferido?: boolean;
   // Erro ao conferir admin/perfil no ParaLelo (SQL não rodado, RLS,
   // rede). Nunca vira silêncio: entra no aviso quando impede a entrada.
   erroBanco?: string | null;
@@ -68,12 +73,26 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
     return { destino: 'login', aviso: sanitizarErroProvedor(e.erroProvedor), limparSessao: true };
   }
   if (!e.sessaoConfirmada) {
+    if (e.erroTransitorio) {
+      return {
+        destino: 'tentar-novamente',
+        aviso: 'Não foi possível conferir sua entrada agora. Sua conta não foi fechada; toque em Tentar novamente.',
+        limparSessao: false,
+      };
+    }
     return {
       destino: 'login',
-      aviso:
-        'O login voltou da entrada, mas a sessão não foi confirmada no ParaLelo. ' +
-        'Toque no botão de novo ou entre com e-mail e senha.',
+      aviso: e.sessaoExpirada
+        ? 'Sua entrada venceu. Entre de novo para continuar.'
+        : 'O login voltou da entrada, mas a sessão não foi confirmada no ParaLelo. Toque no botão de novo ou entre com e-mail e senha.',
       limparSessao: true,
+    };
+  }
+  if (e.erroTransitorio && !e.ehAdmin && !e.perfilBanco && !e.perfilLocalCompativel) {
+    return {
+      destino: 'tentar-novamente',
+      aviso: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.',
+      limparSessao: false,
     };
   }
   if (e.ehAdmin) {
@@ -120,6 +139,13 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
     return {
       destino: 'criar-perfil',
       aviso: 'Convite válido e conta ParaLelo reconhecida. Complete o seu cadastro para entrar no ParaLelo.',
+      limparSessao: false,
+    };
+  }
+  if (e.conviteNaoConferido) {
+    return {
+      destino: 'criar-perfil',
+      aviso: 'Não consegui conferir seu convite agora. Seu convite não foi recusado; toque em Tentar conferir de novo.',
       limparSessao: false,
     };
   }

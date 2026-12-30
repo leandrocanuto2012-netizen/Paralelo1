@@ -14,6 +14,7 @@ import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, mesc
 import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
+import { ordenarFeedPublico } from './feed-publico';
 
 export interface SessaoBanco {
   accessToken: string;
@@ -55,10 +56,38 @@ function nomeDeUsuario(usuario: Record<string, unknown>): string {
 }
 
 const CHAVE_SESSAO = 'paralelo-banco-sessao-v1';
-// Se o aparelho estiver sem espaço, a sessão vive em memória nesta
-// aba: Direct/banco funcionam agora; F5 pode pedir login de novo,
-// mas quota local nunca bloqueia a rede nem vira erro vermelho.
+const CHAVE_REFRESH = 'paralelo-banco-refresh-v1';
+// Access token fica só na sessão da aba/memória. Para F5 e reabrir o
+// app continuarem dentro, só o refresh token rotativo fica guardado
+// neste aparelho (sem senha e sem access token persistente). Sair ou
+// refresh recusado de verdade apaga os dois. Quota/storage nunca
+// bloqueia a rede nem vira erro vermelho para a pessoa.
 let sessaoMemoria: SessaoBanco | null = null;
+interface RefreshGuardado {
+  refreshToken: string;
+  usuarioId?: string;
+  email?: string;
+  provedores?: string[];
+  nomeProvedor?: string;
+}
+function lerRefreshGuardado(): RefreshGuardado | null {
+  try {
+    const bruto = window.localStorage.getItem(CHAVE_REFRESH);
+    if (!bruto) return null;
+    const r = JSON.parse(bruto) as RefreshGuardado;
+    return r.refreshToken ? r : null;
+  } catch { return null; }
+}
+export function temSessaoBancoParaRestaurar(): boolean {
+  try {
+    if (sessaoMemoria?.accessToken || sessaoMemoria?.refreshToken) return true;
+    if (typeof window === 'undefined') return false;
+    if (window.sessionStorage.getItem(CHAVE_SESSAO)) return true;
+    if (lerRefreshGuardado()) return true;
+    const legado = window.localStorage.getItem(CHAVE_SESSAO);
+    return Boolean(legado);
+  } catch { return Boolean(sessaoMemoria?.accessToken || sessaoMemoria?.refreshToken); }
+}
 
 function base(): { url: string; chave: string } | null {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
@@ -110,7 +139,7 @@ function registrarDiagnosticoBanco(d: DiagnosticoBancoAdmin): DiagnosticoBancoAd
   return d;
 }
 async function registrarDiagnosticoBancoResposta(operacao: string, resp: Response): Promise<string> {
-  const dados = (await resp.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  const dados = (await (resp.clone ? resp.clone() : resp).json().catch(() => null)) as Record<string, unknown> | null;
   const codigo = String(dados?.code || '');
   const texto = [dados?.message, dados?.details, dados?.hint, dados?.msg, dados?.error_description, dados?.error]
     .filter(Boolean).join(' · ');
@@ -157,13 +186,29 @@ async function erroDe(resp: Response): Promise<string> {
 
 export function lerSessaoBanco(): SessaoBanco | null {
   try {
-    // Token só na sessão da aba (sobrevive ao F5, expira ao fechar);
-    // legado em localStorage migra uma vez e é apagado de lá.
     let bruto = window.sessionStorage.getItem(CHAVE_SESSAO);
     if (!bruto) {
+      // Legado antigo guardava a sessão inteira no aparelho: migra só
+      // o refresh para a chave própria e apaga a sessão completa.
       bruto = window.localStorage.getItem(CHAVE_SESSAO);
       if (bruto) {
-        window.sessionStorage.setItem(CHAVE_SESSAO, bruto);
+        try {
+          const legado = JSON.parse(bruto) as SessaoBanco;
+          if (legado.refreshToken) {
+            window.localStorage.setItem(CHAVE_REFRESH, JSON.stringify({
+              refreshToken: legado.refreshToken,
+              usuarioId: legado.usuarioId,
+              email: legado.email,
+              provedores: legado.provedores,
+              nomeProvedor: legado.nomeProvedor,
+            } satisfies RefreshGuardado));
+          }
+          if (legado.accessToken && legado.expiraEm > Date.now()) {
+            window.sessionStorage.setItem(CHAVE_SESSAO, bruto);
+          } else {
+            bruto = null;
+          }
+        } catch { bruto = null; }
         window.localStorage.removeItem(CHAVE_SESSAO);
       }
     }
@@ -183,9 +228,22 @@ function gravarSessaoBanco(s: SessaoBanco | null): boolean {
     if (s) window.sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(s));
     else window.sessionStorage.removeItem(CHAVE_SESSAO);
   } catch {
-    /* sem espaço: sessão segue em memória nesta aba */
+    /* sem espaço: access token segue em memória nesta aba */
   }
-  try { window.localStorage.removeItem(CHAVE_SESSAO); } catch { /* ignora */ }
+  try {
+    if (s?.refreshToken) {
+      window.localStorage.setItem(CHAVE_REFRESH, JSON.stringify({
+        refreshToken: s.refreshToken,
+        usuarioId: s.usuarioId,
+        email: s.email,
+        provedores: s.provedores,
+        nomeProvedor: s.nomeProvedor,
+      } satisfies RefreshGuardado));
+    } else if (!s) {
+      window.localStorage.removeItem(CHAVE_REFRESH);
+    }
+    window.localStorage.removeItem(CHAVE_SESSAO);
+  } catch { /* storage indisponível: sessão da aba/memória segue */ }
   return true;
 }
 
@@ -277,45 +335,76 @@ export async function sairBanco(): Promise<void> {
   }
 }
 
-// Devolve sessão válida, renovando pelo refresh token se venceu.
-export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
+export type EstadoSessaoBanco = 'valida' | 'ausente' | 'expirada' | 'transitoria';
+export interface ResultadoSessaoBanco {
+  estado: EstadoSessaoBanco;
+  sessao: SessaoBanco | null;
+  mensagemUsuario: string | null;
+}
+
+// Devolve sessão válida, renovando pelo refresh token se venceu ou se
+// o app foi fechado/reaberto. Timeout/rede/5xx é TRANSITÓRIO: preserva
+// refresh e nunca deve cair no login nem apagar perfil/visibilidade.
+// Só refresh recusado (400/401) é sessão expirada de verdade.
+export async function sessaoBancoValidaDetalhada(): Promise<ResultadoSessaoBanco> {
   const cfg = base();
   const sessao = lerSessaoBanco();
-  if (!cfg || !sessao) return null;
-  if (sessao.expiraEm > Date.now() + 60_000) {
-    // Sessão antiga (antes de guardar a entrada) é completada no
-    // banco para o Metaverso reconhecer Facebook/Instagram reais.
-    if (!sessao.usuarioId || sessao.provedores === undefined) return completarSessaoBanco();
-    return sessao;
+  const refreshGuardado = lerRefreshGuardado();
+  if (!cfg) {
+    return temSessaoBancoParaRestaurar()
+      ? { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' }
+      : { estado: 'ausente', sessao: null, mensagemUsuario: null };
   }
-  if (!sessao.refreshToken) {
-    gravarSessaoBanco(null);
-    return null;
+  if (sessao && sessao.expiraEm > Date.now() + 60_000) {
+    if (!sessao.usuarioId || sessao.provedores === undefined) {
+      const completa = await completarSessaoBancoDetalhada();
+      if (completa.sessao) return { estado: 'valida', sessao: completa.sessao, mensagemUsuario: null };
+      return completa.estado === 'expirada'
+        ? { estado: 'expirada', sessao: null, mensagemUsuario: 'Sua entrada venceu. Entre de novo para continuar.' }
+        : { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
+    }
+    return { estado: 'valida', sessao, mensagemUsuario: null };
+  }
+  const refreshToken = sessao?.refreshToken || refreshGuardado?.refreshToken || '';
+  if (!refreshToken) {
+    if (sessao || refreshGuardado) {
+      gravarSessaoBanco(null);
+      return { estado: 'expirada', sessao: null, mensagemUsuario: 'Sua entrada venceu. Entre de novo para continuar.' };
+    }
+    return { estado: 'ausente', sessao: null, mensagemUsuario: null };
   }
   try {
     const resp = await fetchComTimeout(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave),
-      body: JSON.stringify({ refresh_token: sessao.refreshToken }),
-    });
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    }, 8000);
     if (!resp.ok) {
-      await registrarDiagnosticoBancoResposta('renovar-sessao-login', resp);
-      if (resp.status === 400 || resp.status === 401) gravarSessaoBanco(null);
-      return null;
+      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', resp);
+      if (resp.status === 400 || resp.status === 401) {
+        gravarSessaoBanco(null);
+        return { estado: 'expirada', sessao: null, mensagemUsuario: 'Sua entrada venceu. Entre de novo para continuar.' };
+      }
+      return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
     }
     const dados = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
     const nova = sessaoDe(dados);
     if (!nova) {
-      registrarDiagnosticoBanco({ operacao: 'renovar-sessao-login', categoria: 'sessao', mensagemAdmin: 'Renovação respondeu sem usuário/token aproveitável.', em: Date.now() });
-      return null;
+      registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: 'sessao', mensagemAdmin: 'Renovação respondeu sem usuário/token aproveitável; refresh preservado.', em: Date.now() });
+      return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
     }
     gravarSessaoBanco(nova);
-    return nova;
+    registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: 'sessao', mensagemAdmin: 'Sessão restaurada/renovada no F5 ou reabertura.', em: Date.now() });
+    return { estado: 'valida', sessao: nova, mensagemUsuario: null };
   } catch (e) {
     const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
-    registrarDiagnosticoBanco({ operacao: 'renovar-sessao-login', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout renovando sessão; login preservado para tentar de novo.' : 'Falha de rede renovando sessão; login preservado.', em: Date.now() });
-    return null;
+    registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout renovando sessão; refresh preservado, sem cair no login.' : 'Falha de rede renovando sessão; refresh preservado, sem cair no login.', em: Date.now() });
+    return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
   }
+}
+
+export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
+  return (await sessaoBancoValidaDetalhada()).sessao;
 }
 
 // Linha empresarial no ParaLelo, para a fila de validação do Admin.
@@ -368,6 +457,8 @@ export interface PerfilBanco {
   nome: string;
   usuario: string;
   email: string;
+  bio?: string;
+  foto?: string;
   tipoConta: 'pessoal' | 'empresarial';
   statusEmpresa: StatusValidacaoEmpresa | null;
   validacao: ValidacaoEmpresa | null;
@@ -379,13 +470,15 @@ export async function buscarPerfilBanco(): Promise<{
   perfil: PerfilBanco | null;
   erro: string | null;
   sessao: SessaoBanco | null;
+  estadoSessao?: EstadoSessaoBanco;
 }> {
   const cfg = base();
-  if (!cfg) return { perfil: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null };
-  const sessao = await sessaoBancoValida();
-  if (!sessao) return { perfil: null, erro: null, sessao: null };
+  if (!cfg) return { perfil: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null, estadoSessao: temSessaoBancoParaRestaurar() ? 'transitoria' : 'ausente' };
+  const resultadoSessao = await sessaoBancoValidaDetalhada();
+  const sessao = resultadoSessao.sessao;
+  if (!sessao) return { perfil: null, erro: resultadoSessao.estado === 'transitoria' ? resultadoSessao.mensagemUsuario : null, sessao: null, estadoSessao: resultadoSessao.estado };
   const { linha, erro } = await lerPropriaLinha(cfg, sessao);
-  if (erro || !linha) return { perfil: null, erro, sessao };
+  if (erro || !linha) return { perfil: null, erro, sessao, estadoSessao: 'valida' };
   const tipoConta = linha.account_type === 'empresarial' ? 'empresarial' : 'pessoal';
   const validacao = tipoConta === 'empresarial' ? validacaoDeLinha(linha) : null;
   return {
@@ -393,6 +486,8 @@ export async function buscarPerfilBanco(): Promise<{
       nome: String(linha.name || ''),
       usuario: String(linha.handle || '').replace(/^@/, ''),
       email: sessao.email,
+      bio: String(linha.bio || ''),
+      foto: typeof linha.avatar_url === 'string' && linha.avatar_url ? linha.avatar_url : undefined,
       tipoConta,
       statusEmpresa: validacao?.status || null,
       validacao,
@@ -401,6 +496,7 @@ export async function buscarPerfilBanco(): Promise<{
     },
     erro: null,
     sessao,
+    estadoSessao: 'valida',
   };
 }
 
@@ -654,57 +750,152 @@ interface PostBanco {
   content: string;
   image_description: string | null;
   created_at: string;
-  profiles?: { name?: string; handle?: string } | null;
+  visibility?: string | null;
+  community_name?: string | null;
+  moderation_status?: string | null;
+  profiles?: {
+    name?: string;
+    handle?: string;
+    visivel_na_rede?: boolean | null;
+    account_type?: string | null;
+    business_status?: string | null;
+  } | null;
 }
 
-// Lê o feed do ParaLelo (mais novos primeiro) com AUTOR REAL, reações e
-// comentários gravados — nada de autor trocado pelo perfil logado nem
-// contagem zerada fingindo que ninguém reagiu.
-export async function buscarPostsBanco(limite = 50): Promise<Post[]> {
+async function idsAmigosAceitosBanco(meuId: string): Promise<Set<string>> {
+  const linhas = await linhasBanco<Record<string, unknown>>(
+    `amizades?select=solicitante_id,amigo_id,status&or=(solicitante_id.eq.${encodeURIComponent(meuId)},amigo_id.eq.${encodeURIComponent(meuId)})&limit=1000`,
+  ).catch(() => null);
+  const ids = new Set<string>();
+  for (const l of linhas || []) {
+    const status = String(l.status || 'aceita');
+    if (status !== 'aceita' && status !== 'ativo') continue;
+    const outro = String(l.solicitante_id) === meuId ? String(l.amigo_id) : String(l.solicitante_id);
+    if (outro && outro !== meuId) ids.add(outro);
+  }
+  return ids;
+}
+
+async function comunidadesMembroBanco(meuId: string): Promise<Set<string>> {
+  const linhas = await linhasBanco<Record<string, unknown>>(
+    `memberships?select=community_id,user_id,status,communities(name)&user_id=eq.${encodeURIComponent(meuId)}&limit=1000`,
+  ).catch(() => null);
+  const nomes = new Set<string>();
+  for (const l of linhas || []) {
+    const status = String(l.status || 'ativo');
+    if (status !== 'ativo' && status !== 'aceita' && status !== 'membro') continue;
+    const comunidade = l.communities as { name?: string } | null;
+    if (comunidade?.name) nomes.add(comunidade.name);
+  }
+  return nomes;
+}
+
+// Lê o feed público real: todos os posts permitidos de usuários
+// visíveis/aprovados, amigos aceitos primeiro e recentes primeiro em
+// cada grupo. Busca separada dos amigos evita post antigo de amigo
+// sumir atrás de muitos posts recentes de não amigos. RLS do SQL do
+// feed é a barreira principal; o filtro aqui é defesa em profundidade
+// enquanto o SQL novo não foi rodado.
+export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
   const cfg = base();
   if (!cfg) return [];
   const sessao = await sessaoBancoValida();
-  if (!sessao) return []; // SQL v2: sem sessão não lê como anon (401 esperado)
+  if (!sessao) return [];
   try {
-    const resp = await fetch(
-      `${cfg.url}/rest/v1/posts?select=id,author_id,content,image_description,created_at,profiles(name,handle)&order=created_at.desc&limit=${limite}`,
-      { headers: cabecalhos(cfg.chave, sessao?.accessToken) },
-    );
-    if (!resp.ok) return [];
-    const linhas = (await resp.json().catch(() => [])) as PostBanco[];
-    if (!Array.isArray(linhas) || !linhas.length) return [];
-    const ids = linhas.map((l) => l.id).join(',');
-    const [reacoesResp, comentariosResp] = await Promise.all([
-      fetch(`${cfg.url}/rest/v1/post_reactions?select=post_id,user_id,reaction&post_id=in.(${ids})`, { headers: cabecalhos(cfg.chave, sessao?.accessToken) }).catch(() => null),
-      fetch(`${cfg.url}/rest/v1/comments?select=id,post_id,author_id,content,created_at,profiles(name)&post_id=in.(${ids})&order=created_at.asc`, { headers: cabecalhos(cfg.chave, sessao?.accessToken) }).catch(() => null),
+    const [amigosIds, bloqueadosIds, comunidadesMembro] = await Promise.all([
+      idsAmigosAceitosBanco(sessao.usuarioId),
+      idsBloqueadosBanco(sessao.usuarioId).catch(() => new Set<string>()),
+      comunidadesMembroBanco(sessao.usuarioId),
     ]);
-    const reacoes = reacoesResp?.ok ? ((await reacoesResp.json().catch(() => [])) as { post_id: string; user_id: string; reaction: string }[]) : [];
-    const comentarios = comentariosResp?.ok ? ((await comentariosResp.json().catch(() => [])) as { id: string; post_id: string; author_id: string; content: string; created_at: string; profiles?: { name?: string } | null }[]) : [];
-    return linhas.map((l) => {
-      const doPost = reacoes.filter((r) => r.post_id === l.id);
-      const contagem = { Amei: 0, Curti: 0, 'Boa ideia': 0 } as Post['reacoes'];
-      let minha: Post['minhaReacao'] = null;
-      for (const r of doPost) {
-        if (r.reaction === 'Amei' || r.reaction === 'Curti' || r.reaction === 'Boa ideia') {
-          contagem[r.reaction] += 1;
-          if (sessao && r.user_id === sessao.usuarioId) minha = r.reaction;
+    const selectNovo = 'id,author_id,content,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectLegado = 'id,author_id,content,image_description,created_at,profiles(name,handle)';
+    const buscar = async (filtroAutor: string, max: number): Promise<PostBanco[] | null> => {
+      for (const select of [selectNovo, selectLegado]) {
+        const resp = await fetchComTimeout(
+          `${cfg.url}/rest/v1/posts?select=${select}${filtroAutor}&order=created_at.desc&limit=${max}`,
+          { headers: cabecalhos(cfg.chave, sessao.accessToken) },
+          8000,
+        ).catch(() => null);
+        if (resp?.ok) {
+          const linhas = (await resp.json().catch(() => [])) as PostBanco[];
+          return Array.isArray(linhas) ? linhas : [];
         }
+        if (select === selectLegado) return null;
       }
+      return null;
+    };
+    const autoresPrioritarios = [sessao.usuarioId, ...amigosIds];
+    const [prioritarios, todos] = await Promise.all([
+      buscar(`&author_id=in.(${autoresPrioritarios.join(',')})`, limite),
+      buscar('', limite),
+    ]);
+    const porId = new Map<string, PostBanco>();
+    for (const linha of [...(prioritarios || []), ...(todos || [])]) porId.set(linha.id, linha);
+    const linhas = [...porId.values()];
+    if (!linhas.length) return [];
+    const postsSemInteracao: Post[] = linhas.map((l) => {
+      const visibilidadeBruta = String(l.visibility || 'publico');
+      const visibilidade = (['publico', 'amigos', 'comunidade', 'so-eu'].includes(visibilidadeBruta)
+        ? visibilidadeBruta
+        : 'so-eu') as Post['visibilidade'];
+      const comunidade = l.community_name || null;
       return {
         id: `banco-${l.id}`,
         bancoId: l.id,
         autorId: l.author_id,
         autor: l.profiles?.name || 'ParaLelo',
         autorUsuario: l.profiles?.handle ? `@${String(l.profiles.handle).replace(/^@/, '')}` : undefined,
+        autorVisivelNaRede: l.profiles?.visivel_na_rede === true ? true : l.profiles?.visivel_na_rede === false ? false : null,
+        autorTipoConta: l.profiles?.account_type === 'empresarial' ? 'empresarial' : l.profiles?.account_type === 'pessoal' ? 'pessoal' : null,
+        autorStatusEmpresa: (['pendente', 'aprovada', 'rejeitada'].includes(String(l.profiles?.business_status))
+          ? l.profiles?.business_status
+          : null) as Post['autorStatusEmpresa'],
+        autorBloqueado: bloqueadosIds.has(l.author_id),
+        ehAmigo: amigosIds.has(l.author_id),
+        comunidadeMembro: Boolean(comunidade && comunidadesMembro.has(comunidade)),
+        visibilidade,
+        moderacao: l.moderation_status === 'retido' || l.moderation_status === 'rejeitado'
+          ? { status: l.moderation_status, motivo: 'moderacao-banco', criadoEm: Date.parse(l.created_at) || Date.now() }
+          : undefined,
         texto: l.content,
         cor: 'verde' as Post['cor'],
-        comunidade: null,
+        comunidade,
         fotoDescricao: l.image_description || undefined,
         criadoEm: Date.parse(l.created_at) || Date.now(),
+        reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
+        minhaReacao: null,
+        salvo: false,
+        comentarios: [],
+      };
+    });
+    const visiveis = ordenarFeedPublico(postsSemInteracao, {
+      meuAutorId: sessao.usuarioId,
+      amigosIds,
+      bloqueadosIds,
+    });
+    if (!visiveis.length) return [];
+    const ids = visiveis.map((p) => p.bancoId).filter(Boolean).join(',');
+    const [reacoesResp, comentariosResp] = await Promise.all([
+      fetchComTimeout(`${cfg.url}/rest/v1/post_reactions?select=post_id,user_id,reaction&post_id=in.(${ids})`, { headers: cabecalhos(cfg.chave, sessao.accessToken) }, 8000).catch(() => null),
+      fetchComTimeout(`${cfg.url}/rest/v1/comments?select=id,post_id,author_id,content,created_at,profiles(name)&post_id=in.(${ids})&order=created_at.asc`, { headers: cabecalhos(cfg.chave, sessao.accessToken) }, 8000).catch(() => null),
+    ]);
+    const reacoes = reacoesResp?.ok ? ((await reacoesResp.json().catch(() => [])) as { post_id: string; user_id: string; reaction: string }[]) : [];
+    const comentarios = comentariosResp?.ok ? ((await comentariosResp.json().catch(() => [])) as { id: string; post_id: string; author_id: string; content: string; created_at: string; profiles?: { name?: string } | null }[]) : [];
+    return visiveis.map((post) => {
+      const doPost = reacoes.filter((r) => r.post_id === post.bancoId);
+      const contagem = { Amei: 0, Curti: 0, 'Boa ideia': 0 } as Post['reacoes'];
+      let minha: Post['minhaReacao'] = null;
+      for (const r of doPost) {
+        if (r.reaction === 'Amei' || r.reaction === 'Curti' || r.reaction === 'Boa ideia') {
+          contagem[r.reaction] += 1;
+          if (r.user_id === sessao.usuarioId) minha = r.reaction;
+        }
+      }
+      return {
+        ...post,
         reacoes: contagem,
         minhaReacao: minha,
-        salvo: false,
-        comentarios: comentarios.filter((c) => c.post_id === l.id).map((c) => ({
+        comentarios: comentarios.filter((c) => c.post_id === post.bancoId).map((c) => ({
           id: `banco-${c.id}`, bancoId: c.id, autorId: c.author_id,
           autor: c.profiles?.name || 'ParaLelo', texto: c.content,
           criadoEm: Date.parse(c.created_at) || Date.now(),
@@ -716,28 +907,46 @@ export async function buscarPostsBanco(limite = 50): Promise<Post[]> {
   }
 }
 
-// Grava o post no ParaLelo como o dono logado e devolve o id gravado —
-// é ele que liga a cópia local ao registro real (sem duplicar ao
-// reabrir, excluir/reagir/comentar mexem no ParaLelo). Sem login no
-// banco ou sem confirmação, devolve null e a tela avisa que o post
-// ficou só neste aparelho.
+// Grava o post no ParaLelo como o dono logado e devolve o id gravado.
+// Visibilidade privada/só amigos/comunidade só grava se as colunas do
+// SQL do feed existirem: sem elas, recusa em vez de vazar como público.
 export async function publicarPostBanco(post: Post, perfil: Perfil): Promise<{ bancoId: string; autorId: string } | null> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) return null;
   const perfilOk = await sincronizarPerfilBancoConfirmado(perfil).catch(() => null);
   if (!perfilOk?.ok) return null;
+  const visibilidade = post.visibilidade || 'publico';
+  const corpoNovo = {
+    author_id: sessao.usuarioId,
+    content: post.texto,
+    image_description: post.fotoDescricao || null,
+    visibility: visibilidade,
+    community_name: post.comunidade || null,
+    moderation_status: 'liberado',
+  };
+  const corpoLegado = {
+    author_id: sessao.usuarioId,
+    content: post.texto,
+    image_description: post.fotoDescricao || null,
+  };
   try {
-    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
+    let resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
       method: 'POST',
       headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
-      body: JSON.stringify({
-        author_id: sessao.usuarioId,
-        content: post.texto,
-        image_description: post.fotoDescricao || null,
-      }),
+      body: JSON.stringify(corpoNovo),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      const texto = await resp.clone().text().catch(() => '');
+      const colunaAusente = /visibility|community_name|moderation_status|PGRST204|schema cache/i.test(texto);
+      if (!colunaAusente || visibilidade !== 'publico') return null;
+      resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
+        method: 'POST',
+        headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
+        body: JSON.stringify(corpoLegado),
+      });
+      if (!resp.ok) return null;
+    }
     const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
     if (!bancoId) return null;
@@ -870,7 +1079,7 @@ export async function verificarAdminBanco(): Promise<{
   const sessao = await sessaoBancoValida();
   if (!sessao) return { admin: null, erro: null, sessao: null, ehAdmin: false };
   try {
-    const resp = await fetch(`${cfg.url}/rest/v1/rpc/is_admin`, {
+    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/rpc/is_admin`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave, sessao.accessToken),
       body: '{}',
@@ -883,7 +1092,7 @@ export async function verificarAdminBanco(): Promise<{
     }
     const ehAdmin = (await resp.json().catch(() => false)) === true;
     if (!ehAdmin)
-      return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao, ehAdmin: false };
+      return { admin: null, erro: null, sessao, ehAdmin: false };
     return { admin: { email: sessao.email, usuarioId: sessao.usuarioId }, erro: null, sessao, ehAdmin: true };
   } catch {
     return { admin: null, erro: 'Sem conexão agora. Confira a internet e tente de novo.', sessao, ehAdmin: false };
@@ -948,7 +1157,7 @@ async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: s
       headers: { ...cabecalhos(cfg.chave, sessao.accessToken), ...(init?.headers || {}) },
     }, 10000);
     if (operacaoDirect && !resp.ok) {
-      const dados = (await resp.clone().json().catch(() => null)) as Record<string, unknown> | null;
+      const dados = (await (resp.clone ? resp.clone() : resp).json().catch(() => null)) as Record<string, unknown> | null;
       const codigo = String(dados?.code || '');
       const detalhe = [dados?.message, dados?.details, dados?.hint].filter(Boolean).join(' · ');
       registrarDiagnosticoBanco({
@@ -1204,23 +1413,36 @@ export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | nu
 
 // Completa a sessão vinda do login social/link: busca id/e-mail do
 // usuário no ParaLelo com o token recebido.
-export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
+export async function completarSessaoBancoDetalhada(): Promise<ResultadoSessaoBanco> {
   const cfg = base();
   const sessao = lerSessaoBanco();
-  if (!cfg || !sessao?.accessToken) return null;
-  if (sessao.usuarioId && sessao.email && sessao.provedores !== undefined) return sessao;
+  if (!cfg || !sessao?.accessToken) {
+    return temSessaoBancoParaRestaurar()
+      ? { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' }
+      : { estado: 'ausente', sessao: null, mensagemUsuario: null };
+  }
+  if (sessao.usuarioId && sessao.email && sessao.provedores !== undefined) {
+    return { estado: 'valida', sessao, mensagemUsuario: null };
+  }
   try {
     const resp = await fetchComTimeout(`${cfg.url}/auth/v1/user`, {
       headers: cabecalhos(cfg.chave, sessao.accessToken),
-    });
+    }, 8000);
     if (!resp.ok) {
-      await registrarDiagnosticoBancoResposta('completar-sessao-login', resp);
-      if (sessao.usuarioId) return sessao;
-      if (resp.status === 401) gravarSessaoBanco(null);
-      return null;
+      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', resp);
+      if (sessao.usuarioId) return { estado: 'valida', sessao, mensagemUsuario: null };
+      if (resp.status === 401 || resp.status === 403) {
+        gravarSessaoBanco(null);
+        return { estado: 'expirada', sessao: null, mensagemUsuario: 'Sua entrada venceu. Entre de novo para continuar.' };
+      }
+      return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
     }
     const usuario = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!usuario.id) return sessao.usuarioId ? sessao : null;
+    if (!usuario.id) {
+      return sessao.usuarioId
+        ? { estado: 'valida', sessao, mensagemUsuario: null }
+        : { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
+    }
     const completa: SessaoBanco = {
       ...sessao,
       usuarioId: String(usuario.id),
@@ -1228,13 +1450,19 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
       provedores: provedoresDeUsuario(usuario),
       nomeProvedor: nomeDeUsuario(usuario) || sessao.nomeProvedor || '',
     };
-    if (!gravarSessaoBanco(completa)) return completa;
-    return completa;
+    gravarSessaoBanco(completa);
+    return { estado: 'valida', sessao: completa, mensagemUsuario: null };
   } catch (e) {
     const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
-    registrarDiagnosticoBanco({ operacao: 'completar-sessao-login', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout identificando login; token preservado para tentar de novo.' : 'Falha de rede identificando login; token preservado.', em: Date.now() });
-    return sessao.usuarioId ? sessao : null;
+    registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout identificando login; token/refresh preservados, sem cair no login.' : 'Falha de rede identificando login; token/refresh preservados.', em: Date.now() });
+    return sessao.usuarioId
+      ? { estado: 'valida', sessao, mensagemUsuario: null }
+      : { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
   }
+}
+
+export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
+  return (await completarSessaoBancoDetalhada()).sessao;
 }
 
 // Resolve a volta do login social/link de ponta a ponta: sessão
@@ -1256,6 +1484,7 @@ export async function resolverVoltaLoginBanco(
     empresaLocalBloqueada: boolean;
     conviteValido: boolean;
     aceiteRegistrado?: boolean;
+    conviteNaoConferido?: boolean;
   },
 ): Promise<ResultadoVoltaLoginBanco> {
   if (volta.erro) {
@@ -1271,7 +1500,8 @@ export async function resolverVoltaLoginBanco(
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
-  const sessao = await sessaoBancoValida();
+  const resultadoSessao = await sessaoBancoValidaDetalhada();
+  const sessao = resultadoSessao.sessao;
   if (!sessao) {
     const d = decidirVoltaLogin({
       sessaoConfirmada: false,
@@ -1281,6 +1511,9 @@ export async function resolverVoltaLoginBanco(
       empresaLocalBloqueada: false,
       conviteValido: contexto.conviteValido,
       aceiteRegistrado: contexto.aceiteRegistrado,
+      erroTransitorio: resultadoSessao.estado === 'transitoria',
+      sessaoExpirada: resultadoSessao.estado === 'expirada',
+      conviteNaoConferido: contexto.conviteNaoConferido,
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
@@ -1300,16 +1533,18 @@ export async function resolverVoltaLoginBanco(
     perfilLocalCompativel,
     empresaLocalBloqueada: perfilLocalCompativel && contexto.empresaLocalBloqueada,
     conviteValido: contexto.conviteValido,
-      aceiteRegistrado: contexto.aceiteRegistrado,
+    aceiteRegistrado: contexto.aceiteRegistrado,
     erroBanco,
+    erroTransitorio: Boolean(perfil.erro || admin.erro),
+    conviteNaoConferido: contexto.conviteNaoConferido,
   });
   // Leitura do perfil recusada pelo ParaLelo não é "conta nova": sem
   // perfil conferido e sem admin, não entra nem acusa falta de
   // convite — mostra o erro real do ParaLelo.
   if (perfil.erro && !admin.ehAdmin && d.destino === 'login') {
     return {
-      destino: 'login',
-      aviso: `Você entrou no ParaLelo, mas não consegui conferir o seu perfil: ${perfil.erro}`,
+      destino: 'tentar-novamente',
+      aviso: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.',
       limparSessao: false,
       sessao,
       perfilBanco: null,

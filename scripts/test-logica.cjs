@@ -50,6 +50,7 @@ const visibilidadeRede = require('/tmp/paralelo-test/visibilidade-rede.js');
 const filtroMidia = require('/tmp/paralelo-test/filtro-midia.js');
 const gateBanco = require('/tmp/paralelo-test/gate-banco.js');
 const guardaStorage = require('/tmp/paralelo-test/guarda-storage.js');
+const feedPublico = require('/tmp/paralelo-test/feed-publico.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -1610,7 +1611,8 @@ test('feed: post próprio não duplica ao reabrir (bancoId e antigo sem bancoId)
   const antigo = { ...local, bancoId: undefined };
   eq(store.mesclarPostsBanco([antigo], [remoto]).length, 1, 'antigo sem bancoId casa por autor+texto+janela');
   const outro = { ...remoto, bancoId: 'uuid-2', id: 'banco-uuid-2', texto: 'Outro post', autor: 'Maria', autorId: 'maria' };
-  eq(store.mesclarPostsBanco([local], [outro]).length, 2, 'post de outra pessoa entra');
+  eq(store.mesclarPostsBanco([local], [outro]).length, 1, 'banco manda: post ausente no banco nao ressuscita local');
+  eq(store.mesclarPostsBanco([{ ...local, salvo: true }], [remoto])[0].salvo, true, 'salvo do aparelho preserva');
 });
 test('feed: excluir post do banco de outro autor recusa; do dono libera', () => {
   const alheio = { id: 'banco-1', bancoId: '1', autorId: 'maria', autor: 'Maria', texto: 'x', cor: 'verde', comunidade: null, criadoEm: 1, reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
@@ -1927,13 +1929,14 @@ test('volta social: admin, existente, nova sem convite, empresarial e erro (sequ
   ok(voltaQuery.erro && voltaQuery.erro.includes('ainda não está disponível'), 'erro na query não é silêncio');
   const invalida = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'token-invalido'), contextoVolta);
   eq(invalida.destino, 'login');
-  ok(invalida.aviso.includes('não foi confirmada'), 'sessão não confirmada avisa');
+  ok(invalida.aviso.includes('venceu'), 'sessão inválida/expirada avisa simples');
   const erroPerfil = await banco.resolverVoltaLoginBanco(
     voltarComToken(prepararBancoVolta({ erroPerfil: true }), 'existente'),
     contextoVolta,
   );
-  eq(erroPerfil.destino, 'login');
-  ok(erroPerfil.aviso.includes('não consegui conferir o seu perfil'), 'erro do banco não vira falta de convite');
+  eq(erroPerfil.destino, 'tentar-novamente');
+  eq(erroPerfil.limparSessao, false, 'erro leitura perfil nao apaga sessao');
+  ok(erroPerfil.aviso.includes('Não foi possível conferir seu cadastro'), 'erro do banco não vira falta de convite nem login');
 });
 test('volta social: decisão pura e aviso visível na tela de login', () => {
   eq(voltaLogin.decidirVoltaLogin({ sessaoConfirmada: true, ehAdmin: false, perfilBanco: null, perfilLocalCompativel: true, empresaLocalBloqueada: false, conviteValido: false }).destino, 'app', 'perfil local do mesmo e-mail entra');
@@ -2782,7 +2785,7 @@ test('guarda dura storage: perfil/post/Direct local sobe erro, preferência pass
     if (/indexedDB\.open|caches\.open|cache\.put/.test(texto)) proibidas.push(`${arq}: indexeddb/cache`);
     for (const linha of texto.split('\n')) {
       if (!/(localStorage|sessionStorage)\.setItem/.test(linha)) continue;
-      if (!/(CHAVE_SESSAO|CHAVE_CONVITE_PENDENTE|CHAVE_OCULTAS|CHAVE_OCULTAR|paralelo-ultima-aba|assertStoragePermitido)/.test(linha) && !arq.endsWith('lib/store.ts')) proibidas.push(`${arq}: ${linha.trim()}`);
+      if (!/(CHAVE_SESSAO|CHAVE_REFRESH|CHAVE_CONVITE_PENDENTE|CHAVE_OCULTAS|CHAVE_OCULTAR|paralelo-ultima-aba|assertStoragePermitido)/.test(linha) && !arq.endsWith('lib/store.ts')) proibidas.push(`${arq}: ${linha.trim()}`);
     }
   }
   eq(proibidas, [], 'varredura storage sem banco local');
@@ -2881,6 +2884,52 @@ test('ciclo convite 12h: expirado cancela libera, recusado aparece, revogar so a
   eq((await conviteServidor.validarConviteNoServidor(aceito, { ...opts, agora: agora + 13 * 60 * 60 * 1000, convidadoUsuario: 'maria' })).estado, 'aceito', 'aceite permanece apos validade');
   const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convite-ciclo.sql'), 'utf8');
   ok(sql.includes('recusas_convite') && sql.includes('convite ja aceito'), 'SQL trava revogar/recusar apos aceite');
+});
+
+
+test('feed publico: amigos primeiro, recentes no grupo, privado/invisivel/bloqueado/retido fora, vazio honesto', () => {
+  const base = { cor: 'verde', comunidade: null, reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [], visibilidade: 'publico', autorVisivelNaRede: true, autorTipoConta: 'pessoal' };
+  const posts = [
+    { ...base, id: 'nao-amigo-recente', bancoId: '10', autorId: 'joao', autor: 'João', texto: 'recente', criadoEm: 9000 },
+    { ...base, id: 'amigo-antigo', bancoId: '11', autorId: 'maria', autor: 'Maria', texto: 'antigo amigo', criadoEm: 1000, ehAmigo: true },
+    { ...base, id: 'amigo-recente', bancoId: '12', autorId: 'maria', autor: 'Maria', texto: 'recente amigo', criadoEm: 8000, ehAmigo: true },
+    { ...base, id: 'privado', bancoId: '13', autorId: 'joao', autor: 'João', texto: 'privado', criadoEm: 9500, visibilidade: 'so-eu' },
+    { ...base, id: 'so-amigos-sem-amizade', bancoId: '14', autorId: 'joao', autor: 'João', texto: 'so amigos joao', criadoEm: 9400, visibilidade: 'amigos' },
+    { ...base, id: 'so-amigos-maria', bancoId: '15', autorId: 'maria', autor: 'Maria', texto: 'so amigos maria', criadoEm: 7000, visibilidade: 'amigos', ehAmigo: true },
+    { ...base, id: 'comunidade-fora', bancoId: '16', autorId: 'joao', autor: 'João', texto: 'comunidade', criadoEm: 9300, visibilidade: 'comunidade', comunidade: 'Fechada', comunidadeMembro: false },
+    { ...base, id: 'invisivel', bancoId: '17', autorId: 'ana', autor: 'Ana', texto: 'invisivel', criadoEm: 9200, autorVisivelNaRede: false },
+    { ...base, id: 'bloqueado', bancoId: '18', autorId: 'beto', autor: 'Beto', texto: 'bloqueado', criadoEm: 9100, autorBloqueado: true },
+    { ...base, id: 'retido', bancoId: '19', autorId: 'maria', autor: 'Maria', texto: 'retido', criadoEm: 9600, ehAmigo: true, moderacao: { status: 'retido', motivo: 'verificacao', criadoEm: 9600 } },
+    { ...base, id: 'empresa-pendente', bancoId: '20', autorId: 'empresa', autor: 'Empresa', texto: 'pendente', criadoEm: 9050, autorTipoConta: 'empresarial', autorStatusEmpresa: 'pendente' },
+    { ...base, id: 'duplicado', bancoId: '11', autorId: 'maria', autor: 'Maria', texto: 'duplicado', criadoEm: 1000, ehAmigo: true },
+  ];
+  const ordenado = feedPublico.ordenarFeedPublico(posts, { meuAutorId: 'eu', amigosIds: ['maria'] });
+  eq(ordenado.map((p) => p.id), ['amigo-recente', 'so-amigos-maria', 'amigo-antigo', 'nao-amigo-recente'], 'amigo antigo antes de nao amigo recente; recentes primeiro no grupo');
+  eq(feedPublico.ordenarFeedPublico([], { meuAutorId: 'eu' }), [], 'vazio honesto');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-feed-publico.sql'), 'utf8');
+  ok(sql.includes('posts_leitura_feed_publico') && sql.includes("post.visibility = 'amigos'") && sql.includes('autor.visivel_na_rede'), 'RLS feed publico/privado/invisivel');
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(banco.includes('autoresPrioritarios') && banco.includes('idsAmigosAceitosBanco'), 'busca amigos separados nao perde amigo antigo');
+});
+
+test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restauram, refresh guardado', () => {
+  const base = { sessaoConfirmada: false, ehAdmin: false, perfilBanco: null, perfilLocalCompativel: false, empresaLocalBloqueada: false, conviteValido: false };
+  const timeout = voltaLogin.decidirVoltaLogin({ ...base, erroTransitorio: true });
+  eq(timeout.destino, 'tentar-novamente'); eq(timeout.limparSessao, false);
+  const expirada = voltaLogin.decidirVoltaLogin({ ...base, sessaoExpirada: true });
+  eq(expirada.destino, 'login'); ok(expirada.aviso.includes('venceu'));
+  eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, ehAdmin: true }).destino, 'admin', 'Admin 2012 F5 volta Admin');
+  eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, perfilBanco: { tipoConta: 'pessoal', statusEmpresa: null } }).destino, 'app', 'comum/Tanko com perfil F5 continua dentro');
+  eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, erroTransitorio: true }).destino, 'tentar-novamente', 'erro leitura perfil nao apaga sessao');
+  eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, conviteNaoConferido: true }).destino, 'criar-perfil', 'convite nao conferido nao trava login');
+  eq(guardaStorage.chaveStoragePermitida('paralelo-banco-refresh-v1', 'localStorage'), true, 'refresh reabrir');
+  eq(guardaStorage.chaveStoragePermitida('paralelo-banco-sessao-v1', 'localStorage'), false, 'access completo nao persiste');
+  eq(guardaStorage.chaveStoragePermitida('paralelo-banco-sessao-v1', 'sessionStorage'), true, 'access na aba/F5');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('Conferindo sua entrada') && page.includes('falhaRestauracao') && page.includes('paralelo-ultima-aba'), 'F5 loading/retry/aba');
+  ok(!page.includes('postsPadrao()'), 'feed sem seed local');
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(banco.includes('sessaoBancoValidaDetalhada') && banco.includes('restaurar-sessao-f5') && banco.includes('CHAVE_REFRESH'), 'diagnostico Admin + refresh');
 });
 
 
