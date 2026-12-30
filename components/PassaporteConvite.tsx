@@ -1,7 +1,7 @@
 // "Passaporte ParaLelo" — o cartão de convite em formato de
 // documento oficial: foto de quem convida (real ou iniciais — nunca
 // inventada), nome, apresentação, QR com o link do convite e a
-// validade (1 dia) como num passaporte. Abaixo, os carimbos (um por
+// validade real como num passaporte. Abaixo, os carimbos (um por
 // pessoa que entrou com o link) e o nível de recompensa (só
 // reconhecimento — nenhum valor em dinheiro, desconto ou vantagem
 // material; o concreto é o Leandro quem define depois).
@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { Carimbo, ConviteLink } from '../lib/types';
 import type { PontuacaoConvidador } from '../lib/store';
-import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, dadosImpressaoPassaporte, estadoCarimboPassaporte, formatarValidadeConvite, nivelRecompensa, passaporteCheio, podeCancelarConviteLink, urlConvite } from '../lib/store';
+import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, dadosImpressaoPassaporte, estadoCarimboPassaporte, formatarDuracaoConvite, formatarTempoRestanteConvite, formatarValidadeConvite, nivelRecompensa, passaporteCheio, podeCancelarConviteLink, urlConvite } from '../lib/store';
 import IconeRede from './IconeRede';
 import type { LimiteConvites } from '../lib/convites-cliente';
 
@@ -42,6 +42,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   // Impressão: QR/link fora do papel por padrão; só entra com escolha
   // do usuário sabendo que quem tiver o papel pode usar o link.
   const [incluirQrImpressao, setIncluirQrImpressao] = useState(false);
+  const [agora, setAgora] = useState(() => Date.now());
   const nivel = nivelRecompensa(carimbos.length, pontuacao?.taxa ?? null);
   const carimbosDoConvite = carimbos.filter((c) => c.conviteId === convite.id);
   const iniciais = (convite.convidadorNome.trim()[0] || 'P').toUpperCase();
@@ -54,13 +55,22 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   const carimboEstado = estadoCarimboPassaporte(convite, carimbos);
   const cheio = limiteConvites ? limiteConvites.passaporteCheio : passaporteCheio(carimbos.length, pontuacao?.taxa ?? null);
   const impressao = dadosImpressaoPassaporte(convite, carimbos, incluirQrImpressao);
-  const estadoLink = convite.revogado
-    ? 'Cancelado/revogado — não vale mais'
-    : expirado
-      ? `Expirado em ${formatarValidadeConvite(convite.expiraEm)} — não vale mais e não trava convite novo`
+  const estadoLink = convite.usos > 0
+    ? 'Aceito — cadastro feito; não é possível revogar'
+    : convite.recusado
+      ? 'Recusado pelo convidado — vaga liberada'
+      : convite.revogado && !convite.canceladoAutomatico
+        ? 'Revogado por quem convidou — vaga liberada'
+        : expirado
+          ? `Expirado e cancelado automaticamente em ${formatarValidadeConvite(convite.expiraEm)} — vaga liberada`
       : convite.assinado
         ? 'Assinado — verificado no ParaLelo'
         : 'Antigo sem assinatura — não vale mais, crie um novo';
+
+  useEffect(() => {
+    const relogio = window.setInterval(() => setAgora(Date.now()), 30000);
+    return () => window.clearInterval(relogio);
+  }, []);
 
   useEffect(() => {
     let ativo = true;
@@ -165,7 +175,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
           </div>
           <div className="passaporte-campo">
             <span className="passaporte-rotulo">Validade</span>
-            <span className="passaporte-valor">1 dia — até {formatarValidadeConvite(dados.expiraEm)}</span>
+            <span className="passaporte-valor">{formatarDuracaoConvite(convite.criadoEm, dados.expiraEm)} — até {formatarValidadeConvite(dados.expiraEm)} ({formatarTempoRestanteConvite(dados.expiraEm, agora)})</span>
           </div>
           <div className="passaporte-campo">
             <span className="passaporte-rotulo">Link</span>

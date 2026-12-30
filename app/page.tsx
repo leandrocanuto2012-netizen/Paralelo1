@@ -43,6 +43,7 @@ import type {
 import { ABA_ABERTURA, COMUNIDADES, TEXTO_RODAPE } from '../lib/types';
 import {
   CHAVES,
+  DURACAO_CONVITE_MS,
   acessibilidadePadrao,
   aceitarConviteAmizade,
   adicionarAmigo,
@@ -62,6 +63,7 @@ import {
   anexarLaudo,
   apagarTodosOsDados,
   aplicarAceitesServidor,
+  aplicarEstadosConvitesServidor,
   aplicarModoMestre,
   bloquearUsuario,
   calcularNumerosRede,
@@ -212,7 +214,8 @@ import {
   registrarAceiteServidor,
   registrarAceiteServidorDetalhado,
   revogarConviteServidor,
-  sincronizarAceitesServidor,
+  recusarConviteServidor,
+  sincronizarConvitesServidor as sincronizarConvitesBanco,
   validarConviteServidor,
 } from '../lib/convites-cliente';
 import type { ResultadoValidacaoConvite } from '../lib/convite-servidor';
@@ -694,7 +697,7 @@ function App() {
         convidadorNome: veredictoServidor.convidadorNome || 'Alguém do ParaLelo',
         convidadorUsuario: veredictoServidor.convidadorUsuario || '',
         convidadorFoto: undefined,
-        criadoEm: veredictoServidor.expiraEm - 24 * 60 * 60 * 1000,
+        criadoEm: veredictoServidor.criadoEm ?? veredictoServidor.expiraEm - DURACAO_CONVITE_MS,
         expiraEm: veredictoServidor.expiraEm,
         revogado: false,
         usos: 0,
@@ -706,6 +709,7 @@ function App() {
     if (conviteToken && conferenciaConvite === 'verificando') return 'verificando';
     if (conviteToken && conferenciaConvite === 'falha') return 'nao-validado';
     if (veredictoServidor) {
+      if (veredictoServidor.estado === 'recusado') return 'recusado';
       if (veredictoServidor.estado === 'revogado') return 'revogado';
       if (veredictoServidor.estado === 'expirado') return 'expirado';
       // Forjado no ParaLelo = link inválido (não existe convite de verdade).
@@ -1103,7 +1107,7 @@ function App() {
       // Conta pessoal nova exige convite válido; a EMPRESARIAL/clínica
       // (perfil empresarial já cadastrado neste aparelho) cria o
       // usuário+senha sem convite.
-      // O token é autocontido (quem convidou + validade de 24h na URL),
+      // O token é autocontido (quem convidou + validade real na URL),
       // então vale no aparelho do convidado sem a lista local. A validação
       // no ParaLelo (/api/convite-validar) manda sobre a local quando
       // responde: revogado, forjado ou expirado no ParaLelo recusa o
@@ -1122,6 +1126,7 @@ function App() {
         if (veredicto) {
           if (
             veredicto.estado === 'revogado' ||
+            veredicto.estado === 'recusado' ||
             veredicto.estado === 'forjado' ||
             veredicto.estado === 'expirado'
           ) {
@@ -1138,8 +1143,11 @@ function App() {
         if (veredictoFresco?.estado === 'revogado') {
           return 'Este convite foi revogado por quem convidou. Peça um convite novo.';
         }
+        if (veredictoFresco?.estado === 'recusado') {
+          return 'Este convite foi recusado. Peça um convite novo.';
+        }
         if (veredictoFresco?.estado === 'expirado') {
-          return 'Este convite expirou — cada link vale 1 dia. Peça um convite novo.';
+          return 'Este convite expirou — cada link novo vale 12 horas. Peça um convite novo.';
         }
         if (veredictoFresco?.estado === 'forjado' || veredictoFresco?.estado === 'inexistente') {
           return 'Este convite não é válido. Peça um convite novo assinado para alguém que já está no ParaLelo.';
@@ -1691,6 +1699,7 @@ function App() {
       }
       const novos = registrarConviteLinkAssinado(convitesLink, {
         token: assinado.token,
+        criadoEm: assinado.criadoEm,
         expiraEm: assinado.expiraEm,
         apresentacao: texto,
         convidadorNome: perfil.nome,
@@ -1703,6 +1712,14 @@ function App() {
     },
     [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir],
   );
+
+  const recusarConviteRecebidoAcao = useCallback(async (): Promise<string | null> => {
+    if (!conviteToken) return 'Não encontrei o convite para recusar.';
+    const r = await recusarConviteServidor(conviteToken, lerSessaoBanco()?.email || perfil.email || perfil.usuario.replace(/^@/, ''));
+    if (!r.ok) return r.mensagem || 'Não consegui gravar a recusa agora. Tente de novo.';
+    setVeredictoServidor((atual) => atual ? { ...atual, estado: 'recusado' } : atual);
+    return null;
+  }, [conviteToken, perfil.email, perfil.usuario]);
 
   const revogarConviteLinkAcao = useCallback(
     async (id: string): Promise<string | null> => {
@@ -1745,10 +1762,11 @@ function App() {
         manterEstadoRede(CHAVES.convitesLink, comHash);
       }
       if (hashes.length === 0) return;
-      const aceites = await sincronizarAceitesServidor(hashes);
-      if (!aceites) return;
-      const merged = aplicarAceitesServidor(comHash, carimbos, aceites);
-      if (merged.novosCarimbos > 0 || merged.convites.some((c, i) => c.usos !== comHash[i]?.usos)) {
+      const sincronizado = await sincronizarConvitesBanco(hashes);
+      if (!sincronizado) return;
+      const mergedAceites = aplicarAceitesServidor(comHash, carimbos, sincronizado.aceites);
+      const merged = { ...mergedAceites, convites: aplicarEstadosConvitesServidor(mergedAceites.convites, sincronizado.estados) };
+      if (merged.novosCarimbos > 0 || JSON.stringify(merged.convites) !== JSON.stringify(comHash)) {
         setConvitesLink(merged.convites);
         setCarimbos(merged.carimbos);
         manterEstadoRede(CHAVES.convitesLink, merged.convites);
@@ -3350,8 +3368,9 @@ function App() {
                 completo e exigente (CNPJ, razão social, responsável, acessibilidade do local) e a
                 conta nasce aguardando o administrador validar a veracidade dos dados; o uso da
                 rede só é liberado depois da aprovação.
-                {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
+                {conviteEstado === 'expirado' && ' Este convite expirou — cada link novo vale 12 horas. Peça um convite novo.'}
                 {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
+                {conviteEstado === 'recusado' && ' Este convite foi recusado. Peça um convite novo.'}
                 {conviteEstado === 'inexistente' && conviteToken && ' Este link de convite não é válido. Confira o link ou peça um convite novo.'}
                 {!conviteToken && ' Peça um link de convite para alguém que já está no ParaLelo e abra o cadastro por esse link.'}
               </div>
@@ -3414,6 +3433,7 @@ function App() {
           empresarialSemConvite={perfilExiste && perfil.tipoConta === 'empresarial'}
           statusValidacaoEmpresa={statusEmpresa}
           onCriarEmpresarial={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}
+          onRecusarConvite={recusarConviteRecebidoAcao}
         />
         <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>

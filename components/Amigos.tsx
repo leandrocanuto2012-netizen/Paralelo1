@@ -5,7 +5,7 @@
 // amigo, convite ou encontro inventado.
 import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, AlvoDenuncia, Amigo, Carimbo, ConviteAmizade, ConviteLink, Encontro, EventoConvite, MotivoDenuncia, Privacidade } from '../lib/types';
-import { conviteDoPassaporte, conviteLinkExpirado, formatarValidadeConvite, mensagemConviteAmizade, podeCancelarConviteLink, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
+import { conviteDoPassaporte, conviteLinkExpirado, formatarTempoRestanteConvite, formatarValidadeConvite, mensagemConviteAmizade, podeCancelarConviteLink, ROTULO_STATUS_CONVITE_LINK, statusConviteLink } from '../lib/store';
 import type { PontuacaoConvidador } from '../lib/store';
 import { podeVer, visibilidadeEfetiva } from '../lib/store';
 import { descrever, falar } from '../lib/voz';
@@ -115,8 +115,14 @@ export default function Amigos({
   const [limiteConvites, setLimiteConvites] = useState<LimiteConvites | null>(null);
   const [limiteConferido, setLimiteConferido] = useState(false);
   const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
+  const [agora, setAgora] = useState(() => Date.now());
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
+
+  useEffect(() => {
+    const relogio = window.setInterval(() => setAgora(Date.now()), 30000);
+    return () => window.clearInterval(relogio);
+  }, []);
 
   useEffect(() => {
     let ativo = true;
@@ -235,7 +241,7 @@ export default function Amigos({
       }
       setErro(null);
       setApresentacao('');
-      setAviso('Convite criado! O passaporte está abaixo — compartilhe o link ou o QR. Ele vale por 1 dia.');
+      setAviso('Convite criado! O passaporte está abaixo — compartilhe o link ou o QR. Ele vale por 12 horas.');
       void falar('Convite criado!', config);
     } finally {
       setGerandoConvite(false);
@@ -371,7 +377,7 @@ export default function Amigos({
         <h3 style={{ margin: '24px 0 6px' }}>Convidar para o ParaLelo</h3>
         <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
           Só entra no ParaLelo quem tem um link de convite — sem link, ninguém cria conta.
-          Escreva uma apresentação curta e gere o seu Passaporte ParaLelo com QR. Cada link vale por 1 dia.
+          Escreva uma apresentação curta e gere o seu Passaporte ParaLelo com QR. Cada link novo vale por 12 horas.
           Quando alguém entrar com o seu link, o seu passaporte ganha um carimbo.
         </p>
         <p role="status" style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
@@ -436,14 +442,18 @@ export default function Amigos({
               <div className="lista-item-corpo">
                 <div className="lista-item-titulo">“{c.apresentacao}”</div>
                 <div className="lista-item-sub">
-                  {c.revogado
-                    ? 'Cancelado/revogado'
-                    : conviteLinkExpirado(c)
-                      ? 'Expirado — não vale mais e não trava convite novo'
+                  {c.usos > 0
+                    ? 'Aceito — cadastro feito; não é possível revogar'
+                    : c.recusado
+                      ? 'Recusado pelo convidado — vaga liberada'
+                      : c.revogado && !c.canceladoAutomatico
+                        ? 'Revogado por quem convidou — vaga liberada'
+                        : conviteLinkExpirado(c)
+                          ? 'Expirado e cancelado automaticamente — vaga liberada'
                       : status === 'enviado'
                       ? 'Pendente — ocupa 1 das 3 vagas; se não efetivar, revogue para liberar'
                       : ROTULO_STATUS_CONVITE_LINK[status]}{' '}
-                  · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} · {c.assinado ? 'Assinado ✓' : 'Link simples'}
+                  · {c.usos} {c.usos === 1 ? 'cadastro' : 'cadastros'} · vale até {formatarValidadeConvite(c.expiraEm)} ({formatarTempoRestanteConvite(c.expiraEm, agora)}) · {c.assinado ? 'Assinado ✓' : 'Link simples'}
                 </div>
               </div>
               {podeCancelarConviteLink(c) && (

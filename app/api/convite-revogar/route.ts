@@ -3,7 +3,7 @@
 // partir daí, a validação recusa o link em qualquer aparelho — não só
 // na lista local de quem criou. Sem Supabase configurado, responde 501
 // 'nao-configurado': o app já revogou localmente, mas o link continua
-// valendo em outros aparelhos até expirar (24h).
+// valendo em outros aparelhos até expirar (validade real do link).
 
 import { registrarRevogacaoServidorDetalhado, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
 
@@ -29,8 +29,14 @@ export async function POST(req: Request) {
       { status: 501 },
     );
   }
-  const gravou = await registrarRevogacaoServidorDetalhado(token, supabase);
+  const gravou = await registrarRevogacaoServidorDetalhado(token, supabase, undefined, { segredo: process.env.CONVITE_SECRET || '' });
   if (!gravou.ok) {
+    if (gravou.codigo === 'convite-aceito') {
+      return Response.json(
+        { ok: false, erro: 'convite-aceito', mensagem: 'Este convite já foi aceito e o usuário já se cadastrou. Não é possível revogar depois do cadastro.' },
+        { status: 409 },
+      );
+    }
     const tabelaFaltando = gravou.codigo === 'PGRST205' || gravou.codigo === '42P01' || gravou.status === 404;
     const semPermissao = gravou.codigo === '42501' || gravou.status === 401 || gravou.status === 403;
     return Response.json(

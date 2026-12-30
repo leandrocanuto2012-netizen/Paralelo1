@@ -535,7 +535,7 @@ export interface Laudo {
 }
 
 // ---------- Convites por link (só com convite dá para criar conta) ----------
-// Link de convite: dura exatamente 1 dia (24h) a partir da criação.
+// Link de convite novo: dura exatamente 12 horas a partir da criação.
 // O token, quem convidou, quando foi criado e quando expira ficam
 // guardados localmente e são conferidos no cadastro.
 export interface ConviteLink {
@@ -546,8 +546,11 @@ export interface ConviteLink {
   convidadorUsuario: string;
   convidadorFoto?: string; // foto real ou nada (nunca foto inventada)
   criadoEm: number;
-  expiraEm: number; // criadoEm + 24h
+  expiraEm: number; // validade real assinada/gravada (novos: criadoEm + 12h)
   revogado: boolean;
+  recusado?: boolean; // convidado recusou de verdade no servidor
+  recusadoEm?: number;
+  canceladoAutomatico?: boolean; // expirou sem cadastro e foi cancelado/excluído da vaga
   usos: number; // quantas pessoas já se cadastraram com este link
   assinado?: boolean; // true quando o link foi emitido pelo ParaLelo (cv2, HMAC)
   tokenHash?: string; // SHA-256 do token — casa o link com os aceites do ParaLelo

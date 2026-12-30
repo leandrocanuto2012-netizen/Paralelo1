@@ -31,6 +31,7 @@ export type EstadoConviteServidor =
   | 'aceito'
   | 'expirado'
   | 'revogado'
+  | 'recusado'
   | 'inexistente'
   | 'forjado'
   | 'nao-configurado';
@@ -41,9 +42,12 @@ export interface ResultadoValidacaoConvite {
   convidadorNome?: string;
   convidadorUsuario?: string;
   apresentacao?: string;
+  criadoEm?: number;
   expiraEm?: number;
   revogacaoVerificada: boolean; // false quando o Supabase não respondeu ou não está disponível
   aceiteRegistrado?: boolean;
+  canceladoAutomatico?: boolean;
+  recusadoEm?: number;
 }
 
 export interface AceiteServidor {
@@ -101,21 +105,23 @@ export interface DadosTokenConviteV2 extends DadosTokenConvite {
 // Carga: {v:2, id, n, u, e, a}. O id é aleatório por link (um link por
 // linha no registro do Supabase).
 export function gerarTokenConviteAssinado(
-  input: { convidadorNome: string; convidadorUsuario: string; expiraEm: number; apresentacao: string },
+  input: { convidadorNome: string; convidadorUsuario: string; criadoEm?: number; expiraEm: number; apresentacao: string },
   segredo: string,
-): { token: string; id: string; expiraEm: number } {
+): { token: string; id: string; criadoEm: number; expiraEm: number } {
   const id = randomUUID();
+  const criadoEm = input.criadoEm ?? input.expiraEm - DURACAO_CONVITE_MS;
   const carga = JSON.stringify({
     v: 2,
     id,
     n: input.convidadorNome.trim(),
     u: input.convidadorUsuario.trim(),
+    c: criadoEm,
     e: input.expiraEm,
     a: input.apresentacao.trim(),
   });
   const cargaB64 = paraB64url(Buffer.from(carga, 'utf8'));
   const hmac = createHmac('sha256', segredo).update(cargaB64).digest();
-  return { token: `cv2.${cargaB64}.${paraB64url(hmac)}`, id, expiraEm: input.expiraEm };
+  return { token: `cv2.${cargaB64}.${paraB64url(hmac)}`, id, criadoEm, expiraEm: input.expiraEm };
 }
 
 // Decodifica a carga de um cv2 SEM verificar a assinatura — só para
@@ -139,11 +145,13 @@ export function decodificarTokenConviteV2(token: string | null | undefined): Dad
   if (typeof d.n !== 'string' || !d.n.trim()) return null;
   if (typeof d.u !== 'string') return null;
   if (typeof d.e !== 'number' || !Number.isFinite(d.e) || d.e <= 0) return null;
+  if (d.c !== undefined && (typeof d.c !== 'number' || !Number.isFinite(d.c) || d.c <= 0 || d.c > d.e)) return null;
   if (d.a !== undefined && typeof d.a !== 'string') return null;
   return {
     id: d.id.trim(),
     convidadorNome: d.n.trim(),
     convidadorUsuario: d.u.trim(),
+    criadoEm: typeof d.c === 'number' ? d.c : undefined,
     expiraEm: d.e,
     apresentacao: typeof d.a === 'string' ? d.a : '',
   };
@@ -382,21 +390,26 @@ export async function situacaoConvitesBanco(
   }
   const carimbos = carimbosVistos.size;
   const taxaAceitacao = todos.length === 0 ? null : hashesAceitos.size / todos.length;
+  // Expirou sem cadastro: cancela/exclui automaticamente da vaga.
+  // Aceite anterior manda e nunca é cancelado; login/cadastro parcial
+  // da pessoa não é tocado.
+  for (const c of todos.filter((x) => agora >= x.expiraEm && !hashesAceitos.has(x.hash))) {
+    await registrarCancelamentoHash(c.hash, 'expirado-automatico', supabase, buscar);
+  }
   const candidatos = todos.filter((c) => agora < c.expiraEm && !hashesAceitos.has(c.hash));
   let pendentes = candidatos.length;
   if (candidatos.length > 0) {
     const listaPendentes = candidatos.map((c) => encodeURIComponent(c.hash)).join(',');
-    const revogados = await restSelect(
-      supabase,
-      'convites_revogados',
-      `select=token_hash&token_hash=in.(${listaPendentes})&limit=1000`,
-      buscar,
-    );
+    const [revogados, recusados] = await Promise.all([
+      restSelect(supabase, 'convites_revogados', `select=token_hash&token_hash=in.(${listaPendentes})&limit=1000`, buscar),
+      restSelect(supabase, 'recusas_convite', `select=token_hash&token_hash=in.(${listaPendentes})&limit=1000`, buscar),
+    ]);
     if (revogados === null) return null;
-    const hashesRevogados = new Set(
-      revogados.map((l) => l.token_hash).filter((h): h is string => typeof h === 'string'),
-    );
-    pendentes = candidatos.filter((c) => !hashesRevogados.has(c.hash)).length;
+    const encerrados = new Set([
+      ...revogados.map((l) => l.token_hash),
+      ...(recusados || []).map((l) => l.token_hash),
+    ].filter((h): h is string => typeof h === 'string'));
+    pendentes = candidatos.filter((c) => !encerrados.has(c.hash)).length;
   }
   return {
     pendentes,
@@ -484,7 +497,35 @@ export interface OpcoesValidacao {
   convidadoUsuario?: string;
 }
 
-// Verifica um token no ParaLelo: assinatura (cv2), validade (24h) e
+async function aceitesDoHash(token: string, supabase: SupabaseRest | null, buscar: FetchRest) {
+  if (!supabase) return null;
+  return restSelect(supabase, 'aceites_convite', `select=token_hash,convidado_usuario,criado_em&token_hash=eq.${hashTokenConvite(token)}&limit=100`, buscar);
+}
+
+async function recusaDoHash(token: string, supabase: SupabaseRest | null, buscar: FetchRest) {
+  if (!supabase) return null;
+  const linhas = await restSelect(supabase, 'recusas_convite', `select=token_hash,recusado_em&token_hash=eq.${hashTokenConvite(token)}&limit=1`, buscar);
+  return linhas && linhas.length ? linhas[0] : null;
+}
+
+export async function registrarCancelamentoHash(
+  tokenHash: string,
+  motivo: 'revogado' | 'expirado-automatico',
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<ResultadoRegistroBanco> {
+  if (!supabase) return { ok: false, codigo: 'nao-configurado' };
+  const comMotivo = await restInsert(supabase, 'convites_revogados', { token_hash: tokenHash, motivo }, buscar);
+  if (comMotivo.ok) return comMotivo;
+  // Banco ainda sem a coluna motivo: o cancelamento real continua
+  // gravado pelo hash; o SQL do ciclo acrescenta o motivo depois.
+  if (comMotivo.codigo === 'PGRST204' || comMotivo.codigo === '42703') {
+    return restInsert(supabase, 'convites_revogados', { token_hash: tokenHash }, buscar);
+  }
+  return comMotivo;
+}
+
+// Verifica um token no ParaLelo: assinatura (cv2), validade real e
 // revogação (tabela). cv1 sem assinatura é recusado ('forjado').
 export async function validarConviteNoServidor(
   token: string,
@@ -508,12 +549,7 @@ export async function validarConviteNoServidor(
   const aceiteJaRegistrado = async (): Promise<boolean> => {
     const usuario = opts.convidadoUsuario?.trim().toLowerCase();
     if (!usuario || !opts.supabase) return false;
-    const linhas = await restSelect(
-      opts.supabase,
-      'aceites_convite',
-      `select=token_hash,convidado_usuario&token_hash=eq.${hashTokenConvite(token)}&limit=100`,
-      buscar,
-    );
+    const linhas = await aceitesDoHash(token, opts.supabase, buscar);
     return Boolean(linhas?.some((l) => l.token_hash === hashTokenConvite(token) && typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario));
   };
 
@@ -530,16 +566,21 @@ export async function validarConviteNoServidor(
     // expiração só impede novo cadastro ainda não aceito, nunca
     // inibe login/perfil/postagem de usuário existente.
     if (await aceiteJaRegistrado()) {
-      return { estado: 'aceito', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: true, aceiteRegistrado: true };
+      return { estado: 'aceito', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, criadoEm: d.criadoEm, expiraEm: d.expiraEm, revogacaoVerificada: true, aceiteRegistrado: true };
+    }
+    const recusa = await recusaDoHash(token, opts.supabase ?? null, buscar);
+    if (recusa) {
+      return { estado: 'recusado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, criadoEm: d.criadoEm, expiraEm: d.expiraEm, revogacaoVerificada: true, recusadoEm: typeof recusa.recusado_em === 'string' ? Date.parse(recusa.recusado_em) || undefined : undefined };
     }
     if (agora >= d.expiraEm) {
-      return { estado: 'expirado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: false };
+      const cancelou = await registrarCancelamentoHash(hashTokenConvite(token), 'expirado-automatico', opts.supabase ?? null, buscar);
+      return { estado: 'expirado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, criadoEm: d.criadoEm, expiraEm: d.expiraEm, revogacaoVerificada: cancelou.ok, canceladoAutomatico: cancelou.ok };
     }
     const revogado = await revogadoNoServidor(hashTokenConvite(token));
     if (revogado === true) {
-      return { estado: 'revogado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: true };
+      return { estado: 'revogado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, criadoEm: d.criadoEm, expiraEm: d.expiraEm, revogacaoVerificada: true };
     }
-    return { estado: 'valido', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: revogado !== null };
+    return { estado: 'valido', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, criadoEm: d.criadoEm, expiraEm: d.expiraEm, revogacaoVerificada: revogado !== null };
   }
 
   if (token.startsWith('cv1.')) {
@@ -631,18 +672,23 @@ export async function registrarAceiteServidor(
   return gravou.ok ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
 }
 
-// Revoga/cancela de verdade: grava o hash na tabela de revogados. A
-// validação recusa o link em qualquer aparelho a partir daí. Vale
-// também para convite já expirado (cancelar o expirado libera o
-// Passaporte e o link continua barrando quem recebe). Repetir a
-// revogação do mesmo link não duplica nem falha (ignore-duplicates).
+// Quem convidou só revoga até o cadastro/aceite. Se já existe aceite
+// no banco, o servidor recusa a revogação e o usuário permanece.
+// Expirado sem aceite vira cancelamento automático; recusado já está
+// encerrado e liberou a vaga.
 export async function registrarRevogacaoServidorDetalhado(
   token: string,
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
+  opts: { segredo?: string; agora?: number } = {},
 ): Promise<ResultadoRegistroBanco> {
   if (!supabase) return { ok: false, codigo: 'nao-configurado' };
-  return restInsert(supabase, 'convites_revogados', { token_hash: hashTokenConvite(token) }, buscar);
+  const aceites = await aceitesDoHash(token, supabase, buscar);
+  if (aceites && aceites.length > 0) return { ok: false, codigo: 'convite-aceito' };
+  if (await recusaDoHash(token, supabase, buscar)) return { ok: true };
+  const dados = decodificarTokenConviteV2(token);
+  const expirado = Boolean(dados && (opts.agora ?? Date.now()) >= dados.expiraEm);
+  return registrarCancelamentoHash(hashTokenConvite(token), expirado ? 'expirado-automatico' : 'revogado', supabase, buscar);
 }
 
 export async function registrarRevogacaoServidor(
@@ -651,6 +697,70 @@ export async function registrarRevogacaoServidor(
   buscar: FetchRest = buscarPadrao,
 ): Promise<boolean> {
   return (await registrarRevogacaoServidorDetalhado(token, supabase, buscar)).ok;
+}
+
+// Convidado recusa de verdade: grava recusa no banco, quem convidou
+// vê recusado, vaga libera e nenhum aceite/carimbo é criado. Se já
+// cadastrou/aceitou, recusa posterior não inibe o usuário.
+export async function registrarRecusaServidor(
+  token: string,
+  opts: OpcoesValidacao,
+): Promise<{ ok: boolean; erro?: string }> {
+  if (!opts.supabase) return { ok: false, erro: 'nao-configurado' };
+  const buscar = opts.buscar ?? buscarPadrao;
+  const aceites = await aceitesDoHash(token, opts.supabase, buscar);
+  const usuario = opts.convidadoUsuario?.trim().toLowerCase();
+  if (aceites?.some((l) => !usuario || (typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario))) {
+    return { ok: false, erro: 'aceito' };
+  }
+  const validacao = await validarConviteNoServidor(token, opts);
+  if (validacao.estado === 'recusado') return { ok: true };
+  if (validacao.estado !== 'valido') return { ok: false, erro: validacao.estado };
+  const gravou = await restInsert(opts.supabase, 'recusas_convite', { token_hash: hashTokenConvite(token) }, buscar);
+  return gravou.ok ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
+}
+
+export interface EstadoConviteServidorResumo {
+  tokenHash: string;
+  estado: 'aceito' | 'recusado' | 'revogado' | 'expirado';
+  em?: number;
+}
+
+// Estados reais dos links de quem convidou, para passaporte/lista.
+// Expirado sem aceite é cancelado automaticamente aqui também.
+export async function buscarEstadosConvites(
+  hashes: string[],
+  supabase: SupabaseRest | null,
+  agora: number = Date.now(),
+  buscar: FetchRest = buscarPadrao,
+): Promise<EstadoConviteServidorResumo[]> {
+  if (!supabase) return [];
+  const limpos = [...new Set(hashes.filter((h) => /^[0-9a-f]{64}$/.test(h)))].slice(0, 200);
+  if (!limpos.length) return [];
+  const lista = limpos.map((h) => encodeURIComponent(h)).join(',');
+  const [convites, aceites, recusas, revogados] = await Promise.all([
+    restSelect(supabase, 'convites', `select=token_hash,expira_em&token_hash=in.(${lista})&limit=1000`, buscar),
+    restSelect(supabase, 'aceites_convite', `select=token_hash,criado_em&token_hash=in.(${lista})&limit=1000`, buscar),
+    restSelect(supabase, 'recusas_convite', `select=token_hash,recusado_em&token_hash=in.(${lista})&limit=1000`, buscar),
+    restSelect(supabase, 'convites_revogados', `select=token_hash,revogado_em,motivo&token_hash=in.(${lista})&limit=1000`, buscar),
+  ]);
+  const aceitos = new Set((aceites || []).map((l) => String(l.token_hash)));
+  const recusados = new Map((recusas || []).map((l) => [String(l.token_hash), l]));
+  const revogadosMap = new Map((revogados || []).map((l) => [String(l.token_hash), l]));
+  const estados: EstadoConviteServidorResumo[] = [];
+  for (const c of convites || []) {
+    const hash = String(c.token_hash);
+    if (aceitos.has(hash)) { estados.push({ tokenHash: hash, estado: 'aceito' }); continue; }
+    if (recusados.has(hash)) { estados.push({ tokenHash: hash, estado: 'recusado', em: Date.parse(String(recusados.get(hash)?.recusado_em || '')) || undefined }); continue; }
+    const expira = typeof c.expira_em === 'string' ? Date.parse(c.expira_em) : NaN;
+    if (Number.isFinite(expira) && agora >= expira) {
+      await registrarCancelamentoHash(hash, 'expirado-automatico', supabase, buscar);
+      estados.push({ tokenHash: hash, estado: 'expirado', em: expira });
+      continue;
+    }
+    if (revogadosMap.has(hash)) estados.push({ tokenHash: hash, estado: 'revogado', em: Date.parse(String(revogadosMap.get(hash)?.revogado_em || '')) || undefined });
+  }
+  return estados;
 }
 
 // Aceites dos links do convidador (pelos hashes dos links dele).

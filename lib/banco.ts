@@ -2744,6 +2744,7 @@ export interface ConviteAdminResumo {
   criadoEm?: string;
   expiraEm?: string;
   aceito: boolean;
+  estado: 'aceito' | 'recusado' | 'revogado' | 'expirado' | 'pendente';
 }
 
 function mascararEmail(email: string): string {
@@ -2762,21 +2763,35 @@ export async function listarConvitesAdminBanco(): Promise<{
 }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { estado: 'sem-sessao', convites: [] };
-  const [convites, aceites] = await Promise.all([
+  const [convites, aceites, recusas, revogados] = await Promise.all([
     linhasBanco<Record<string, unknown>>(
       'convites?select=token_hash,convidador_usuario,expira_em,criado_em&order=criado_em.desc&limit=100',
     ),
     linhasBanco<Record<string, unknown>>(
       'aceites_convite?select=token_hash,convidado_nome,convidado_usuario,criado_em&order=criado_em.desc&limit=200',
     ),
+    linhasBanco<Record<string, unknown>>('recusas_convite?select=token_hash,recusado_em&order=recusado_em.desc&limit=200'),
+    linhasBanco<Record<string, unknown>>('convites_revogados?select=token_hash,revogado_em,motivo&order=revogado_em.desc&limit=200'),
   ]);
   if (convites === null && aceites === null)
     return { estado: 'erro', convites: [], mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   const aceitePorHash = new Map<string, Record<string, unknown>>();
   for (const a of aceites || []) if (typeof a.token_hash === 'string') aceitePorHash.set(a.token_hash, a);
+  const recusados = new Set((recusas || []).map((r) => String(r.token_hash)));
+  const revogadosMap = new Map((revogados || []).map((r) => [String(r.token_hash), r]));
   const hashesConvites = new Set((convites || []).map((c) => String(c.token_hash)));
   const lista: ConviteAdminResumo[] = (convites || []).map((c) => {
     const aceite = aceitePorHash.get(String(c.token_hash));
+    const expira = typeof c.expira_em === 'string' ? Date.parse(c.expira_em) : NaN;
+    const estado = aceite
+      ? 'aceito' as const
+      : recusados.has(String(c.token_hash))
+        ? 'recusado' as const
+        : Number.isFinite(expira) && Date.now() >= expira
+          ? 'expirado' as const
+          : revogadosMap.has(String(c.token_hash))
+            ? 'revogado' as const
+            : 'pendente' as const;
     return {
       donoMascarado: mascararEmail(String(c.convidador_usuario || 'desconhecido')),
       convidadoNome: aceite && typeof aceite.convidado_nome === 'string' ? aceite.convidado_nome : undefined,
@@ -2784,6 +2799,7 @@ export async function listarConvitesAdminBanco(): Promise<{
       criadoEm: typeof c.criado_em === 'string' ? c.criado_em : undefined,
       expiraEm: typeof c.expira_em === 'string' ? c.expira_em : undefined,
       aceito: Boolean(aceite),
+      estado,
     };
   });
   for (const a of aceites || []) {
@@ -2794,6 +2810,7 @@ export async function listarConvitesAdminBanco(): Promise<{
         convidadoUsuario: typeof a.convidado_usuario === 'string' ? a.convidado_usuario : undefined,
         criadoEm: typeof a.criado_em === 'string' ? a.criado_em : undefined,
         aceito: true,
+        estado: 'aceito',
       });
     }
   }

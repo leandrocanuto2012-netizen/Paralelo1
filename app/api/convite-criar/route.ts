@@ -87,9 +87,10 @@ export async function POST(req: Request) {
       { status: 503 },
     );
   }
-  const expiraEm = Date.now() + DURACAO_CONVITE_MS;
+  const criadoEm = Date.now();
+  const expiraEm = criadoEm + DURACAO_CONVITE_MS;
   const { token } = gerarTokenConviteAssinado(
-    { convidadorNome, convidadorUsuario, expiraEm, apresentacao },
+    { convidadorNome, convidadorUsuario, criadoEm, expiraEm, apresentacao },
     segredo,
   );
   // Convite anterior expirado/revogado NÃO trava este registro: token
@@ -121,5 +122,5 @@ export async function POST(req: Request) {
     pendentes: avaliacao.limite.pendentes + 1,
     restantes: avaliacao.limite.restantes === null ? null : Math.max(0, avaliacao.limite.restantes - 1),
   };
-  return Response.json({ ok: true, token, expiraEm, url: urlConvite(token), limite: limiteDepois });
+  return Response.json({ ok: true, token, criadoEm, expiraEm, url: urlConvite(token), limite: limiteDepois });
 }

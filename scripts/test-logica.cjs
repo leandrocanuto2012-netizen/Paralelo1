@@ -1035,14 +1035,22 @@ function linkTeste(agora) {
     convidadorUsuario: '@leandro',
   }, agora);
 }
-test('convite: link válido dentro de 24h e expirado depois', () => {
+test('convite: link novo válido por 12h e expirado depois', () => {
   const [c] = linkTeste(AGORA_CONVITE);
+  eq(store.DURACAO_CONVITE_MS, 12 * 60 * 60 * 1000);
   eq(c.expiraEm - c.criadoEm, store.DURACAO_CONVITE_MS);
+  eq(store.formatarDuracaoConvite(c.criadoEm, c.expiraEm), '12 horas');
+  eq(store.formatarTempoRestanteConvite(c.expiraEm, AGORA_CONVITE), 'faltam 12h');
+  eq(store.formatarTempoRestanteConvite(c.expiraEm, AGORA_CONVITE + 90 * 60 * 1000), 'faltam 10h 30min');
   eq(store.estadoConviteLink([c], c.token, AGORA_CONVITE + 60 * 60 * 1000), 'valido');
-  eq(store.estadoConviteLink([c], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+  eq(store.estadoConviteLink([c], c.token, c.expiraEm - 1), 'valido');
+  const antigoPendente = { ...c, criadoEm: AGORA_CONVITE, expiraEm: AGORA_CONVITE + 24 * 60 * 60 * 1000 };
+  eq(store.formatarDuracaoConvite(antigoPendente.criadoEm, antigoPendente.expiraEm), '24 horas');
+  eq(store.estadoConviteLink([antigoPendente], antigoPendente.token, AGORA_CONVITE + 13 * 60 * 60 * 1000), 'valido');
+  eq(store.estadoConviteLink([c], c.token, AGORA_CONVITE + 12 * 60 * 60 * 1000), 'expirado');
   eq(store.estadoConviteLink([c], 'token-inexistente', AGORA_CONVITE), 'inexistente');
   eq(store.podeCriarConta([c], c.token, AGORA_CONVITE + 60 * 60 * 1000), true);
-  eq(store.podeCriarConta([c], c.token, AGORA_CONVITE + 25 * 60 * 60 * 1000), false);
+  eq(store.podeCriarConta([c], c.token, AGORA_CONVITE + 12 * 60 * 60 * 1000), false);
   eq(store.podeCriarConta([], 'qualquer', AGORA_CONVITE), false);
 });
 test('convite: cadastro bloqueado sem link e liberado com link válido', () => {
@@ -1071,7 +1079,7 @@ test('convite: cadastro com o link carimba o passaporte; expirado/revogado não 
   const repetido = store.registrarUsoConvite(uso.convites, uso.carimbos, c.token, 'Maria', AGORA_CONVITE + 2000);
   eq(repetido.carimbos.length, 1);
   eq(repetido.convites[0].usos, 2);
-  joga(() => store.registrarUsoConvite([c], [], c.token, 'João', AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado não carimba');
+  joga(() => store.registrarUsoConvite([c], [], c.token, 'João', AGORA_CONVITE + 12 * 60 * 60 * 1000), 'expirado não carimba');
   const revogados = store.revogarConviteLink([c], c.id);
   joga(() => store.registrarUsoConvite(revogados, [], c.token, 'João', AGORA_CONVITE), 'revogado não carimba');
 });
@@ -1084,8 +1092,8 @@ test('convite: estado de cada link (enviado/aceito/recusado/expirado)', () => {
   const revogado = store.revogarConviteLink([d], d.id)[0];
   eq(store.statusConviteLink(a, AGORA_CONVITE), 'enviado');
   eq(store.statusConviteLink(comUso.convites[0], AGORA_CONVITE), 'aceito');
-  eq(store.statusConviteLink(revogado, AGORA_CONVITE), 'recusado');
-  eq(store.statusConviteLink(e, AGORA_CONVITE + 25 * 60 * 60 * 1000), 'expirado');
+  eq(store.statusConviteLink(revogado, AGORA_CONVITE), 'revogado');
+  eq(store.statusConviteLink(e, AGORA_CONVITE + 12 * 60 * 60 * 1000), 'expirado');
 });
 
 // ---------- convite autocontido entre aparelhos + saudação sem nome (2026-12-07) ----------
@@ -1309,7 +1317,7 @@ const SUPABASE_TESTE = { url: 'https://teste.supabase.co', chave: 'chave-teste' 
 const AGORA_CV2 = Date.parse('2026-12-07T12:00:00-03:00');
 function tokenCv2Teste(agora) {
   return conviteServidor.gerarTokenConviteAssinado(
-    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: agora + store.DURACAO_CONVITE_MS, apresentacao: 'Oi, vem!' },
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', criadoEm: agora, expiraEm: agora + store.DURACAO_CONVITE_MS, apresentacao: 'Oi, vem!' },
     SEGREDO_TESTE,
   );
 }
@@ -1335,7 +1343,9 @@ test('convite assinado: gerar cv2, verificar HMAC e decodificar a carga', () => 
   const dados = conviteServidor.decodificarTokenConviteV2(token);
   eq(dados.convidadorNome, 'Leandro');
   eq(dados.convidadorUsuario, '@leandro');
+  eq(dados.criadoEm, AGORA_CV2);
   eq(dados.expiraEm, expiraEm);
+  eq(expiraEm - dados.criadoEm, 12 * 60 * 60 * 1000);
   eq(dados.apresentacao, 'Oi, vem!');
   const ver = conviteServidor.verificarTokenConviteAssinado(token, SEGREDO_TESTE);
   ok(ver.valido, 'assinatura válida com o segredo certo');
@@ -1363,7 +1373,7 @@ test('convite assinado: carga adulterada ou segredo errado é forjado', async ()
   ok(!r.assinado, 'forjado não é assinado');
 });
 
-test('convite assinado: válido dentro de 24h e expirado depois, no servidor', async () => {
+test('convite assinado: válido por 12h e expirado depois, no servidor', async () => {
   const { token } = tokenCv2Teste(AGORA_CV2);
   const buscar = buscarFalso([]);
   const r = await conviteServidor.validarConviteNoServidor(token, {
@@ -1379,7 +1389,7 @@ test('convite assinado: válido dentro de 24h e expirado depois, no servidor', a
   const expirado = await conviteServidor.validarConviteNoServidor(token, {
     segredo: SEGREDO_TESTE,
     supabase: SUPABASE_TESTE,
-    agora: AGORA_CV2 + 25 * 60 * 60 * 1000,
+    agora: AGORA_CV2 + 12 * 60 * 60 * 1000,
     buscar,
   });
   eq(expirado.estado, 'expirado');
@@ -1458,7 +1468,7 @@ test('convite: aceite só de convite válido e grava a linha certa no servidor',
   const r2 = await conviteServidor.registrarAceiteServidor(
     token,
     { nome: 'João', usuario: '@joao' },
-    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CV2 + 25 * 60 * 60 * 1000, buscar: buscar2 },
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CV2 + 12 * 60 * 60 * 1000, buscar: buscar2 },
   );
   eq(r2.ok, false);
   ok(!buscar2.chamadas.some((ch) => ch.url.includes('aceites_convite') && ch.init?.method === 'POST'), 'expirado não grava aceite novo');
@@ -2084,7 +2094,7 @@ test('convite expirado: nao trava novo, cancelar expirado grava, falha honesta',
   }];
   eq(store.statusConviteLink(listaAntiga[0], agora), 'expirado', 'anterior aparece expirado');
   ok(store.conviteLinkExpirado(listaAntiga[0], agora) && !store.conviteLinkVale(listaAntiga[0], agora), 'expirado nao vale');
-  ok(store.podeCancelarConviteLink(listaAntiga[0]), 'expirado pode cancelar');
+  ok(!store.podeCancelarConviteLink(listaAntiga[0], agora), 'expirado ja cancelado automaticamente nao revoga de novo');
   const vAntigo = await conviteServidor.validarConviteNoServidor(antigo.token,
     { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora, buscar: buscarBanco });
   eq(vAntigo.estado, 'expirado', 'expirado barra quem recebe com estado claro');
@@ -2129,9 +2139,9 @@ test('convite expirado: nao trava novo, cancelar expirado grava, falha honesta',
   const servidor = fs.readFileSync(path.join(__dirname, '..', 'lib', 'convite-servidor.ts'), 'utf8');
   ok(servidor.includes('resolution=ignore-duplicates') && !servidor.includes("Prefer: 'resolution=merge-duplicates'"), 'sem upsert que exige UPDATE');
   const passaporte = fs.readFileSync(path.join(__dirname, '..', 'components', 'PassaporteConvite.tsx'), 'utf8');
-  ok(passaporte.includes('Cancelar link expirado') && passaporte.includes('QR desativado'), 'passaporte mostra expirado e cancelar');
+  ok(passaporte.includes('Expirado e cancelado automaticamente') && passaporte.includes('QR desativado'), 'passaporte mostra expirado cancelado');
   const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
-  ok(amigos.includes('Cancelar link expirado') && amigos.includes('conviteDoPassaporte'), 'lista cancela expirado');
+  ok(amigos.includes('Expirado e cancelado automaticamente') && amigos.includes('conviteDoPassaporte'), 'lista mostra expirado cancelado');
 });
 
 
@@ -2815,6 +2825,62 @@ test('convite expirado nao inibe existente: aceite antes, expira depois, login F
   const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
   ok(page.includes('Gmail/Facebook/link já autenticado não cai em login local'), 'salvar Gmail entra');
   ok(page.includes('Conta empresarial sem convite') && page.includes('Tentar novamente'), 'sem tela morta');
+});
+
+
+
+test('ciclo convite 12h: expirado cancela libera, recusado aparece, revogar so antes aceite', async () => {
+  const agora = Date.now();
+  const tabelas = { convites: [], aceites: [], recusas: [], revogados: [] };
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados });
+  const hashesDaUrl = (url) => { const m = /in\.\(([^)]*)\)/.exec(decodeURIComponent(url)); return m ? m[1].split(',').filter(Boolean) : []; };
+  const buscar = async (url, init = {}) => {
+    const tabela = ['recusas_convite','convites_revogados','aceites_convite','convites'].find((t) => url.includes(`/rest/v1/${t}`));
+    if (init.method === 'POST') {
+      const linha = JSON.parse(init.body);
+      const destino = tabela === 'aceites_convite' ? tabelas.aceites : tabela === 'recusas_convite' ? tabelas.recusas : tabela === 'convites_revogados' ? tabelas.revogados : tabelas.convites;
+      if (!destino.some((l) => l.token_hash === linha.token_hash && l.convidado_usuario === linha.convidado_usuario)) destino.push(linha);
+      return json({}, 201);
+    }
+    const linhas = tabela === 'aceites_convite' ? tabelas.aceites : tabela === 'recusas_convite' ? tabelas.recusas : tabela === 'convites_revogados' ? tabelas.revogados : tabelas.convites;
+    if (url.includes('token_hash=eq.')) { const h = decodeURIComponent(url.split('token_hash=eq.')[1].split('&')[0]); return json(linhas.filter((l) => l.token_hash === h)); }
+    if (url.includes('token_hash=in.')) { const hs = hashesDaUrl(url); return json(linhas.filter((l) => hs.includes(l.token_hash))); }
+    return json(linhas);
+  };
+  const criar = async (expiraEm) => {
+    const { token } = conviteServidor.gerarTokenConviteAssinado({ convidadorNome: 'Leandro', convidadorUsuario: 'dono@exemplo.com', criadoEm: expiraEm - store.DURACAO_CONVITE_MS, expiraEm, apresentacao: 'Vem!' }, SEGREDO_TESTE);
+    eq(await conviteServidor.registrarConviteServidor(token, { convidadorNome: 'Leandro', convidadorUsuario: 'dono@exemplo.com', apresentacao: 'Vem!', expiraEm }, SUPABASE_TESTE, buscar), true);
+    return token;
+  };
+  const opts = { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora, buscar };
+  // Expirado sem cadastro: valida, cancela automaticamente e libera vaga.
+  const expirado = await criar(agora - 1000);
+  const vExp = await conviteServidor.validarConviteNoServidor(expirado, opts);
+  eq(vExp.estado, 'expirado'); eq(vExp.canceladoAutomatico, true);
+  ok(tabelas.revogados.some((l) => l.token_hash === conviteServidor.hashTokenConvite(expirado) && l.motivo === 'expirado-automatico'), 'expirado cancelado no banco');
+  eq((await conviteServidor.situacaoConvitesBanco('dono@exemplo.com', SUPABASE_TESTE, agora, buscar)).pendentes, 0, 'expirado libera vaga');
+  // Recusado: grava, aparece estado, nao aceita/carimba e libera vaga.
+  const recusado = await criar(agora + store.DURACAO_CONVITE_MS);
+  eq((await conviteServidor.situacaoConvitesBanco('dono@exemplo.com', SUPABASE_TESTE, agora, buscar)).pendentes, 1);
+  eq((await conviteServidor.registrarRecusaServidor(recusado, opts)).ok, true);
+  eq((await conviteServidor.validarConviteNoServidor(recusado, opts)).estado, 'recusado');
+  eq(tabelas.aceites.length, 0, 'recusado nao conta aceite');
+  eq((await conviteServidor.situacaoConvitesBanco('dono@exemplo.com', SUPABASE_TESTE, agora, buscar)).pendentes, 0, 'recusado libera vaga');
+  const estados = await conviteServidor.buscarEstadosConvites([conviteServidor.hashTokenConvite(recusado)], SUPABASE_TESTE, agora, buscar);
+  eq(estados[0].estado, 'recusado', 'quem convidou ve recusado');
+  // Revogar antes do cadastro funciona.
+  const revogar = await criar(agora + store.DURACAO_CONVITE_MS);
+  eq((await conviteServidor.registrarRevogacaoServidorDetalhado(revogar, SUPABASE_TESTE, buscar)).ok, true);
+  eq((await conviteServidor.validarConviteNoServidor(revogar, opts)).estado, 'revogado');
+  // Aceitou/cadastrou: revogar e recusar depois sao recusados pelo servidor.
+  const aceito = await criar(agora + store.DURACAO_CONVITE_MS);
+  eq((await conviteServidor.registrarAceiteServidor(aceito, { nome: 'Maria', usuario: 'maria' }, opts)).ok, true);
+  const tentativaRevogar = await conviteServidor.registrarRevogacaoServidorDetalhado(aceito, SUPABASE_TESTE, buscar);
+  eq(tentativaRevogar.ok, false); eq(tentativaRevogar.codigo, 'convite-aceito');
+  eq((await conviteServidor.registrarRecusaServidor(aceito, { ...opts, convidadoUsuario: 'maria' })).ok, false);
+  eq((await conviteServidor.validarConviteNoServidor(aceito, { ...opts, agora: agora + 13 * 60 * 60 * 1000, convidadoUsuario: 'maria' })).estado, 'aceito', 'aceite permanece apos validade');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convite-ciclo.sql'), 'utf8');
+  ok(sql.includes('recusas_convite') && sql.includes('convite ja aceito'), 'SQL trava revogar/recusar apos aceite');
 });
 
 

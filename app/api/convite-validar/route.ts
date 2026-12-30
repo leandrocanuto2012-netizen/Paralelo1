@@ -1,5 +1,5 @@
 // Valida um link de convite no ParaLelo.
-// cv2: confere a assinatura HMAC (CONVITE_SECRET), a validade (24h) e
+// cv2: confere a assinatura HMAC (CONVITE_SECRET), a validade real assinada no link e
 // a revogação (tabela convites_revogados). Token forjado → 'forjado'.
 // cv1 (sem assinatura): recusado como 'forjado' — não abre conta.
 // Sem CONVITE_SECRET, um cv2 não pode ser verificado → 501

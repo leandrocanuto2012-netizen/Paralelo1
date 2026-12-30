@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Acessibilidade, Conta, ConviteLink } from '../lib/types';
 import type { EstadoConvite } from '../lib/store';
-import { formatarValidadeConvite } from '../lib/store';
+import { formatarTempoRestanteConvite, formatarValidadeConvite } from '../lib/store';
 import { abaInicialLogin, podeCriarContaAgora } from '../lib/auth';
 import type { ModoTermo } from '../lib/lgpd';
 import { falar, textoLogin } from '../lib/voz';
@@ -30,13 +30,14 @@ interface Props {
   // administrador aprovar a veracidade dos dados.
   statusValidacaoEmpresa?: 'pendente' | 'aprovada' | 'rejeitada' | null;
   onCriarEmpresarial?: () => void;
+  onRecusarConvite?: () => Promise<string | null>;
   conviteEstado: EstadoConvite;
   // As contas chegam depois de hidratar: antes disso contas é [] e a aba
   // inicial nasceria sempre 'criar'. Com esta flag a aba se corrige.
   contasProntas: boolean;
 }
 
-export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas, empresarialSemConvite, onCriarEmpresarial, statusValidacaoEmpresa }: Props) {
+export default function Login({ config, contas, consentido, onConsentir, onLogin, onCriarConta, onEntrarWhatsApp, onEntrarDireto, convite, conviteEstado, contasProntas, empresarialSemConvite, onCriarEmpresarial, onRecusarConvite, statusValidacaoEmpresa }: Props) {
   const [modo, setModo] = useState<'entrar' | 'criar'>(() =>
     abaInicialLogin({ convite: Boolean(convite), contasProntas: false, totalContas: contas.length, empresarial: empresarialSemConvite }),
   );
@@ -49,11 +50,17 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
   const [ouvindo, setOuvindo] = useState(false);
   const [emailLink, setEmailLink] = useState('');
   const [avisoLink, setAvisoLink] = useState<string | null>(null);
+  const [agora, setAgora] = useState(() => Date.now());
 
   // A aba inicial segue as contas carregadas (ver abaInicialLogin): no
   // primeiro render as contas ainda não chegaram e o modo nasceria
   // sempre 'criar' com o botão travado. A escolha manual do usuário
   // não é refeita (o efeito só roda quando as dependências mudam).
+  useEffect(() => {
+    const relogio = window.setInterval(() => setAgora(Date.now()), 30000);
+    return () => window.clearInterval(relogio);
+  }, []);
+
   useEffect(() => {
     setModo(abaInicialLogin({ convite: Boolean(convite), contasProntas, totalContas: contas.length, empresarial: empresarialSemConvite }));
   }, [contasProntas, convite, contas.length, empresarialSemConvite]);
@@ -147,8 +154,21 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
               <strong>{convite.convidadorNome}</strong> te convidou para o ParaLelo
               <p style={{ margin: '4px 0' }}>“{convite.apresentacao}”</p>
               <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
-                Convite válido até {formatarValidadeConvite(convite.expiraEm)} (dura 1 dia).
+                Convite válido até {formatarValidadeConvite(convite.expiraEm)} ({formatarTempoRestanteConvite(convite.expiraEm, agora)}).
               </p>
+              {onRecusarConvite && (
+                <button
+                  type="button"
+                  className="btn secundario pequeno"
+                  onClick={async () => {
+                    const msg = await onRecusarConvite();
+                    if (msg) setErro(msg);
+                    else setAvisoLink('Convite recusado. Quem convidou verá a recusa e a vaga foi liberada.');
+                  }}
+                >
+                  Recusar este convite
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -178,8 +198,9 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             <strong>Conta pessoal só abre com link de convite do ParaLelo.</strong>{' '}
             <strong>Empresa ou clínica não precisa de convite</strong> — crie a conta empresarial
             com o cadastro completo e exigente.
-            {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
+            {conviteEstado === 'expirado' && ' Este convite expirou — cada link novo vale 12 horas. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
+            {conviteEstado === 'recusado' && ' Este convite foi recusado. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
             {conviteEstado === 'verificando' && ' Conferindo o seu link de convite no ParaLelo — um instante, ele não foi recusado.'}
             {conviteEstado === 'nao-validado' && ' Não consegui conferir o seu link agora. Ele não foi recusado — tente de novo pelo mesmo link em instantes.'}

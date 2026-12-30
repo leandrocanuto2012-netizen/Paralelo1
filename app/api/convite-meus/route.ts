@@ -3,7 +3,7 @@
 // token viaja nesta chamada. Sem Supabase, responde 501
 // 'nao-configurado' (o app usa só os carimbos locais nesse caso).
 
-import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, buscarAceitesConvidador, buscarAceitesDoConvidador, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, buscarAceitesConvidador, buscarAceitesDoConvidador, buscarEstadosConvites, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
 
 export async function POST(req: Request) {
   let corpo: { hashes?: unknown };
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const hashes = Array.isArray(corpo.hashes) ? corpo.hashes.filter((h): h is string => typeof h === 'string') : [];
   const supabase = supabasePublicoDeEnv(process.env);
   if (!supabase) {
-    if (hashes.length === 0) return Response.json({ ok: true, aceites: [], limite: null });
+    if (hashes.length === 0) return Response.json({ ok: true, aceites: [], estados: [], limite: null });
     return Response.json(
       { ok: false, erro: 'nao-configurado', mensagem: 'Não foi possível concluir agora. Tente novamente.' },
       { status: 501 },
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     ? await buscarAceitesDoConvidador({ email: auth.usuario.email || '', id: auth.usuario.id }, supabase).catch(() => [])
     : [];
   if (hashes.length === 0) {
-    return Response.json({ ok: true, aceites: doDono, limite });
+    return Response.json({ ok: true, aceites: doDono, estados: [], limite });
   }
   const porHash = await buscarAceitesConvidador(hashes, supabase);
   const vistos = new Set<string>();
@@ -57,5 +57,6 @@ export async function POST(req: Request) {
       { status: 502 },
     );
   }
-  return Response.json({ ok: true, aceites, limite });
+  const estados = await buscarEstadosConvites(hashes, supabase).catch(() => []);
+  return Response.json({ ok: true, aceites, estados, limite });
 }

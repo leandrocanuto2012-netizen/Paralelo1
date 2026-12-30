@@ -579,7 +579,7 @@ export default function Admin(props: Props) {
           <div key={i} className="lista-item" style={{ flexWrap: 'wrap' }}>
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">
-                {c.aceito ? `Aceito por ${c.convidadoNome || c.convidadoUsuario || 'convidado'}` : 'Aguardando aceite'}
+                {c.estado === 'aceito' ? `Aceito por ${c.convidadoNome || c.convidadoUsuario || 'convidado'}` : c.estado === 'recusado' ? 'Recusado pelo convidado' : c.estado === 'expirado' ? 'Expirado e cancelado automaticamente' : c.estado === 'revogado' ? 'Revogado por quem convidou' : 'Aguardando aceite'}
               </div>
               <div className="lista-item-sub">
                 Convite de {c.donoMascarado}
@@ -587,7 +587,7 @@ export default function Admin(props: Props) {
                 {c.expiraEm ? ` · expira em ${new Date(c.expiraEm).toLocaleString('pt-BR')}` : ''}
               </div>
             </div>
-            <span className="chip">{c.aceito ? 'Aceito' : 'Pendente'}</span>
+            <span className="chip">{c.estado === 'aceito' ? 'Aceito' : c.estado === 'recusado' ? 'Recusado' : c.estado === 'expirado' ? 'Expirado/cancelado' : c.estado === 'revogado' ? 'Revogado' : 'Pendente'}</span>
           </div>
         ))}
       </div>

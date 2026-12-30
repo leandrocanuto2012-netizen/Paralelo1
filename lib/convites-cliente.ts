@@ -4,11 +4,11 @@
 // (nada de cair para validação local de token sem assinatura).
 // Criar convite manda a sessão da conta ParaLelo (Authorization).
 
-import type { AceiteServidor, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
+import type { AceiteServidor, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
 import type { ConviteLink } from './types';
 import { lerSessaoBanco } from './banco';
 
-export type { AceiteServidor, LimiteConvites, ResultadoValidacaoConvite };
+export type { AceiteServidor, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite };
 
 // SHA-256 hex do token, no navegador (WebCrypto). O mesmo valor que o
 // servidor calcula com node:crypto — é o que identifica o link nas
@@ -56,7 +56,8 @@ function mascararDono(valor?: string): string | undefined {
 }
 function registrarDiagnosticoConvite(d: DiagnosticoConviteAdmin): void { ultimoDiagnosticoConvite = d; }
 export function mensagemMotivoConvite(motivo?: string | null): string {
-  if (motivo === 'expirado') return 'Este convite expirou. Peça um convite novo ou crie conta empresarial sem convite.';
+  if (motivo === 'expirado') return 'Este convite expirou e foi cancelado. Peça um convite novo ou crie conta empresarial sem convite.';
+  if (motivo === 'recusado') return 'Este convite foi recusado. Peça um convite novo ou crie conta empresarial sem convite.';
   if (motivo === 'revogado') return 'Este convite foi cancelado. Peça um convite novo ou crie conta empresarial sem convite.';
   if (motivo === 'limite-convites' || motivo === 'limite') return 'O limite de convites pendentes foi atingido. Quem convidou precisa cancelar um pendente ou pedir novo depois.';
   if (motivo === 'nao-configurado') return 'Não foi possível conferir o convite agora. Toque em Tentar novamente.';
@@ -118,14 +119,14 @@ export async function criarConviteAssinado(input: {
   apresentacao: string;
   convidadorNome: string;
   convidadorUsuario: string;
-}): Promise<{ token: string; expiraEm: number; limite?: LimiteConvites } | { erro: string; mensagem?: string; limite?: LimiteConvites }> {
-  const dados = await postJson<{ ok: boolean; token?: string; expiraEm?: number; erro?: string; mensagem?: string; limite?: LimiteConvites }>(
+}): Promise<{ token: string; criadoEm?: number; expiraEm: number; limite?: LimiteConvites } | { erro: string; mensagem?: string; limite?: LimiteConvites }> {
+  const dados = await postJson<{ ok: boolean; token?: string; criadoEm?: number; expiraEm?: number; erro?: string; mensagem?: string; limite?: LimiteConvites }>(
     '/api/convite-criar',
     input,
   );
   if (!dados) return { erro: 'sem-resposta' };
   if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha', mensagem: dados.mensagem, limite: dados.limite };
-  return { token: dados.token, expiraEm: dados.expiraEm, limite: dados.limite };
+  return { token: dados.token, criadoEm: dados.criadoEm, expiraEm: dados.expiraEm, limite: dados.limite };
 }
 
 // Revoga/cancela no ParaLelo salvando (inclusive link
@@ -162,12 +163,23 @@ export async function registrarAceiteServidor(
 
 // Aceites dos meus links (pelos hashes — nenhum token viaja).
 // null = o ParaLelo não respondeu ou não está disponível.
-export async function sincronizarAceitesServidor(hashes: string[]): Promise<AceiteServidor[] | null> {
-  const dados = await postJson<{ ok: boolean; aceites?: AceiteServidor[] }>('/api/convite-meus', {
+export async function sincronizarConvitesServidor(hashes: string[]): Promise<{ aceites: AceiteServidor[]; estados: EstadoConviteServidorResumo[] } | null> {
+  const dados = await postJson<{ ok: boolean; aceites?: AceiteServidor[]; estados?: EstadoConviteServidorResumo[] }>('/api/convite-meus', {
     hashes,
   });
   if (!dados || !dados.ok || !Array.isArray(dados.aceites)) return null;
-  return dados.aceites;
+  return { aceites: dados.aceites, estados: Array.isArray(dados.estados) ? dados.estados : [] };
+}
+
+export async function sincronizarAceitesServidor(hashes: string[]): Promise<AceiteServidor[] | null> {
+  const dados = await sincronizarConvitesServidor(hashes);
+  return dados ? dados.aceites : null;
+}
+
+export async function recusarConviteServidor(token: string, convidadoUsuario?: string): Promise<{ ok: boolean; mensagem?: string }> {
+  const dados = await postJson<{ ok: boolean; mensagem?: string }>('/api/convite-recusar', { token, convidadoUsuario });
+  if (!dados) return { ok: false, mensagem: 'Não consegui gravar a recusa agora. Tente de novo.' };
+  return { ok: Boolean(dados.ok), mensagem: dados.mensagem };
 }
 
 // Situação do limite de convites pendentes contada no ParaLelo pelo

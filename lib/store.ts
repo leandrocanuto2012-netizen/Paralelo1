@@ -1927,8 +1927,10 @@ export function podeVerLaudo(quem: 'eu' | 'admin' | 'amigo' | 'familia' | 'publi
 }
 
 // ---------- Convites por link (só com convite dá para criar conta) ----------
-// Cada link dura exatamente 1 dia (24h) a partir da criação.
-export const DURACAO_CONVITE_MS = 24 * 60 * 60 * 1000;
+// Cada link novo dura exatamente 12 horas a partir da criação
+// (decisão do Leandro, 2026-12-30). Convite antigo mantém o
+// expiraEm já assinado/gravado: nada é alterado retroativamente.
+export const DURACAO_CONVITE_MS = 12 * 60 * 60 * 1000;
 
 // Token AUTOCONTIDO (2026-12-07): o link carrega quem convidou e até
 // quando vale, codificado na própria URL — por isso o convidado consegue
@@ -1967,6 +1969,7 @@ function deB64url(token: string): string | null {
 export interface DadosTokenConvite {
   convidadorNome: string;
   convidadorUsuario: string;
+  criadoEm?: number;
   expiraEm: number;
   apresentacao: string;
 }
@@ -1974,6 +1977,7 @@ export interface DadosTokenConvite {
 export function gerarTokenConvite(input: {
   convidadorNome: string;
   convidadorUsuario: string;
+  criadoEm?: number;
   expiraEm: number;
   apresentacao: string;
 }): string {
@@ -1981,6 +1985,7 @@ export function gerarTokenConvite(input: {
     v: 1,
     n: input.convidadorNome.trim(),
     u: input.convidadorUsuario.trim(),
+    c: input.criadoEm,
     e: input.expiraEm,
     a: input.apresentacao.trim(),
   });
@@ -2005,10 +2010,12 @@ export function decodificarTokenConvite(token: string | null | undefined): Dados
   if (typeof d.n !== 'string' || !d.n.trim()) return null;
   if (typeof d.u !== 'string') return null;
   if (typeof d.e !== 'number' || !Number.isFinite(d.e) || d.e <= 0) return null;
+  if (d.c !== undefined && (typeof d.c !== 'number' || !Number.isFinite(d.c) || d.c <= 0 || d.c > d.e)) return null;
   if (d.a !== undefined && typeof d.a !== 'string') return null;
   return {
     convidadorNome: d.n.trim(),
     convidadorUsuario: d.u.trim(),
+    criadoEm: typeof d.c === 'number' ? d.c : undefined,
     expiraEm: d.e,
     apresentacao: typeof d.a === 'string' ? d.a : '',
   };
@@ -2035,6 +2042,7 @@ export function criarConviteLink(
     token: gerarTokenConvite({
       convidadorNome: input.convidadorNome,
       convidadorUsuario: input.convidadorUsuario,
+      criadoEm: agora,
       expiraEm: agora + DURACAO_CONVITE_MS,
       apresentacao,
     }),
@@ -2050,7 +2058,7 @@ export function criarConviteLink(
   return [convite, ...convites];
 }
 
-export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'inexistente' | 'verificando' | 'nao-validado';
+export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'recusado' | 'inexistente' | 'verificando' | 'nao-validado';
 
 // Convite reconstruído a partir do token autocontido (aparelho do
 // convidado, sem a lista local). O id é derivado do token e é estável
@@ -2071,14 +2079,14 @@ export function conviteAutocontido(
     convidadorNome: dados.convidadorNome,
     convidadorUsuario: dados.convidadorUsuario,
     convidadorFoto: undefined,
-    criadoEm: dados.expiraEm - DURACAO_CONVITE_MS,
+    criadoEm: dados.criadoEm ?? dados.expiraEm - DURACAO_CONVITE_MS,
     expiraEm: dados.expiraEm,
     revogado: false,
     usos: 0,
   };
 }
 
-// Estado de um link: válido, expirado (passou 1 dia), revogado ou inexistente.
+// Estado de um link: válido, expirado (passou da validade real), revogado ou inexistente.
 // Primeiro a lista local (links antigos); depois o token autocontido,
 // que vale em qualquer aparelho só com o que a URL traz.
 export function estadoConviteLink(
@@ -2089,6 +2097,8 @@ export function estadoConviteLink(
   if (!token) return 'inexistente';
   const convite = convites.find((c) => c.token === token);
   if (convite) {
+    if (convite.usos > 0) return 'valido';
+    if (convite.recusado) return 'recusado';
     if (convite.revogado) return 'revogado';
     if (agora >= convite.expiraEm) return 'expirado';
     // Link antigo sem assinatura (cv1) não vale mais, nem na lista
@@ -2123,7 +2133,7 @@ export function podeCriarConta(
   return validarConviteLink(convites, token, agora) !== null;
 }
 
-// Revoga um link: ele para de valer na hora (mesmo dentro das 24h).
+// Revoga um link: ele para de valer na hora (mesmo dentro da validade).
 export function revogarConviteLink(convites: ConviteLink[], id: string): ConviteLink[] {
   const convite = convites.find((c) => c.id === id);
   if (!convite) throw new Error('Convite não encontrado.');
@@ -2137,6 +2147,7 @@ export function registrarConviteLinkAssinado(
   convites: ConviteLink[],
   input: {
     token: string;
+    criadoEm?: number;
     expiraEm: number;
     apresentacao: string;
     convidadorNome: string;
@@ -2151,6 +2162,9 @@ export function registrarConviteLinkAssinado(
   if (!input.convidadorNome.trim()) throw new Error('Não consegui identificar quem está convidando.');
   if (!input.token.startsWith('cv2.')) throw new Error('O link assinado veio num formato inválido.');
   if (input.expiraEm <= agora) throw new Error('O link assinado já veio expirado.');
+  if (input.criadoEm !== undefined && (!Number.isFinite(input.criadoEm) || input.criadoEm <= 0 || input.criadoEm > input.expiraEm)) {
+    throw new Error('O link assinado veio com criação inválida.');
+  }
   const convite: ConviteLink = {
     id: novoId(),
     token: input.token,
@@ -2158,7 +2172,7 @@ export function registrarConviteLinkAssinado(
     convidadorNome: input.convidadorNome.trim(),
     convidadorUsuario: input.convidadorUsuario.trim(),
     convidadorFoto: input.convidadorFoto || undefined,
-    criadoEm: agora,
+    criadoEm: input.criadoEm ?? agora,
     expiraEm: input.expiraEm,
     revogado: false,
     usos: 0,
@@ -2239,6 +2253,29 @@ export function formatarValidadeConvite(expiraEm: number): string {
   return `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+// Contagem real até a validade assinada/gravada. Não usa a duração
+// padrão para inventar tempo: convite antigo mostra o tempo que falta
+// para o expiraEm dele; expirado não ganha prazo novo.
+export function formatarTempoRestanteConvite(expiraEm: number, agora: number = Date.now()): string {
+  const restanteMs = expiraEm - agora;
+  if (restanteMs <= 0) return 'expirado';
+  const minutos = Math.ceil(restanteMs / 60000);
+  const horas = Math.floor(minutos / 60);
+  const restoMinutos = minutos % 60;
+  if (horas <= 0) return `faltam ${minutos} min`;
+  if (restoMinutos === 0) return `faltam ${horas}h`;
+  return `faltam ${horas}h ${String(restoMinutos).padStart(2, '0')}min`;
+}
+
+// Duração real do link quando criação e validade são conhecidas.
+// Serve para passaporte antigo não virar “12 horas” retroativamente.
+export function formatarDuracaoConvite(criadoEm: number, expiraEm: number): string {
+  const duracaoMs = expiraEm - criadoEm;
+  if (!Number.isFinite(duracaoMs) || duracaoMs <= 0) return 'validade real';
+  const horas = duracaoMs / (60 * 60 * 1000);
+  return Number.isInteger(horas) ? `${horas} horas` : `${horas.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} horas`;
+}
+
 // ---------- Pontuação do convidador (taxa de aceitação) ----------
 // O passaporte existe para gente de verdade entrar na rede — não para
 // somar volume nem para entrar gente falsa. Por isso a pontuação é a
@@ -2250,8 +2287,9 @@ export function formatarValidadeConvite(expiraEm: number): string {
 //              ("Sem pontuação ainda").
 // Estado de cada link, para a lista "Meus convites":
 //   aceito   = alguém se cadastrou com ele (usos > 0)
-//   recusado = o convidador revogou o link
-//   expirado = passou 1 dia sem uso
+//   recusado = o convidado recusou de verdade
+//   revogado = quem convidou revogou antes do cadastro
+//   expirado = passou da validade real sem cadastro; cancela/exclui da vaga
 //   enviado  = válido, aguardando (ainda sem uso)
 // PENALIDADES FUTURAS (não implementar agora): contas que nunca
 // convidam / ficam inativas, ou contas temporárias/falsas, não crescem
@@ -2260,11 +2298,12 @@ export function formatarValidadeConvite(expiraEm: number): string {
 // depois. Por isso a pontuação e o estado ficam disponíveis aqui no
 // store (é só informação) — NENHUMA restrição é aplicada nesta versão,
 // nada é bloqueado por causa da pontuação.
-export type StatusConviteLink = 'enviado' | 'aceito' | 'recusado' | 'expirado';
+export type StatusConviteLink = 'enviado' | 'aceito' | 'recusado' | 'revogado' | 'expirado';
 
 export function statusConviteLink(convite: ConviteLink, agora: number = Date.now()): StatusConviteLink {
   if (convite.usos > 0) return 'aceito';
-  if (convite.revogado) return 'recusado';
+  if (convite.recusado) return 'recusado';
+  if (convite.revogado) return 'revogado';
   if (agora >= convite.expiraEm) return 'expirado';
   return 'enviado';
 }
@@ -2272,8 +2311,9 @@ export function statusConviteLink(convite: ConviteLink, agora: number = Date.now
 export const ROTULO_STATUS_CONVITE_LINK: Record<StatusConviteLink, string> = {
   enviado: 'Enviado — aguardando',
   aceito: 'Aceito',
-  recusado: 'Revogado',
-  expirado: 'Expirado',
+  recusado: 'Recusado pelo convidado',
+  revogado: 'Revogado por quem convidou',
+  expirado: 'Expirado e cancelado',
 };
 
 // Convite anterior expirado não trava nada: não bloqueia gerar convite
@@ -2288,13 +2328,38 @@ export function conviteLinkExpirado(convite: ConviteLink, agora: number = Date.n
 // Link que ainda vale para quem recebe: assinado, não revogado e
 // dentro da validade. Expirado/revogado/antigo sem assinatura barra.
 export function conviteLinkVale(convite: ConviteLink, agora: number = Date.now()): boolean {
-  return Boolean(convite.assinado) && !convite.revogado && !conviteLinkExpirado(convite, agora);
+  return Boolean(convite.assinado) && convite.usos === 0 && !convite.recusado && !convite.revogado && !conviteLinkExpirado(convite, agora);
 }
 
-// Pode cancelar/revogar: tudo que ainda não foi revogado — inclusive
-// expirado e já aceito. Já revogado não precisa cancelar de novo.
-export function podeCancelarConviteLink(convite: ConviteLink): boolean {
-  return !convite.revogado;
+// Quem convidou só revoga até o cadastro/aceite. Depois de aceito,
+// revogar é proibido e nunca inibe o usuário. Recusado/expirado já
+// estão encerrados e liberaram a vaga.
+export function podeCancelarConviteLink(convite: ConviteLink, agora: number = Date.now()): boolean {
+  return convite.usos === 0 && !convite.recusado && !convite.revogado && !conviteLinkExpirado(convite, agora);
+}
+
+export interface EstadoConviteServidorResumo {
+  tokenHash: string;
+  estado: 'aceito' | 'recusado' | 'revogado' | 'expirado';
+  em?: number;
+}
+
+// Aplica transições reais do banco à lista de quem convidou. Aceite
+// manda: recusa/revogação/expiração posterior nunca apaga usuário,
+// uso nem carimbo.
+export function aplicarEstadosConvitesServidor(
+  convites: ConviteLink[],
+  estados: EstadoConviteServidorResumo[],
+): ConviteLink[] {
+  const porHash = new Map(estados.map((e) => [e.tokenHash, e]));
+  return convites.map((c) => {
+    const estado = c.tokenHash ? porHash.get(c.tokenHash) : undefined;
+    if (!estado || c.usos > 0) return c;
+    if (estado.estado === 'recusado') return { ...c, recusado: true, recusadoEm: estado.em, revogado: false };
+    if (estado.estado === 'revogado') return { ...c, revogado: true };
+    if (estado.estado === 'expirado') return { ...c, revogado: true, canceladoAutomatico: true };
+    return c;
+  });
 }
 
 // Limite do Leandro (2026-12-29): no máximo 3 convites pendentes por
@@ -2331,20 +2396,21 @@ export function passaporteCheio(totalCarimbos: number, taxaAceitacao: number | n
 // carimbo mais recente quando houver), expirado ou revogado. Sem
 // dado, nenhum carimbo é inventado — a página de carimbos só lista
 // aceites reais.
-export type EstadoCarimboPassaporte = 'valido' | 'aceito' | 'expirado' | 'revogado';
+export type EstadoCarimboPassaporte = 'valido' | 'aceito' | 'expirado' | 'revogado' | 'recusado';
 
 export function estadoCarimboPassaporte(
   convite: ConviteLink,
   carimbos: Carimbo[] = [],
   agora: number = Date.now(),
 ): { estado: EstadoCarimboPassaporte; rotulo: string; data: number | null } {
-  if (convite.revogado) return { estado: 'revogado', rotulo: 'REVOGADO', data: null };
   if (convite.usos > 0) {
     const doConvite = carimbos.filter((c) => c.conviteId === convite.id);
     const data = doConvite.length ? Math.max(...doConvite.map((c) => c.criadoEm)) : null;
     return { estado: 'aceito', rotulo: 'ACEITO · EFETIVADO', data };
   }
-  if (agora >= convite.expiraEm) return { estado: 'expirado', rotulo: 'EXPIRADO', data: convite.expiraEm };
+  if (convite.recusado) return { estado: 'recusado', rotulo: 'RECUSADO', data: convite.recusadoEm ?? null };
+  if (convite.revogado && !convite.canceladoAutomatico) return { estado: 'revogado', rotulo: 'REVOGADO', data: null };
+  if (agora >= convite.expiraEm) return { estado: 'expirado', rotulo: 'EXPIRADO · CANCELADO', data: convite.expiraEm };
   return { estado: 'valido', rotulo: 'VÁLIDO · AGUARDANDO', data: convite.expiraEm };
 }
 
@@ -2395,6 +2461,7 @@ export interface PontuacaoConvidador {
   enviados: number;
   aceitos: number;
   recusados: number;
+  revogados: number;
   expirados: number;
   carimbos: number; // pessoas que entraram (volume, um carimbo por pessoa)
   taxa: number | null; // aceitos / enviados (0..1); null = sem pontuação ainda
@@ -2413,12 +2480,14 @@ export function pontuacaoConvidador(
   const enviados = convites.length;
   const aceitos = convites.filter((c) => c.usos > 0).length;
   const recusados = convites.filter((c) => statusConviteLink(c, agora) === 'recusado').length;
+  const revogados = convites.filter((c) => statusConviteLink(c, agora) === 'revogado').length;
   const expirados = convites.filter((c) => statusConviteLink(c, agora) === 'expirado').length;
   const taxa = enviados === 0 ? null : aceitos / enviados;
   return {
     enviados,
     aceitos,
     recusados,
+    revogados,
     expirados,
     carimbos: carimbos.filter((c) => !c.remoto).length, // aceites em outro aparelho não contam para quem recebeu
     taxa,
