@@ -55,6 +55,10 @@ function nomeDeUsuario(usuario: Record<string, unknown>): string {
 }
 
 const CHAVE_SESSAO = 'paralelo-banco-sessao-v1';
+// Se o aparelho estiver sem espaço, a sessão vive em memória nesta
+// aba: Direct/banco funcionam agora; F5 pode pedir login de novo,
+// mas quota local nunca bloqueia a rede nem vira erro vermelho.
+let sessaoMemoria: SessaoBanco | null = null;
 
 function base(): { url: string; chave: string } | null {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
@@ -115,26 +119,26 @@ export function lerSessaoBanco(): SessaoBanco | null {
         window.localStorage.removeItem(CHAVE_SESSAO);
       }
     }
-    if (!bruto) return null;
+    if (!bruto) return sessaoMemoria?.accessToken ? sessaoMemoria : null;
     const s = JSON.parse(bruto) as SessaoBanco;
     if (!s.accessToken) return null;
+    sessaoMemoria = s;
     return s;
   } catch {
-    return null;
+    return sessaoMemoria?.accessToken ? sessaoMemoria : null;
   }
 }
 
 function gravarSessaoBanco(s: SessaoBanco | null): boolean {
+  sessaoMemoria = s;
   try {
     if (s) window.sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(s));
     else window.sessionStorage.removeItem(CHAVE_SESSAO);
-    window.localStorage.removeItem(CHAVE_SESSAO);
-    return true;
   } catch {
-    // Quota cheia/sem armazenamento: quem chamou precisa saber —
-    // sessão não guardada não pode virar volta silenciosa ao login.
-    return false;
+    /* sem espaço: sessão segue em memória nesta aba */
   }
+  try { window.localStorage.removeItem(CHAVE_SESSAO); } catch { /* ignora */ }
+  return true;
 }
 
 function sessaoDe(dados: Record<string, unknown>): SessaoBanco | null {
@@ -851,16 +855,47 @@ export async function trocarSenhaAdminBanco(input: { senhaAtual: string; novaSen
 // (tabelas do SQL v2). Leitura/gestão só do administrador (RLS);
 // denúncia/alerta qualquer logado cria. Sem tabela (SQL v2 não
 // rodado), devolve erro real — nada de sucesso fingido nem local.
-async function restBanco(caminho: string, init?: RequestInit): Promise<Response | null> {
+async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: string): Promise<Response | null> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
-  if (!cfg || !sessao) return null;
+  if (!cfg || !sessao) {
+    if (operacaoDirect) registrarDiagnosticoDirect({
+      operacao: operacaoDirect,
+      categoria: !cfg ? 'sql' : 'sessao',
+      mensagemAdmin: !cfg ? 'Configuração pública do banco ausente no ambiente.' : 'Sem sessão válida ao chamar o Direct.',
+      em: Date.now(),
+    });
+    return null;
+  }
   try {
-    return await fetch(`${cfg.url}/rest/v1/${caminho}`, {
+    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/${caminho}`, {
       ...init,
       headers: { ...cabecalhos(cfg.chave, sessao.accessToken), ...(init?.headers || {}) },
-    });
-  } catch {
+    }, 10000);
+    if (operacaoDirect && !resp.ok) {
+      const dados = (await resp.clone().json().catch(() => null)) as Record<string, unknown> | null;
+      const codigo = String(dados?.code || '');
+      const detalhe = [dados?.message, dados?.details, dados?.hint].filter(Boolean).join(' · ');
+      registrarDiagnosticoDirect({
+        operacao: operacaoDirect,
+        categoria: categoriaErroDirect(resp.status, codigo),
+        status: resp.status,
+        codigo: codigo || undefined,
+        mensagemAdmin: detalhe || `HTTP ${resp.status} em ${caminho.split('?')[0]}`,
+        em: Date.now(),
+      });
+    }
+    return resp;
+  } catch (e) {
+    if (operacaoDirect) {
+      const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
+      registrarDiagnosticoDirect({
+        operacao: operacaoDirect,
+        categoria: timeout ? 'timeout' : 'rede',
+        mensagemAdmin: timeout ? 'Timeout de 10s chamando o Direct.' : 'Falha de rede chamando o Direct.',
+        em: Date.now(),
+      });
+    }
     return null;
   }
 }
@@ -1081,7 +1116,7 @@ export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | nu
     if (!gravou)
       return {
         entrou: false,
-        erro: 'O login foi concluído, mas este aparelho não conseguiu guardar a sessão (armazenamento cheio). Libere espaço e tente de novo.',
+        erro: 'Não foi possível concluir a entrada agora. Tente novamente.',
       };
     return { entrou: true, erro: null };
   } catch {
@@ -1234,7 +1269,7 @@ export async function gravarConfirmacaoWhatsAppBanco(numeroMascarado: string): P
 // Tabelas direct_conversas/direct_mensagens/direct_bloqueios do
 // paralelo-direct.sql. Sem sessão da conta ou sem SQL rodado, as
 // funções devolvem vazio/null/false e a tela avisa — nada fingido.
-import type { ClienteDirect, MensagemDirect, PessoaDirect } from './direct';
+import type { CategoriaErroDirect, ClienteDirect, DiagnosticoDirect, MensagemDirect, PessoaDirect } from './direct';
 
 async function linhasBanco<T>(caminho: string): Promise<T[] | null> {
   const resp = await restBanco(caminho);
@@ -1243,55 +1278,129 @@ async function linhasBanco<T>(caminho: string): Promise<T[] | null> {
   return Array.isArray(dados) ? dados : null;
 }
 
-export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
+// Diagnóstico do Direct: detalhe técnico só para o Admin validado.
+// Usuário comum recebe aviso simples; aqui nunca vai token, contato
+// nem conteúdo de mensagem — só operação/categoria/status/código.
+const CHAVE_DIAGNOSTICO_DIRECT = 'paralelo-direct-diagnostico-admin';
+let ultimoDiagnosticoDirect: DiagnosticoDirect | null = null;
+
+function categoriaErroDirect(status: number, codigo: string): CategoriaErroDirect {
+  if (status === 401 || codigo === 'PGRST301') return 'sessao';
+  if (status === 403 || codigo === '42501') return 'permissao';
+  if (status === 404 || codigo === '42P01' || codigo === 'PGRST205' || codigo === 'PGRST204') return 'sql';
+  if (codigo === '23503') return 'perfil';
+  return 'banco';
+}
+
+function registrarDiagnosticoDirect(d: DiagnosticoDirect): DiagnosticoDirect {
+  ultimoDiagnosticoDirect = d;
+  try { window.sessionStorage.setItem(CHAVE_DIAGNOSTICO_DIRECT, JSON.stringify(d)); } catch { /* memória basta */ }
+  return d;
+}
+
+export function lerUltimoDiagnosticoDirect(): DiagnosticoDirect | null {
+  if (ultimoDiagnosticoDirect) return ultimoDiagnosticoDirect;
+  try {
+    const bruto = window.sessionStorage.getItem(CHAVE_DIAGNOSTICO_DIRECT);
+    if (bruto) ultimoDiagnosticoDirect = JSON.parse(bruto) as DiagnosticoDirect;
+  } catch { /* ignora */ }
+  return ultimoDiagnosticoDirect;
+}
+
+async function linhasDirect<T>(caminho: string, operacao: string): Promise<T[]> {
+  const resp = await restBanco(caminho, undefined, operacao);
+  if (!resp || !resp.ok) throw new Error('direct-falhou');
+  const dados = (await resp.json().catch(() => null)) as T[] | null;
+  if (!Array.isArray(dados)) {
+    registrarDiagnosticoDirect({ operacao, categoria: 'banco', mensagemAdmin: 'Resposta inesperada do banco no Direct.', em: Date.now() });
+    throw new Error('direct-falhou');
+  }
+  return dados;
+}
+
+export interface AberturaDirectBanco {
+  cliente: ClienteDirect | null;
+  erroUsuario: string | null;
+  precisaCadastro: boolean;
+}
+
+// Abrir o Direct exige sessão + perfil real vinculado/completo:
+// conversa referencia profiles.id, então Admin/login sem perfil
+// não cria conversa no escuro nem cai em erro genérico.
+export async function abrirDirectBanco(): Promise<AberturaDirectBanco> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return null;
+  if (!sessao) {
+    registrarDiagnosticoDirect({ operacao: 'abrir-direct', categoria: 'sessao', mensagemAdmin: 'Direct aberto sem sessão válida.', em: Date.now() });
+    return { cliente: null, erroUsuario: 'Entre na sua conta ParaLelo para usar o Direct.', precisaCadastro: false };
+  }
+  const perfil = await buscarPerfilBanco().catch(() => null);
+  if (!perfil || perfil.erro) {
+    registrarDiagnosticoDirect({ operacao: 'conferir-perfil-direct', categoria: 'banco', mensagemAdmin: perfil?.erro || 'Falha conferindo perfil antes do Direct.', em: Date.now() });
+    return { cliente: null, erroUsuario: 'Não foi possível concluir agora. Tente novamente.', precisaCadastro: false };
+  }
+  if (!perfil.perfil || !perfil.perfil.nome.trim() || !perfil.perfil.usuario.trim() || perfil.perfil.visivelNaRede === null) {
+    registrarDiagnosticoDirect({ operacao: 'conferir-perfil-direct', categoria: 'perfil', mensagemAdmin: 'Login existe, mas perfil ausente/incompleto ou visibilidade não confirmada; Direct bloqueado antes de criar conversa.', em: Date.now() });
+    return { cliente: null, erroUsuario: 'Complete seu cadastro para usar o Direct.', precisaCadastro: true };
+  }
   const meuId = sessao.usuarioId;
-  return {
+  const cliente: ClienteDirect = {
     meuId,
-    listarConversasBrutas: async () =>
-      (await linhasBanco<{ id: string; participante_a: string; participante_b: string; updated_at: string }>(
-        'direct_conversas?select=id,participante_a,participante_b,updated_at&order=updated_at.desc&limit=100',
-      )) || [],
+    ultimoErro: null,
+    listarConversasBrutas: async () => {
+      try {
+        return await linhasDirect<{ id: string; participante_a: string; participante_b: string; updated_at: string }>(
+          'direct_conversas?select=id,participante_a,participante_b,updated_at&order=updated_at.desc&limit=100',
+          'listar-conversas',
+        );
+      } catch (e) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); throw e; }
+    },
     buscarPessoas: async (ids) => {
       if (!ids.length) return [];
-      const linhas = await linhasBanco<{ id: string; name: string; handle: string | null }>(
-        `profiles?select=id,name,handle&id=in.(${ids.join(',')})`,
-      );
-      return (linhas || []).map((l) => ({
-        id: l.id,
-        nome: l.name || 'Pessoa do ParaLelo',
-        usuario: l.handle ? `@${String(l.handle).replace(/^@/, '')}` : undefined,
-      }));
+      try {
+        const linhas = await linhasDirect<{ id: string; name: string; handle: string | null }>(
+          `profiles?select=id,name,handle&id=in.(${ids.join(',')})`,
+          'buscar-pessoas-conversas',
+        );
+        return linhas.map((l) => ({
+          id: l.id,
+          nome: l.name || 'Pessoa do ParaLelo',
+          usuario: l.handle ? `@${String(l.handle).replace(/^@/, '')}` : undefined,
+        }));
+      } catch (e) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); throw e; }
     },
     ultimasMensagens: async (conversaIds) => {
       if (!conversaIds.length) return [];
-      return (
-        (await linhasBanco<{ conversa_id: string; texto: string; created_at: string }>(
+      try {
+        return await linhasDirect<{ conversa_id: string; texto: string; created_at: string }>(
           `direct_mensagens?select=conversa_id,texto,created_at&conversa_id=in.(${conversaIds.join(',')})&order=created_at.desc&limit=300`,
-        )) || []
-      );
+          'ultimas-mensagens',
+        );
+      } catch (e) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); throw e; }
     },
     listarMensagens: async (conversaId) => {
-      const linhas = await linhasBanco<{
-        id: string; conversa_id: string; autor_id: string; texto: string;
-        created_at: string; lida_em: string | null;
-      }>(
-        `direct_mensagens?select=id,conversa_id,autor_id,texto,created_at,lida_em&conversa_id=eq.${encodeURIComponent(conversaId)}&order=created_at.asc&limit=500`,
-      );
-      return (linhas || []).map((l) => ({
-        id: l.id,
-        conversaId: l.conversa_id,
-        autorId: l.autor_id,
-        texto: l.texto,
-        criadoEm: Date.parse(l.created_at) || 0,
-        lidaEm: l.lida_em ? Date.parse(l.lida_em) : null,
-      }));
+      try {
+        const linhas = await linhasDirect<{
+          id: string; conversa_id: string; autor_id: string; texto: string;
+          created_at: string; lida_em: string | null;
+        }>(
+          `direct_mensagens?select=id,conversa_id,autor_id,texto,created_at,lida_em&conversa_id=eq.${encodeURIComponent(conversaId)}&order=created_at.asc&limit=500`,
+          'listar-mensagens',
+        );
+        return linhas.map((l) => ({
+          id: l.id,
+          conversaId: l.conversa_id,
+          autorId: l.autor_id,
+          texto: l.texto,
+          criadoEm: Date.parse(l.created_at) || 0,
+          lidaEm: l.lida_em ? Date.parse(l.lida_em) : null,
+        }));
+      } catch (e) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); throw e; }
     },
     buscarConversaDoPar: async (a, b) => {
-      const linhas = await linhasBanco<{ id: string }>(
+      const linhas = await linhasDirect<{ id: string }>(
         `direct_conversas?select=id&participante_a=eq.${encodeURIComponent(a)}&participante_b=eq.${encodeURIComponent(b)}&limit=1`,
-      );
+        'buscar-conversa-par',
+      ).catch(() => { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); return null; });
       return linhas && linhas[0] ? linhas[0].id : null;
     },
     criarConversa: async (a, b, criadaPor) => {
@@ -1299,8 +1408,8 @@ export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ participante_a: a, participante_b: b, criada_por: criadaPor }),
-      });
-      if (!resp || !resp.ok) return null;
+      }, 'criar-conversa');
+      if (!resp || !resp.ok) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); return null; }
       const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
       return Array.isArray(linhas) && linhas[0]?.id ? linhas[0].id : null;
     },
@@ -1309,8 +1418,8 @@ export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ conversa_id: conversaId, autor_id: autorId, texto }),
-      });
-      if (!resp || !resp.ok) return null;
+      }, 'enviar-mensagem');
+      if (!resp || !resp.ok) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); return null; }
       const linhas = (await resp.json().catch(() => [])) as {
         id?: string; conversa_id?: string; autor_id?: string; texto?: string;
         created_at?: string; lida_em?: string | null;
@@ -1328,46 +1437,73 @@ export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
       return mensagem;
     },
     bloqueiosMeus: async () => {
-      const linhas = await linhasBanco<{ bloqueado_id: string }>(
-        `direct_bloqueios?select=bloqueado_id&bloqueador_id=eq.${encodeURIComponent(meuId)}`,
-      );
-      return (linhas || []).map((l) => l.bloqueado_id);
+      try {
+        const linhas = await linhasDirect<{ bloqueado_id: string }>(
+          `direct_bloqueios?select=bloqueado_id&bloqueador_id=eq.${encodeURIComponent(meuId)}`,
+          'listar-bloqueios',
+        );
+        return linhas.map((l) => l.bloqueado_id);
+      } catch (e) { cliente.ultimoErro = lerUltimoDiagnosticoDirect(); throw e; }
     },
     bloquear: async (bloqueadoId) => {
       const resp = await restBanco('direct_bloqueios', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify({ bloqueador_id: meuId, bloqueado_id: bloqueadoId }),
-      });
+      }, 'bloquear');
+      if (!resp?.ok) cliente.ultimoErro = lerUltimoDiagnosticoDirect();
       return Boolean(resp?.ok);
     },
     desbloquear: async (bloqueadoId) => {
       const resp = await restBanco(
         `direct_bloqueios?bloqueador_id=eq.${encodeURIComponent(meuId)}&bloqueado_id=eq.${encodeURIComponent(bloqueadoId)}`,
         { method: 'DELETE' },
+        'desbloquear',
       );
+      if (!resp?.ok) cliente.ultimoErro = lerUltimoDiagnosticoDirect();
       return Boolean(resp?.ok);
     },
   };
+  return { cliente, erroUsuario: null, precisaCadastro: false };
+}
+
+export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
+  return (await abrirDirectBanco()).cliente;
 }
 
 // Busca pessoas com conta ParaLelo (para iniciar Direct). Só perfis
 // reais do ParaLelo; amigo local sem conta não vira contato inventado.
-export async function buscarPerfisBanco(termo: string): Promise<PessoaDirect[]> {
+export async function buscarPerfisBancoResultado(termo: string): Promise<{ pessoas: PessoaDirect[]; erro: string | null }> {
   const sessao = await sessaoBancoValida();
   const t = termo.trim().replace(/^@/, '');
-  if (!sessao || t.length < 2) return [];
+  if (!sessao) {
+    registrarDiagnosticoDirect({ operacao: 'buscar-pessoa-direct', categoria: 'sessao', mensagemAdmin: 'Busca do Direct sem sessão válida.', em: Date.now() });
+    return { pessoas: [], erro: 'Entre novamente na sua conta ParaLelo para buscar.' };
+  }
+  if (t.length < 2) return { pessoas: [], erro: null };
   const padrao = encodeURIComponent(`*${t}*`);
-  const linhas = await linhasBanco<{ id: string; name: string; handle: string | null }>(
-    `profiles?select=id,name,handle&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
-  );
-  return (linhas || [])
-    .filter((l) => l.id !== sessao.usuarioId)
-    .map((l) => ({
-      id: l.id,
-      nome: l.name || 'Pessoa do ParaLelo',
-      usuario: l.handle ? `@${String(l.handle).replace(/^@/, '')}` : undefined,
-    }));
+  try {
+    const linhas = await linhasDirect<{ id: string; name: string; handle: string | null }>(
+      `profiles?select=id,name,handle&visivel_na_rede=eq.true&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
+      'buscar-pessoa-direct',
+    );
+    return {
+      pessoas: linhas
+        .filter((l) => l.id !== sessao.usuarioId)
+        .map((l) => ({
+          id: l.id,
+          nome: l.name || 'Pessoa do ParaLelo',
+          usuario: l.handle ? `@${String(l.handle).replace(/^@/, '')}` : undefined,
+        })),
+      erro: null,
+    };
+  } catch {
+    return { pessoas: [], erro: 'Não foi possível concluir agora. Tente novamente.' };
+  }
+}
+
+export async function buscarPerfisBanco(termo: string): Promise<PessoaDirect[]> {
+  return (await buscarPerfisBancoResultado(termo)).pessoas;
 }
 
 // Apaga mensagem do Direct NO BANCO (autor ou admin, conforme RLS) —

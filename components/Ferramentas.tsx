@@ -23,7 +23,7 @@ export default function Ferramentas({ config, descricaoTela, onComando }: Props)
 
   useEffect(() => {
     try {
-      setOcultas(window.localStorage.getItem(CHAVE_OCULTAS) === '1');
+      try { setOcultas(window.localStorage.getItem(CHAVE_OCULTAS) === '1'); } catch { /* preferência só da sessão */ }
     } catch {
       /* sem armazenamento, começa visível */
     }
@@ -32,7 +32,7 @@ export default function Ferramentas({ config, descricaoTela, onComando }: Props)
   const alternar = (ocultar: boolean) => {
     setOcultas(ocultar);
     try {
-      window.localStorage.setItem(CHAVE_OCULTAS, ocultar ? '1' : '0');
+      try { window.localStorage.setItem(CHAVE_OCULTAS, ocultar ? '1' : '0'); } catch { /* sem espaço: vale só agora */ }
     } catch {
       /* a escolha vale nesta visita */
     }

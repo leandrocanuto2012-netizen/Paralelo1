@@ -102,6 +102,9 @@ export const CHAVES = {
 const memoria = new Map<string, string>();
 
 function ler(chave: string): string | null {
+  // Preferência que não coube no aparelho vive só nesta sessão e
+  // vence o valor antigo guardado, sem travar função da rede.
+  if (memoria.has(chave)) return memoria.get(chave)!;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage.getItem(chave);
@@ -109,19 +112,22 @@ function ler(chave: string): string | null {
   } catch {
     /* ignora */
   }
-  return memoria.has(chave) ? memoria.get(chave)! : null;
+  return null;
 }
 
-// Grava e DIZ se gravou. Quota cheia NÃO é sucesso: devolve false e
-// quem chama avisa a pessoa em vez de comemorar um salvamento que
-// some no recarregar (sucesso falso é defeito prioritário).
+// Só preferência do aparelho passa por aqui. Se a quota estiver
+// cheia (legado grande/foto/vídeo antigo), a preferência fica só em
+// memória nesta sessão e devolve false SEM erro para a pessoa:
+// função da rede é do banco e nunca depende deste armazenamento.
 export function gravar(chave: string, valor: string): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(chave, valor);
+      memoria.delete(chave);
       return true;
     }
   } catch {
+    memoria.set(chave, valor);
     return false;
   }
   memoria.set(chave, valor);
@@ -151,7 +157,10 @@ export const CHAVES_SENSIVEIS = new Set<string>([
 ]);
 
 export function gravarJson(chave: string, valor: unknown): boolean {
-  if (CHAVES_SENSIVEIS.has(chave)) return false;
+  // Chave da rede: intencionalmente NÃO grava no aparelho. Isso é
+  // sucesso do desenho banco-real, não falha nem quota cheia; quem
+  // chama não pode transformar em aviso nem bloquear a ação.
+  if (CHAVES_SENSIVEIS.has(chave)) return true;
   try {
     return gravar(chave, JSON.stringify(valor));
   } catch {
@@ -168,6 +177,38 @@ export function limparStorageSensivel(): void {
     } catch { /* ignora */ }
     memoria.delete(chave);
   }
+}
+
+// Legado sensível ainda neste aparelho (rascunho antigo, foto/vídeo
+// grande): só contagem/tamanho, sem expor valor. A tela oferece
+// migrar/exportar antes de apagar; rede real não espera isso.
+export function legadoSensivelLocal(): { itens: number; bytes: number } {
+  let itens = 0;
+  let bytes = 0;
+  for (const chave of CHAVES_SENSIVEIS) {
+    try {
+      const bruto = typeof window !== 'undefined' && window.localStorage
+        ? window.localStorage.getItem(chave)
+        : null;
+      if (bruto) { itens += 1; bytes += bruto.length; }
+    } catch { /* ignora */ }
+  }
+  return { itens, bytes };
+}
+
+export function exportarLegadoSensivelLocal(): string {
+  const dados: Record<string, unknown> = {};
+  for (const chave of CHAVES_SENSIVEIS) {
+    try {
+      const bruto = typeof window !== 'undefined' && window.localStorage
+        ? window.localStorage.getItem(chave)
+        : null;
+      if (bruto) {
+        try { dados[chave] = JSON.parse(bruto); } catch { dados[chave] = bruto; }
+      }
+    } catch { /* ignora */ }
+  }
+  return JSON.stringify({ exportadoEm: new Date().toISOString(), dados }, null, 2);
 }
 
 // Apaga TODOS os dados do ParaLelo guardados neste navegador (LGPD:

@@ -5,6 +5,17 @@
 // que o banco confirma, e falha aparece como erro sem marcar enviado.
 // Anexo/foto fica para lote seguinte (declarado) — texto primeiro.
 
+export type CategoriaErroDirect = 'sessao' | 'perfil' | 'permissao' | 'sql' | 'timeout' | 'rede' | 'banco';
+
+export interface DiagnosticoDirect {
+  operacao: string;
+  categoria: CategoriaErroDirect;
+  status?: number;
+  codigo?: string;
+  mensagemAdmin: string;
+  em: number;
+}
+
 export interface PessoaDirect {
   id: string; // profiles.id (uuid do ParaLelo)
   nome: string;
@@ -34,6 +45,7 @@ export interface MensagemDirect {
 // (lib/banco.ts); no teste, um banco simulado executa a mesma lógica.
 export interface ClienteDirect {
   meuId: string;
+  ultimoErro?: DiagnosticoDirect | null;
   listarConversasBrutas: () => Promise<
     { id: string; participante_a: string; participante_b: string; updated_at: string }[]
   >;
@@ -122,6 +134,12 @@ export async function iniciarConversaDirect(
   // Corrida: a outra pessoa criou ao mesmo tempo — busca de novo.
   const depois = await cliente.buscarConversaDoPar(a, b).catch(() => null);
   if (depois) return { conversaId: depois };
+  if (cliente.ultimoErro?.categoria === 'perfil') {
+    return { erro: 'Complete seu cadastro para conversar no Direct.' };
+  }
+  if (cliente.ultimoErro?.categoria === 'sessao') {
+    return { erro: 'Entre novamente na sua conta ParaLelo para conversar.' };
+  }
   return {
     erro: 'Não foi possível concluir agora. Tente novamente.',
   };

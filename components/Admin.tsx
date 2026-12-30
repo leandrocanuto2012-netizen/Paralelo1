@@ -29,8 +29,10 @@ import {
   enviarLinkEmailBanco,
   listarConvitesAdminBanco,
   listarUsuariosAdminBanco,
+  lerUltimoDiagnosticoDirect,
   type ConviteAdminResumo,
 } from '../lib/banco';
+import type { DiagnosticoDirect } from '../lib/direct';
 import {
   ROTULO_SELO_VISIBILIDADE,
   filtrarUsuariosAdmin,
@@ -125,6 +127,7 @@ export default function Admin(props: Props) {
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState<string | null>(null);
+  const [diagnosticoDirect, setDiagnosticoDirect] = useState<DiagnosticoDirect | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [mostrarTroca, setMostrarTroca] = useState(false);
   const [senhaAtual, setSenhaAtual] = useState('');
@@ -347,6 +350,25 @@ export default function Admin(props: Props) {
             </div>
             <button type="button" className="btn" onClick={() => void trocar()}>Salvar senha nova</button>
           </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>Diagnóstico do Direct (só Admin)</h2>
+        <p className="card-sub">Última falha registrada neste aparelho: sessão, perfil, permissão, SQL, timeout, rede ou banco. Usuário comum só vê aviso simples.</p>
+        <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => setDiagnosticoDirect(lerUltimoDiagnosticoDirect())}>
+          Atualizar diagnóstico do Direct
+        </button>
+        {diagnosticoDirect ? (
+          <div className="lista-item-sub">
+            {diagnosticoDirect.operacao} · categoria {diagnosticoDirect.categoria}
+            {diagnosticoDirect.status ? ` · HTTP ${diagnosticoDirect.status}` : ''}
+            {diagnosticoDirect.codigo ? ` · código ${diagnosticoDirect.codigo}` : ''}
+            {' · '}{new Date(diagnosticoDirect.em).toLocaleString('pt-BR')}
+            <br />{diagnosticoDirect.mensagemAdmin}
+          </div>
+        ) : (
+          <p style={{ color: 'var(--muted)' }}>Nenhuma falha do Direct registrada nesta sessão. Toque em atualizar depois de reproduzir.</p>
         )}
       </div>
 

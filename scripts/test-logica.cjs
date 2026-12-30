@@ -1606,16 +1606,22 @@ test('feed: excluir post do banco de outro autor recusa; do dono libera', () => 
   joga(() => store.excluirPost([alheio], 'banco-1', 'eu'), 'outro autor não exclui');
   eq(store.excluirPost([alheio], 'banco-1', 'maria').length, 0, 'dono exclui');
 });
-test('persistência: quota cheia devolve false, não sucesso falso', () => {
+test('persistência: quota cheia não bloqueia rede nem vira erro', () => {
   const original = global.localStorage.setItem;
   global.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
   global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage };
   try {
-    eq(store.gravarJson('chave-teste-quota', { a: 1 }), false, 'quota cheia = false');
+    eq(store.gravarJson('chave-teste-quota', { a: 1 }), false, 'preferência sem espaço fica só em memória');
+    eq(store.lerJson('chave-teste-quota', null).a, 1, 'preferência vale nesta sessão');
+    eq(store.gravarJson(store.CHAVES.posts, [{ id: 'x' }]), true, 'chave da rede é no-op banco-real, não quota');
+    eq(store.gravarJson(store.CHAVES.perfil, { nome: 'Tanko' }), true, 'perfil não depende de storage');
   } finally {
     global.localStorage.setItem = original;
     delete global.window;
   }
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(!page.includes('armazenamento cheio'), 'usuário comum nunca vê armazenamento cheio');
+  ok(page.includes('Exportar rascunho deste aparelho antes de limpar'), 'legado exporta antes de limpar');
 });
 test('foto: tipo inválido e gigante recusam; png pequeno passa', () => {
   ok(store.validarFoto('data:text/html;base64,PHNjcmlwdD4='), 'html não é foto');
@@ -2719,6 +2725,30 @@ test('admin modelo Tanko: login sem perfil, perfil invisivel/visivel, postagem, 
   ok(banco.includes('sincronizarPerfilBancoConfirmado') && banco.includes('leitura de volta'), 'salvo so escrita+leitura');
 });
 
+
+test('direct storage cheio: perfil ausente diagnostica, erro nao zera, busca preserva', async () => {
+  const cliente = {
+    meuId: 'eu', ultimoErro: { operacao: 'criar-conversa', categoria: 'perfil', codigo: '23503', mensagemAdmin: 'FK profiles', em: Date.now() },
+    listarConversasBrutas: async () => [{ id: 'c1', participante_a: 'eu', participante_b: 'tanko', updated_at: new Date().toISOString() }],
+    buscarPessoas: async () => [{ id: 'tanko', nome: 'Tanko', usuario: '@tanko' }],
+    ultimasMensagens: async () => [{ conversa_id: 'c1', texto: 'oi', created_at: new Date().toISOString() }],
+    listarMensagens: async () => [], criarConversa: async () => null,
+    buscarConversaDoPar: async () => null, enviarMensagem: async () => null,
+    bloqueiosMeus: async () => [], bloquear: async () => true, desbloquear: async () => true,
+  };
+  const lista = await direct.listarConversasDirect(cliente);
+  eq(lista.length, 1, 'conversa real lista sem storage local');
+  const inicio = await direct.iniciarConversaDirect(cliente, 'outra');
+  eq(inicio.erro, 'Complete seu cadastro para conversar no Direct.', 'FK perfil vira passo simples, nao generico');
+  const comp = fs.readFileSync(path.join(__dirname, '..', 'components', 'Direct.tsx'), 'utf8');
+  ok(comp.includes('conversasRef.current') && comp.includes('Erro/timeout não zera'), 'erro preserva conversas');
+  ok(comp.includes('Falha de busca não apaga resultado anterior'), 'busca preserva resultado');
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(banco.includes('abrirDirectBanco') && banco.includes('registrarDiagnosticoDirect'), 'diagnostico sessao/perfil/sql/timeout');
+  ok(banco.includes('sessaoMemoria') && banco.includes('fetchComTimeout'), 'sessao memoria + timeout Direct');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.includes('Diagnóstico do Direct (só Admin)'), 'detalhe tecnico so Admin');
+});
 
 // ---------- Resultado ----------
 (async () => {

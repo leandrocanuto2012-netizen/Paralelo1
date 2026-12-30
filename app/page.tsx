@@ -101,7 +101,9 @@ import {
   excluirComentario,
   excluirPost,
   excluirTopico,
+  exportarLegadoSensivelLocal,
   gravarJson,
+  legadoSensivelLocal,
   limparStorageSensivel,
   lerJson,
   marcarAlertasLidos,
@@ -803,14 +805,13 @@ function App() {
       .catch(() => undefined);
   }, [hidratado, tela, adminAutenticado]);
 
-  // Persistir DIZ se gravou: quota cheia vira aviso na tela, nunca
-  // comemoração de salvamento que some no recarregar.
+  // Persistir aqui é só preferência do aparelho. Chave da rede é
+  // no-op silencioso (verdade é o banco); preferência sem espaço
+  // fica em memória. Nunca mostra erro de armazenamento nem
+  // bloqueia Direct/perfil/postagem/amigo/comunidade.
   const persistir = useCallback((chave: string, valor: unknown): boolean => {
-    const gravou = gravarJson(chave, valor);
-    if (!gravou) {
-      setAvisoErro('Não consegui guardar neste aparelho (armazenamento cheio). Apague fotos/vídeos antigos e tente de novo — nada foi dado como salvo.');
-    }
-    return gravou;
+    gravarJson(chave, valor);
+    return true;
   }, []);
 
   // ---------- espelho opcional (nunca bloqueia, nunca quebra) ----------
@@ -1224,9 +1225,6 @@ function App() {
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('post', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarPost(posts, { ...input, autor: perfil.nome, moderacao });
-        if (!persistir(CHAVES.posts, novos)) {
-          return 'Não consegui guardar o post neste aparelho (armazenamento cheio). Ele NÃO foi publicado — apague fotos/vídeos antigos e tente de novo.';
-        }
         setPosts(novos);
         const post = novos[0];
         if (moderacao) {
@@ -1280,9 +1278,6 @@ function App() {
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('momento', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarMomento(momentos, { ...input, moderacao });
-        if (!persistir(CHAVES.momentos, novos)) {
-          return 'Não consegui guardar o momento neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
-        }
         setMomentos(novos);
         if (moderacao) {
           registrarMidia('momento', moderacao.motivo);
@@ -1314,9 +1309,6 @@ function App() {
       try {
         const moderacao = { status: 'retido' as const, motivo: 'sem-provedor-moderacao', criadoEm: Date.now() };
         const novos = publicarParaVivo(momentos, { video, duracaoSegundos, moderacao });
-        if (!persistir(CHAVES.momentos, novos)) {
-          return 'Não consegui guardar o vídeo neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
-        }
         setMomentos(novos);
         registrarMidia('momento', moderacao.motivo);
         setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
@@ -2908,6 +2900,23 @@ function App() {
             {perfilExiste && (
               <button type="button" className="btn secundario" onClick={() => salvarPerfil(perfil)}>
                 Migrar meu cadastro deste aparelho
+              </button>
+            )}
+            {legadoSensivelLocal().itens > 0 && (
+              <button
+                type="button"
+                className="btn secundario"
+                onClick={() => {
+                  const blob = new Blob([exportarLegadoSensivelLocal()], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'paralelo-rascunho-deste-aparelho.json';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Exportar rascunho deste aparelho antes de limpar
               </button>
             )}
           </div>

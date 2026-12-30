@@ -40,7 +40,7 @@ export default function InstalarApp() {
     const aoReceberConvite = (evento: Event) => {
       evento.preventDefault();
       conviteRef.current = evento as EventoInstalar;
-      if (!jaInstalado() && window.localStorage.getItem(CHAVE_OCULTAR) !== '1') {
+      if (!jaInstalado() && (() => { try { return window.localStorage.getItem(CHAVE_OCULTAR) !== '1'; } catch { return true; } })()) {
         setPodeInstalar(true);
       }
     };
@@ -54,7 +54,7 @@ export default function InstalarApp() {
     window.addEventListener('beforeinstallprompt', aoReceberConvite);
     window.addEventListener('appinstalled', aoInstalar);
 
-    if (!jaInstalado() && ehIOS() && window.localStorage.getItem(CHAVE_OCULTAR) !== '1') {
+    if (!jaInstalado() && ehIOS() && (() => { try { return window.localStorage.getItem(CHAVE_OCULTAR) !== '1'; } catch { return true; } })()) {
       setMostrarIOS(true);
     }
 
@@ -87,7 +87,7 @@ export default function InstalarApp() {
   }, []);
 
   const ocultar = useCallback(() => {
-    window.localStorage.setItem(CHAVE_OCULTAR, '1');
+    try { window.localStorage.setItem(CHAVE_OCULTAR, '1'); } catch { /* preferência só da sessão */ }
     setPodeInstalar(false);
     setMostrarIOS(false);
     setAjudaIOS(false);

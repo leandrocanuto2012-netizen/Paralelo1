@@ -10,7 +10,7 @@ import {
   type MensagemDirect,
   type PessoaDirect,
 } from '../lib/direct';
-import { buscarPerfisBanco, clienteDirectBanco } from '../lib/banco';
+import { abrirDirectBanco, buscarPerfisBancoResultado } from '../lib/banco';
 import { descrever } from '../lib/voz';
 
 interface Props {
@@ -31,6 +31,8 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
   const [cliente, setCliente] = useState<ClienteDirect | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [semBanco, setSemBanco] = useState(false);
+  const [precisaCadastro, setPrecisaCadastro] = useState(false);
+  const [erroAbertura, setErroAbertura] = useState<string | null>(null);
   const [conversas, setConversas] = useState<ConversaDirect[]>([]);
   const [aberta, setAberta] = useState<ConversaDirect | null>(null);
   const [mensagens, setMensagens] = useState<MensagemDirect[]>([]);
@@ -44,23 +46,34 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
   const [bloqueados, setBloqueados] = useState<string[]>([]);
   const fimRef = useRef<HTMLDivElement | null>(null);
 
+  const conversasRef = useRef<ConversaDirect[]>([]);
   const recarregar = useCallback(async (cli: ClienteDirect) => {
-    const [lista, bloq] = await Promise.all([
-      listarConversasDirect(cli).catch(() => [] as ConversaDirect[]),
-      cli.bloqueiosMeus().catch(() => [] as string[]),
-    ]);
-    setConversas(lista);
-    setBloqueados(bloq);
-    return lista;
+    try {
+      const [lista, bloq] = await Promise.all([
+        listarConversasDirect(cli),
+        cli.bloqueiosMeus(),
+      ]);
+      conversasRef.current = lista;
+      setConversas(lista);
+      setBloqueados(bloq);
+      return lista;
+    } catch {
+      // Erro/timeout não zera conversa já carregada.
+      setErro('Não foi possível concluir agora. Tente novamente.');
+      return conversasRef.current;
+    }
   }, []);
 
   useEffect(() => {
     let vivo = true;
     void (async () => {
-      const cli = await clienteDirectBanco().catch(() => null);
+      const abertura = await abrirDirectBanco().catch(() => null);
       if (!vivo) return;
+      const cli = abertura?.cliente || null;
       if (!cli) {
         setSemBanco(true);
+        setPrecisaCadastro(Boolean(abertura?.precisaCadastro));
+        setErroAbertura(abertura?.erroUsuario || 'Não foi possível concluir agora. Tente novamente.');
         setCarregando(false);
         return;
       }
@@ -81,17 +94,29 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     if (!cliente) return;
     setErro(null);
     setAviso(null);
+    const mesmaConversa = aberta?.id === conversa.id;
     setAberta(conversa);
-    const msgs = await cliente.listarMensagens(conversa.id).catch(() => [] as MensagemDirect[]);
-    setMensagens(msgs);
+    try {
+      const msgs = await cliente.listarMensagens(conversa.id);
+      setMensagens(msgs);
+    } catch {
+      if (!mesmaConversa) setMensagens([]);
+      setErro('Não foi possível concluir agora. Tente novamente.');
+    }
   };
 
   const buscar = async () => {
     setBuscando(true);
     setErro(null);
-    const achados = await buscarPerfisBanco(busca).catch(() => [] as PessoaDirect[]);
-    setResultados(achados);
+    const resultado = await buscarPerfisBancoResultado(busca).catch(() => ({ pessoas: [] as PessoaDirect[], erro: 'Não foi possível concluir agora. Tente novamente.' }));
     setBuscando(false);
+    if (resultado.erro) {
+      // Falha de busca não apaga resultado anterior nem vira vazio.
+      setErro(resultado.erro);
+      return;
+    }
+    const achados = resultado.pessoas;
+    setResultados(achados);
     if (!achados.length) {
       setAviso('Nenhuma pessoa com conta ParaLelo encontrada com esse nome ou @. Amigo só neste aparelho, sem conta ParaLelo, não abre Direct.');
     } else {
@@ -195,11 +220,10 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
       <div className="card">
         <h2>Direct</h2>
         <p className="aviso" role="alert">
-          O Direct salva de verdade, então precisa entrar na sua conta ParaLelo
-          primeiro. Sem isso, nenhuma conversa é fingida neste aparelho.
+          {erroAbertura || 'O Direct salva de verdade, então precisa entrar na sua conta ParaLelo primeiro. Sem isso, nenhuma conversa é fingida neste aparelho.'}
         </p>
         <button type="button" className="btn" style={{ minHeight: 56, width: '100%' }} onClick={onIrPerfil}>
-          Entrar na conta ParaLelo (Perfil)
+          {precisaCadastro ? 'Completar cadastro (Perfil)' : 'Entrar na conta ParaLelo (Perfil)'}
         </button>
       </div>
     );
@@ -314,6 +338,11 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
       <h2>Direct</h2>
       <p className="card-sub">Mensagens diretas gravadas no ParaLelo, só entre você e a outra pessoa.</p>
       {erro && <p className="erro" role="alert">{erro}</p>}
+      {erro && cliente && (
+        <button type="button" className="btn secundario" style={{ minHeight: 52, marginBottom: 12 }} onClick={() => void recarregar(cliente)}>
+          Tentar carregar conversas de novo
+        </button>
+      )}
       {aviso && <p className="aviso" role="status">{aviso}</p>}
 
       <div style={{ display: 'grid', gap: 10, margin: '16px 0' }}>
