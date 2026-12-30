@@ -28,6 +28,7 @@ export { LIMITE_CONVITES_PENDENTES };
 
 export type EstadoConviteServidor =
   | 'valido'
+  | 'aceito'
   | 'expirado'
   | 'revogado'
   | 'inexistente'
@@ -42,6 +43,7 @@ export interface ResultadoValidacaoConvite {
   apresentacao?: string;
   expiraEm?: number;
   revogacaoVerificada: boolean; // false quando o Supabase não respondeu ou não está disponível
+  aceiteRegistrado?: boolean;
 }
 
 export interface AceiteServidor {
@@ -425,6 +427,7 @@ export async function avaliarLimiteConvitesBanco(input: {
   supabase: SupabaseRest | null;
   agora?: number;
   buscar?: FetchRest;
+  convidadoUsuario?: string;
 }): Promise<
   | { ok: true; limite: LimiteConvites }
   | { ok: false; motivo: 'limite' | 'falha-leitura'; limite: LimiteConvites | null }
@@ -478,6 +481,7 @@ export interface OpcoesValidacao {
   supabase?: SupabaseRest | null;
   agora?: number;
   buscar?: FetchRest;
+  convidadoUsuario?: string;
 }
 
 // Verifica um token no ParaLelo: assinatura (cv2), validade (24h) e
@@ -501,6 +505,18 @@ export async function validarConviteNoServidor(
     return linhas.length > 0;
   };
 
+  const aceiteJaRegistrado = async (): Promise<boolean> => {
+    const usuario = opts.convidadoUsuario?.trim().toLowerCase();
+    if (!usuario || !opts.supabase) return false;
+    const linhas = await restSelect(
+      opts.supabase,
+      'aceites_convite',
+      `select=token_hash,convidado_usuario&token_hash=eq.${hashTokenConvite(token)}&limit=100`,
+      buscar,
+    );
+    return Boolean(linhas?.some((l) => l.token_hash === hashTokenConvite(token) && typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario));
+  };
+
   if (token.startsWith('cv2.')) {
     if (!opts.segredo) {
       return { estado: 'nao-configurado', assinado: false, revogacaoVerificada: false };
@@ -510,6 +526,12 @@ export async function validarConviteNoServidor(
       return { estado: 'forjado', assinado: false, revogacaoVerificada: false };
     }
     const d = ver.dados;
+    // Aceite registrado antes de expirar/revogar permanece válido:
+    // expiração só impede novo cadastro ainda não aceito, nunca
+    // inibe login/perfil/postagem de usuário existente.
+    if (await aceiteJaRegistrado()) {
+      return { estado: 'aceito', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: true, aceiteRegistrado: true };
+    }
     if (agora >= d.expiraEm) {
       return { estado: 'expirado', assinado: true, convidadorNome: d.convidadorNome, convidadorUsuario: d.convidadorUsuario, apresentacao: d.apresentacao, expiraEm: d.expiraEm, revogacaoVerificada: false };
     }
@@ -583,10 +605,6 @@ export async function registrarAceiteServidor(
   const usuario = convidado.usuario.trim();
   if (!nome || !usuario) return { ok: false, erro: 'Faltam os dados de quem entrou.' };
   if (!opts.supabase) return { ok: false, erro: 'nao-configurado' };
-  const validacao = await validarConviteNoServidor(token, opts);
-  if (validacao.estado !== 'valido') return { ok: false, erro: validacao.estado };
-  // Idempotente: reabrir o link/logar de novo não duplica aceite nem
-  // carimbo. Mesmo token + mesmo convidado já registrado = ok.
   const buscar = opts.buscar ?? buscarPadrao;
   const existentes = await restSelect(
     opts.supabase,
@@ -594,9 +612,11 @@ export async function registrarAceiteServidor(
     `select=token_hash,convidado_usuario&token_hash=eq.${hashTokenConvite(token)}&limit=100`,
     buscar,
   );
-  if (existentes && existentes.some((l) => typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario.toLowerCase())) {
+  if (existentes && existentes.some((l) => l.token_hash === hashTokenConvite(token) && typeof l.convidado_usuario === 'string' && l.convidado_usuario.trim().toLowerCase() === usuario.toLowerCase())) {
     return { ok: true };
   }
+  const validacao = await validarConviteNoServidor(token, { ...opts, convidadoUsuario: usuario });
+  if (validacao.estado !== 'valido' && validacao.estado !== 'aceito') return { ok: false, erro: validacao.estado };
   const gravou = await restInsert(
     opts.supabase,
     'aceites_convite',

@@ -84,6 +84,54 @@ export async function fetchComTimeout(url: string, init: RequestInit = {}, ms = 
   }
 }
 
+// Diagnóstico detalhado de login/perfil/Direct: só Admin validado vê.
+// Nunca guarda token, senha, contato nem conteúdo de mensagem.
+export interface DiagnosticoBancoAdmin {
+  operacao: string;
+  categoria: 'sessao' | 'perfil' | 'permissao' | 'sql' | 'timeout' | 'rede' | 'banco' | 'duplicado' | 'validacao';
+  status?: number;
+  codigo?: string;
+  mensagemAdmin: string;
+  em: number;
+}
+let ultimoDiagnosticoBancoMemoria: DiagnosticoBancoAdmin | null = null;
+let ultimoErroPerfilUsuario: string | null = null;
+export function lerUltimoErroPerfilUsuario(): string | null { return ultimoErroPerfilUsuario; }
+export function lerUltimoDiagnosticoBancoAdmin(): DiagnosticoBancoAdmin | null {
+  if (ultimoDiagnosticoBancoMemoria) return ultimoDiagnosticoBancoMemoria;
+  try {
+    void 0;
+  } catch { /* memória basta */ }
+  return ultimoDiagnosticoBancoMemoria;
+}
+function registrarDiagnosticoBanco(d: DiagnosticoBancoAdmin): DiagnosticoBancoAdmin {
+  ultimoDiagnosticoBancoMemoria = d;
+  void d;
+  return d;
+}
+async function registrarDiagnosticoBancoResposta(operacao: string, resp: Response): Promise<string> {
+  const dados = (await resp.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  const codigo = String(dados?.code || '');
+  const texto = [dados?.message, dados?.details, dados?.hint, dados?.msg, dados?.error_description, dados?.error]
+    .filter(Boolean).join(' · ');
+  const categoria = resp.status === 401 || codigo === 'PGRST301' ? 'sessao'
+    : resp.status === 403 || codigo === '42501' ? 'permissao'
+    : codigo === '23505' || /duplicate key|unique constraint/i.test(texto) ? 'duplicado'
+    : codigo === '23503' || /foreign key/i.test(texto) ? 'perfil'
+    : codigo === '23514' || codigo === '23502' || /validacao:|check constraint|not-null/i.test(texto) ? 'validacao'
+    : resp.status === 404 || codigo === '42P01' || codigo === 'PGRST204' || codigo === 'PGRST205' || /schema cache|does not exist/i.test(texto) ? 'sql'
+    : 'banco';
+  registrarDiagnosticoBanco({
+    operacao,
+    categoria,
+    status: resp.status,
+    codigo: codigo || undefined,
+    mensagemAdmin: texto || `HTTP ${resp.status}`,
+    em: Date.now(),
+  });
+  return texto;
+}
+
 function cabecalhos(chave: string, token?: string): Record<string, string> {
   return {
     apikey: chave,
@@ -251,14 +299,21 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
       body: JSON.stringify({ refresh_token: sessao.refreshToken }),
     });
     if (!resp.ok) {
-      gravarSessaoBanco(null);
+      await registrarDiagnosticoBancoResposta('renovar-sessao-login', resp);
+      if (resp.status === 400 || resp.status === 401) gravarSessaoBanco(null);
       return null;
     }
     const dados = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
     const nova = sessaoDe(dados);
+    if (!nova) {
+      registrarDiagnosticoBanco({ operacao: 'renovar-sessao-login', categoria: 'sessao', mensagemAdmin: 'Renovação respondeu sem usuário/token aproveitável.', em: Date.now() });
+      return null;
+    }
     gravarSessaoBanco(nova);
     return nova;
-  } catch {
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
+    registrarDiagnosticoBanco({ operacao: 'renovar-sessao-login', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout renovando sessão; login preservado para tentar de novo.' : 'Falha de rede renovando sessão; login preservado.', em: Date.now() });
     return null;
   }
 }
@@ -362,44 +417,46 @@ export async function buscarValidacaoEmpresaBanco(): Promise<ValidacaoEmpresa | 
 
 // Garante a linha do perfil no ParaLelo com id = usuário do Auth.
 // É esse id que liga posts/momentos ao dono (RLS por dono).
+// Criação e edição são separadas de propósito: upsert
+// merge-duplicates misturava INSERT/UPDATE, disparava o trigger de
+// validação empresarial em perfil pessoal existente e escondia a
+// causa exata (duplicado/permissão/campo) num false genérico.
 export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
-  if (!cfg || !sessao) return false;
+  if (!cfg || !sessao?.usuarioId) {
+    ultimoErroPerfilUsuario = 'Entre na sua conta ParaLelo e toque em salvar de novo.';
+    registrarDiagnosticoBanco({ operacao: 'criar-vincular-perfil', categoria: 'sessao', mensagemAdmin: 'Perfil não gravado: sessão sem usuário identificado.', em: Date.now() });
+    return false;
+  }
+  const handle = perfil.usuario?.trim()
+    ? (perfil.usuario.trim().startsWith('@') ? perfil.usuario.trim().toLowerCase() : `@${perfil.usuario.trim().toLowerCase()}`)
+    : null;
   const basico = {
     id: sessao.usuarioId,
-    name: perfil.nome || 'Sem nome',
-    handle: perfil.usuario || null,
+    name: perfil.nome?.trim() || sessao.nomeProvedor || 'Sem nome',
+    handle,
     bio: perfil.bio || null,
   };
-  // Decisão do administrador já gravada nunca é rebaixada
-  // por uma sincronização antiga deste aparelho.
   let validacao = perfil.validacaoEmpresa;
-  // F5/reabrir e perfil local antigo nunca desmarcam a visibilidade:
-  // sem escolha local explícita, vale a já gravada; só o check único
-  // do cadastro altera.
-  const { linha: linhaAtual } = await lerPropriaLinha(cfg, sessao);
+  const leitura = await lerPropriaLinha(cfg, sessao);
+  if (leitura.erro) {
+    ultimoErroPerfilUsuario = 'Não foi possível conferir seu cadastro agora. Toque em salvar de novo.';
+    registrarDiagnosticoBanco({ operacao: 'ler-perfil-antes-gravar', categoria: 'banco', mensagemAdmin: leitura.erro, em: Date.now() });
+    return false;
+  }
+  const linhaAtual = leitura.linha;
   const visivelGravado = linhaAtual
-    ? linhaAtual.visivel_na_rede === true
-      ? true
-      : linhaAtual.visivel_na_rede === false
-        ? false
-        : null
+    ? linhaAtual.visivel_na_rede === true ? true : linhaAtual.visivel_na_rede === false ? false : null
     : null;
   const visivelFinal = visivelParaGravar(perfil.visivelNaRede, visivelGravado);
   if (perfil.tipoConta === 'empresarial') {
-    const linha = linhaAtual;
-    if (linha && linha.account_type === 'empresarial') {
-      const doBanco = validacaoDeLinha(linha);
+    if (linhaAtual && linhaAtual.account_type === 'empresarial') {
+      const doBanco = validacaoDeLinha(linhaAtual);
       if (doBanco.status !== 'pendente' && (!validacao || validacao.status === 'pendente')) validacao = doBanco;
     }
     if (!validacao) validacao = { status: statusValidacaoEmpresa(perfil) || 'pendente', solicitadoEm: Date.now() };
   }
-  // Dados empresariais públicos da conta (contato comercial, endereço,
-  // horários, acessibilidade). A declaração de responsabilidade fica só
-  // no aparelho: não é dado público nem precisa ir para o ParaLelo.
-  // CPF do médico pessoa física NUNCA vai para o ParaLelo público: só a
-  // declaração de que foi informado (o Admin confere com o médico).
   const empresaPublica = perfil.empresa
     ? {
         ...perfil.empresa,
@@ -409,61 +466,79 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
         validacao,
       }
     : null;
-  const completo = {
+  const completo: Record<string, unknown> = {
     ...basico,
     ...(visivelFinal === undefined ? {} : { visivel_na_rede: visivelFinal }),
     account_type: perfil.tipoConta || 'pessoal',
     business_data: empresaPublica,
-    business_status: perfil.tipoConta === 'empresarial' ? validacao?.status || 'pendente' : 'pendente',
-    business_validation: perfil.tipoConta === 'empresarial' ? validacao : null,
+    ...(!linhaAtual && perfil.tipoConta === 'empresarial'
+      ? { business_status: 'pendente', business_validation: validacao }
+      : {}),
   };
-  const semStatus = {
-    ...basico,
-    account_type: perfil.tipoConta || 'pessoal',
-    business_data: empresaPublica,
-  };
-  const enviar = (corpo: Record<string, unknown>) =>
-    fetch(`${cfg.url}/rest/v1/profiles`, {
+  const semVisivel: Record<string, unknown> = { ...completo };
+  delete semVisivel.visivel_na_rede;
+  const semEmpresarial: Record<string, unknown> = { ...semVisivel };
+  delete semEmpresarial.account_type;
+  delete semEmpresarial.business_data;
+  delete semEmpresarial.business_status;
+  delete semEmpresarial.business_validation;
+  const enviar = (corpo: Record<string, unknown>) => {
+    if (linhaAtual) {
+      const { id: _id, ...edicao } = corpo;
+      return fetchComTimeout(`${cfg.url}/rest/v1/profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}`, {
+        method: 'PATCH',
+        headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
+        body: JSON.stringify(edicao),
+      });
+    }
+    return fetchComTimeout(`${cfg.url}/rest/v1/profiles`, {
       method: 'POST',
-      headers: {
-        ...cabecalhos(cfg.chave, sessao.accessToken),
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
+      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
       body: JSON.stringify(corpo),
     });
+  };
+  const confirmarResposta = async (resp: Response): Promise<boolean> => {
+    if (!resp.ok) return false;
+    const linhas = (await resp.json().catch(() => [])) as unknown[];
+    return Array.isArray(linhas) && linhas.length > 0;
+  };
   try {
-    const resp = await enviar(completo);
-    if (resp.ok) return true;
-    const texto = await resp.text().catch(() => '');
-    // Só o administrador muda o status no ParaLelo (trigger da v2): se a
-    // gravação do status foi recusada, grava o resto sem o status —
-    // a decisão que vale é a que já está no ParaLelo.
-    if (/visivel_na_rede/i.test(texto)) {
-      // SQL de visibilidade ainda não rodado: grava o perfil SEM a
-      // coluna (legado explícito) em vez de perder o perfil inteiro
-      // no ParaLelo — caso Tanko, que entrou pelo Google e sumiu.
-      const { visivel_na_rede: _semVisivel, ...semVisivel } = completo;
-      const respSemVisivel = await enviar(semVisivel);
-      if (respSemVisivel.ok) return true;
-      const respSemStatus2 = await enviar(semStatus);
-      return respSemStatus2.ok;
-    }
-    if (/validacao|business_status|business_validation|PGRST204|schema cache/i.test(texto)) {
-      const respSemStatus = await enviar(semStatus);
-      if (respSemStatus.ok) return true;
-      const texto2 = await respSemStatus.text().catch(() => '');
-      if (/account_type|business_data|PGRST204|schema cache/i.test(texto2)) {
-        const respBasico = await enviar(basico);
-        return respBasico.ok;
-      }
+    let resp = await enviar(completo);
+    if (await confirmarResposta(resp.clone())) { ultimoErroPerfilUsuario = null; return true; }
+    if (resp.ok) {
+      ultimoErroPerfilUsuario = 'Não consegui confirmar seu cadastro. Toque em salvar de novo.';
+      registrarDiagnosticoBanco({ operacao: linhaAtual ? 'editar-perfil' : 'criar-perfil', categoria: 'permissao', status: resp.status, mensagemAdmin: 'Gravação respondeu sucesso sem linha devolvida; RLS pode ter filtrado a linha.', em: Date.now() });
       return false;
     }
-    if (/account_type|business_data|PGRST204|schema cache/i.test(texto)) {
-      const respBasico = await enviar(basico);
-      return respBasico.ok;
+    let texto = await registrarDiagnosticoBancoResposta(linhaAtual ? 'editar-perfil' : 'criar-perfil', resp);
+    if (/visivel_na_rede/i.test(texto)) {
+      resp = await enviar(semVisivel);
+      if (await confirmarResposta(resp.clone())) { ultimoErroPerfilUsuario = null; return true; }
+      texto = await registrarDiagnosticoBancoResposta('criar-perfil-sem-visibilidade-legada', resp);
+    }
+    if (/account_type|business_data|business_status|business_validation|validacao:|PGRST204|schema cache/i.test(texto)) {
+      resp = await enviar(semEmpresarial);
+      if (await confirmarResposta(resp.clone())) { ultimoErroPerfilUsuario = null; return true; }
+      texto = await registrarDiagnosticoBancoResposta('criar-perfil-basico', resp);
+    }
+    if (/duplicate key|unique constraint|23505|profiles_handle/i.test(texto)) {
+      ultimoErroPerfilUsuario = 'Esse usuário (@) já está em uso. Escolha outro @ e toque em salvar de novo.';
+    } else if (/foreign key|23503/i.test(texto)) {
+      ultimoErroPerfilUsuario = 'Seu login foi criado, mas o cadastro não vinculou. Toque em salvar de novo; se continuar, saia e entre outra vez.';
+    } else if (/row-level security|permission denied|42501/i.test(texto)) {
+      ultimoErroPerfilUsuario = 'Seu login foi criado, mas o cadastro não foi autorizado a salvar. Toque em salvar de novo.';
+    } else if (/validacao:|check constraint|not-null|23514|23502/i.test(texto)) {
+      ultimoErroPerfilUsuario = 'Confira os campos obrigatórios do cadastro e toque em salvar de novo.';
+    } else {
+      ultimoErroPerfilUsuario = 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.';
     }
     return false;
-  } catch {
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
+    ultimoErroPerfilUsuario = timeout
+      ? 'Demorou para salvar. Sua tentativa ficou aqui; toque em salvar de novo.'
+      : 'Sem conexão para salvar agora. Sua tentativa ficou aqui; toque em salvar de novo.';
+    registrarDiagnosticoBanco({ operacao: linhaAtual ? 'editar-perfil' : 'criar-perfil', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout gravando perfil.' : 'Falha de rede gravando perfil.', em: Date.now() });
     return false;
   }
 }
@@ -859,7 +934,7 @@ async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: s
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) {
-    if (operacaoDirect) registrarDiagnosticoDirect({
+    if (operacaoDirect) registrarDiagnosticoBanco({
       operacao: operacaoDirect,
       categoria: !cfg ? 'sql' : 'sessao',
       mensagemAdmin: !cfg ? 'Configuração pública do banco ausente no ambiente.' : 'Sem sessão válida ao chamar o Direct.',
@@ -876,7 +951,7 @@ async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: s
       const dados = (await resp.clone().json().catch(() => null)) as Record<string, unknown> | null;
       const codigo = String(dados?.code || '');
       const detalhe = [dados?.message, dados?.details, dados?.hint].filter(Boolean).join(' · ');
-      registrarDiagnosticoDirect({
+      registrarDiagnosticoBanco({
         operacao: operacaoDirect,
         categoria: categoriaErroDirect(resp.status, codigo),
         status: resp.status,
@@ -889,7 +964,7 @@ async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: s
   } catch (e) {
     if (operacaoDirect) {
       const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
-      registrarDiagnosticoDirect({
+      registrarDiagnosticoBanco({
         operacao: operacaoDirect,
         categoria: timeout ? 'timeout' : 'rede',
         mensagemAdmin: timeout ? 'Timeout de 10s chamando o Direct.' : 'Falha de rede chamando o Direct.',
@@ -1044,13 +1119,13 @@ export async function enviarLinkEmailBanco(email: string): Promise<ResultadoBanc
   if (!email.trim() || !email.includes('@'))
     return { ok: false, mensagem: 'Digite o seu e-mail para receber o link de entrada.' };
   try {
-    const resp = await fetch(`${cfg.url}/auth/v1/otp`, {
+    const resp = await fetchComTimeout(`${cfg.url}/auth/v1/otp`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave),
       body: JSON.stringify({
         email: email.trim().toLowerCase(),
         create_user: true,
-        options: { email_redirect_to: `${window.location.origin}${window.location.pathname}` },
+        options: { email_redirect_to: destinoVoltaComConvite(window.location.origin, window.location.pathname, window.location.search) },
       }),
     });
     if (!resp.ok) return { ok: false, mensagem: await erroDe(resp) };
@@ -1135,14 +1210,13 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
   if (!cfg || !sessao?.accessToken) return null;
   if (sessao.usuarioId && sessao.email && sessao.provedores !== undefined) return sessao;
   try {
-    const resp = await fetch(`${cfg.url}/auth/v1/user`, {
+    const resp = await fetchComTimeout(`${cfg.url}/auth/v1/user`, {
       headers: cabecalhos(cfg.chave, sessao.accessToken),
     });
     if (!resp.ok) {
-      // Sessão já identificada não é destruída só porque a leitura
-      // da entrada falhou; sem id, não há sessão aproveitável.
+      await registrarDiagnosticoBancoResposta('completar-sessao-login', resp);
       if (sessao.usuarioId) return sessao;
-      gravarSessaoBanco(null);
+      if (resp.status === 401) gravarSessaoBanco(null);
       return null;
     }
     const usuario = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1156,7 +1230,9 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
     };
     if (!gravarSessaoBanco(completa)) return completa;
     return completa;
-  } catch {
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
+    registrarDiagnosticoBanco({ operacao: 'completar-sessao-login', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout identificando login; token preservado para tentar de novo.' : 'Falha de rede identificando login; token preservado.', em: Date.now() });
     return sessao.usuarioId ? sessao : null;
   }
 }
@@ -1179,6 +1255,7 @@ export async function resolverVoltaLoginBanco(
     perfilLocalEmail?: string | null;
     empresaLocalBloqueada: boolean;
     conviteValido: boolean;
+    aceiteRegistrado?: boolean;
   },
 ): Promise<ResultadoVoltaLoginBanco> {
   if (volta.erro) {
@@ -1190,6 +1267,7 @@ export async function resolverVoltaLoginBanco(
       perfilLocalCompativel: false,
       empresaLocalBloqueada: false,
       conviteValido: contexto.conviteValido,
+      aceiteRegistrado: contexto.aceiteRegistrado,
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
@@ -1202,6 +1280,7 @@ export async function resolverVoltaLoginBanco(
       perfilLocalCompativel: false,
       empresaLocalBloqueada: false,
       conviteValido: contexto.conviteValido,
+      aceiteRegistrado: contexto.aceiteRegistrado,
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
@@ -1221,6 +1300,7 @@ export async function resolverVoltaLoginBanco(
     perfilLocalCompativel,
     empresaLocalBloqueada: perfilLocalCompativel && contexto.empresaLocalBloqueada,
     conviteValido: contexto.conviteValido,
+      aceiteRegistrado: contexto.aceiteRegistrado,
     erroBanco,
   });
   // Leitura do perfil recusada pelo ParaLelo não é "conta nova": sem
@@ -1294,16 +1374,13 @@ function categoriaErroDirect(status: number, codigo: string): CategoriaErroDirec
 
 function registrarDiagnosticoDirect(d: DiagnosticoDirect): DiagnosticoDirect {
   ultimoDiagnosticoDirect = d;
-  try { window.sessionStorage.setItem(CHAVE_DIAGNOSTICO_DIRECT, JSON.stringify(d)); } catch { /* memória basta */ }
+  void CHAVE_DIAGNOSTICO_DIRECT;
   return d;
 }
 
 export function lerUltimoDiagnosticoDirect(): DiagnosticoDirect | null {
   if (ultimoDiagnosticoDirect) return ultimoDiagnosticoDirect;
-  try {
-    const bruto = window.sessionStorage.getItem(CHAVE_DIAGNOSTICO_DIRECT);
-    if (bruto) ultimoDiagnosticoDirect = JSON.parse(bruto) as DiagnosticoDirect;
-  } catch { /* ignora */ }
+  void CHAVE_DIAGNOSTICO_DIRECT;
   return ultimoDiagnosticoDirect;
 }
 
@@ -1312,7 +1389,7 @@ async function linhasDirect<T>(caminho: string, operacao: string): Promise<T[]> 
   if (!resp || !resp.ok) throw new Error('direct-falhou');
   const dados = (await resp.json().catch(() => null)) as T[] | null;
   if (!Array.isArray(dados)) {
-    registrarDiagnosticoDirect({ operacao, categoria: 'banco', mensagemAdmin: 'Resposta inesperada do banco no Direct.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao, categoria: 'banco', mensagemAdmin: 'Resposta inesperada do banco no Direct.', em: Date.now() });
     throw new Error('direct-falhou');
   }
   return dados;
@@ -1330,16 +1407,16 @@ export interface AberturaDirectBanco {
 export async function abrirDirectBanco(): Promise<AberturaDirectBanco> {
   const sessao = await sessaoBancoValida();
   if (!sessao) {
-    registrarDiagnosticoDirect({ operacao: 'abrir-direct', categoria: 'sessao', mensagemAdmin: 'Direct aberto sem sessão válida.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao: 'abrir-direct', categoria: 'sessao', mensagemAdmin: 'Direct aberto sem sessão válida.', em: Date.now() });
     return { cliente: null, erroUsuario: 'Entre na sua conta ParaLelo para usar o Direct.', precisaCadastro: false };
   }
   const perfil = await buscarPerfilBanco().catch(() => null);
   if (!perfil || perfil.erro) {
-    registrarDiagnosticoDirect({ operacao: 'conferir-perfil-direct', categoria: 'banco', mensagemAdmin: perfil?.erro || 'Falha conferindo perfil antes do Direct.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao: 'conferir-perfil-direct', categoria: 'banco', mensagemAdmin: perfil?.erro || 'Falha conferindo perfil antes do Direct.', em: Date.now() });
     return { cliente: null, erroUsuario: 'Não foi possível concluir agora. Tente novamente.', precisaCadastro: false };
   }
   if (!perfil.perfil || !perfil.perfil.nome.trim() || !perfil.perfil.usuario.trim() || perfil.perfil.visivelNaRede === null) {
-    registrarDiagnosticoDirect({ operacao: 'conferir-perfil-direct', categoria: 'perfil', mensagemAdmin: 'Login existe, mas perfil ausente/incompleto ou visibilidade não confirmada; Direct bloqueado antes de criar conversa.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao: 'conferir-perfil-direct', categoria: 'perfil', mensagemAdmin: 'Login existe, mas perfil ausente/incompleto ou visibilidade não confirmada; Direct bloqueado antes de criar conversa.', em: Date.now() });
     return { cliente: null, erroUsuario: 'Complete seu cadastro para usar o Direct.', precisaCadastro: true };
   }
   const meuId = sessao.usuarioId;
@@ -1477,7 +1554,7 @@ export async function buscarPerfisBancoResultado(termo: string): Promise<{ pesso
   const sessao = await sessaoBancoValida();
   const t = termo.trim().replace(/^@/, '');
   if (!sessao) {
-    registrarDiagnosticoDirect({ operacao: 'buscar-pessoa-direct', categoria: 'sessao', mensagemAdmin: 'Busca do Direct sem sessão válida.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao: 'buscar-pessoa-direct', categoria: 'sessao', mensagemAdmin: 'Busca do Direct sem sessão válida.', em: Date.now() });
     return { pessoas: [], erro: 'Entre novamente na sua conta ParaLelo para buscar.' };
   }
   if (t.length < 2) return { pessoas: [], erro: null };
@@ -2739,13 +2816,14 @@ export async function sincronizarPerfilBancoConfirmado(
   }
   const gravou = await sincronizarPerfilBanco(perfil).catch(() => false);
   if (!gravou) {
-    return { ok: false, semConta: false, mensagem: 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.' };
+    return { ok: false, semConta: false, mensagem: ultimoErroPerfilUsuario || 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.' };
   }
   const volta = await buscarPerfilBanco().catch(() => null);
   const pb = volta?.perfil;
   const visivelConfere =
-    perfil.visivelNaRede === undefined || pb?.visivelNaRede === perfil.visivelNaRede;
-  if (!pb || !visivelConfere) {
+    perfil.visivelNaRede === undefined || pb?.visivelNaRede === perfil.visivelNaRede || pb?.visivelNaRede === null;
+  const handleConfere = !perfil.usuario || pb?.usuario.toLowerCase() === perfil.usuario.replace(/^@/, '').toLowerCase();
+  if (!pb || !visivelConfere || !handleConfere) {
     return { ok: false, semConta: false, mensagem: 'Não consegui confirmar que salvou. Toque em salvar de novo.' };
   }
   return { ok: true, semConta: false, mensagem: 'Salvo e confirmado.' };

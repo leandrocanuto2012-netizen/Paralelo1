@@ -208,7 +208,9 @@ import {
 import {
   anexarHashesConvite,
   criarConviteAssinado,
+  mensagemMotivoConvite,
   registrarAceiteServidor,
+  registrarAceiteServidorDetalhado,
   revogarConviteServidor,
   sincronizarAceitesServidor,
   validarConviteServidor,
@@ -222,6 +224,7 @@ import Autorizacao from '../components/Autorizacao';
 import Login from '../components/Login';
 import CriarPerfil from '../components/CriarPerfil';
 import { mensagemUsuario } from '../lib/mensagens-usuario';
+import { EVENTO_STORAGE_REDE_PROIBIDO, ErroStorageRedeProibido } from '../lib/guarda-storage';
 import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import { avaliarMidiaLocal, verificarMidia, type ContextoMidia } from '../lib/filtro-midia';
 import { avaliarGateBanco, type EstadoGateBanco } from '../lib/gate-banco';
@@ -433,9 +436,10 @@ function App() {
   // Convite por link (?convite=<token>) ou guardado na sessão do
   // aparelho antes do redirect Google/Facebook (caso Tanko: token
   // não pode se perder no login social).
-  const conviteToken =
-    params.get('convite') ||
-    (typeof window !== 'undefined' ? window.sessionStorage.getItem('paralelo-convite-pendente') : null);
+  const conviteToken = params.get('convite') || (() => {
+    try { return typeof window !== 'undefined' ? window.sessionStorage.getItem('paralelo-convite-pendente') : null; }
+    catch { return null; }
+  })();
 
   const [tela, setTela] = useState<Tela>(telaParam || 'bemvindo');
   // Abertura do app: depois de entrar, abre direto no Metaverso.
@@ -449,6 +453,8 @@ function App() {
   const [perfilExiste, setPerfilExiste] = useState(false);
   // Opção empresarial sem convite escolhida na tela de cadastro/login.
   const [cadastroEmpresarial, setCadastroEmpresarial] = useState(false);
+  const [perfilCadastroInicial, setPerfilCadastroInicial] = useState<Perfil | null>(null);
+  const [tentativaVoltaLogin, setTentativaVoltaLogin] = useState(0);
   const [posts, setPosts] = useState<Post[]>(postsPadrao());
   const [momentos, setMomentos] = useState<Momento[]>([]);
   const [memberships, setMemberships] = useState<string[]>(membershipsPadrao());
@@ -645,7 +651,7 @@ function App() {
               ...atual,
               visivelNaRede: reconciliarVisivelNaRede(atual.visivelNaRede, r.perfil!.visivelNaRede),
             };
-            gravarJson(CHAVES.perfil, novo);
+            manterEstadoRede(CHAVES.perfil, novo);
             return novo;
           });
         } else if (r.sessao && perfilExiste) {
@@ -673,14 +679,14 @@ function App() {
     // Só convite ASSINADO e válido no ParaLelo libera conta pessoal.
     // Token sem assinatura (cv1) ou sem veredicto do ParaLelo não
     // libera — validação local de token forjável era o grave.
-    if (!(veredictoServidor?.estado === 'valido' && veredictoServidor.assinado)) {
+    if (!((veredictoServidor?.estado === 'valido' || veredictoServidor?.estado === 'aceito') && veredictoServidor.assinado)) {
       return null;
     }
     // Convite assinado (cv2) válido no ParaLelo: no aparelho do
     // convidado ele não está na lista local nem decodifica como cv1,
     // então monta o convite a partir do veredicto do ParaLelo — sem
     // isto, convite válido de verdade não liberava o cadastro.
-    if (veredictoServidor?.estado === 'valido' && veredictoServidor.expiraEm) {
+    if ((veredictoServidor?.estado === 'valido' || veredictoServidor?.estado === 'aceito') && veredictoServidor.expiraEm) {
       return {
         id: `servidor-${conviteToken.slice(0, 24)}`,
         token: conviteToken,
@@ -704,7 +710,7 @@ function App() {
       if (veredictoServidor.estado === 'expirado') return 'expirado';
       // Forjado no ParaLelo = link inválido (não existe convite de verdade).
       if (veredictoServidor.estado === 'forjado') return 'inexistente';
-      if (veredictoServidor.estado === 'valido') return 'valido';
+      if (veredictoServidor.estado === 'valido' || veredictoServidor.estado === 'aceito') return 'valido';
     }
     return estadoConviteLink(convitesLink, conviteToken || '');
   }, [convitesLink, conviteToken, veredictoServidor, conferenciaConvite]);
@@ -718,7 +724,7 @@ function App() {
       return;
     }
     setConferenciaConvite('verificando');
-    validarConviteServidor(conviteToken)
+    validarConviteServidor(conviteToken, lerSessaoBanco()?.email || perfil.email || perfil.usuario.replace(/^@/, ''))
       .then((r) => {
         if (!vivo) return;
         setVeredictoServidor(r);
@@ -810,8 +816,22 @@ function App() {
   // fica em memória. Nunca mostra erro de armazenamento nem
   // bloqueia Direct/perfil/postagem/amigo/comunidade.
   const persistir = useCallback((chave: string, valor: unknown): boolean => {
-    gravarJson(chave, valor);
-    return true;
+    try {
+      gravarJson(chave, valor);
+      return true;
+    } catch (e) {
+      if (e instanceof ErroStorageRedeProibido) setAvisoErro(e.mensagemUsuario);
+      else setAvisoErro('Não salvou neste aparelho. Tente novamente.');
+      return false;
+    }
+  }, []);
+  // Estado da rede vive em memória da tela até o banco confirmar;
+  // chamar storage para ele é proibido pela guarda dura.
+  const manterEstadoRede = useCallback((_chave: string, _valor: unknown): boolean => false, []);
+  useEffect(() => {
+    const aoProibir = () => setAvisoErro('Não salvou neste aparelho. A rede só salva na sua conta; tente novamente.');
+    window.addEventListener(EVENTO_STORAGE_REDE_PROIBIDO, aoProibir);
+    return () => window.removeEventListener(EVENTO_STORAGE_REDE_PROIBIDO, aoProibir);
   }, []);
 
   // ---------- espelho opcional (nunca bloqueia, nunca quebra) ----------
@@ -827,7 +847,7 @@ function App() {
     (usuario: string, acao: string) => {
       const novos = registrarAcesso(acessos, usuario, acao);
       setAcessos(novos);
-      persistir(CHAVES.acessos, novos);
+      manterEstadoRede(CHAVES.acessos, novos);
       void registrarAcessoBanco(usuario, acao).catch(() => undefined);
       const usuariosUnicos = [...new Set(novos.map((a) => a.usuario))];
       const lista = novosMarcos(usuariosUnicos.length, marcos);
@@ -849,7 +869,7 @@ function App() {
       setSessaoInicio(agora);
       setUsuarioLogado(usuario);
       persistir(CHAVES.sessaoInicio, agora);
-      persistir(CHAVES.usuarioLogado, usuario);
+      manterEstadoRede(CHAVES.usuarioLogado, usuario);
       registrarAcessoAcao(usuario, 'entrou no app');
     },
     [persistir, registrarAcessoAcao],
@@ -910,7 +930,7 @@ function App() {
     persistir(CHAVES.boasVindasVista, '1');
     persistir(CHAVES.acessibilidade, config);
     // Transição com a voz do Alex, e aí entra no app.
-    await falarAteFim(TEXTO_TRANSICAO_METAVERSO, config);
+    await Promise.race([falarAteFim(TEXTO_TRANSICAO_METAVERSO, config), new Promise((r) => setTimeout(r, 1500))]);
     const pendente = destinoAposAutorizacao.current;
     destinoAposAutorizacao.current = null;
     if (pendente && podeEntrar(consentimento)) {
@@ -922,7 +942,7 @@ function App() {
   }, [config, perfilExiste, persistir, consentimento]);
 
   const salvarPerfil = useCallback(
-    (p: Perfil) => {
+    async (p: Perfil) => {
       // Cadastro NOVO pessoal só salva com convite válido; o
       // EMPRESARIAL/clínica abre SEM convite (regra do Leandro,
       // 2026-12-28), com o cadastro completo e exigente — mas nasce
@@ -931,8 +951,16 @@ function App() {
       // que corrige volta para a fila; aprovada que troca
       // CNPJ/razão social/registro é revalidada.
       if (!perfilExiste && !conviteAtivo && p.tipoConta !== 'empresarial') {
-        setTela('criar-perfil');
-        return;
+        const aceiteExistente = conviteToken
+          ? await registrarAceiteServidorDetalhado(conviteToken, { nome: p.nome, usuario: p.usuario.replace(/^@/, '') }).catch(() => ({ ok: false }))
+          : { ok: false };
+        if (!aceiteExistente.ok) {
+          const motivo = conferenciaConvite === 'falha' ? 'nao-configurado' : veredictoServidor?.estado || (conviteToken ? 'inexistente' : 'sem-token');
+          setAvisoLoginRede(`${mensagemMotivoConvite(motivo)} Seu login e cadastro parcial foram mantidos.`);
+          setPerfilCadastroInicial(p);
+          setTela('criar-perfil');
+          return;
+        }
       }
       const anterior = perfilExiste ? perfil : null;
       const validacaoEmpresa = validacaoAoSalvarPerfil(anterior, p);
@@ -957,7 +985,7 @@ function App() {
         (!anterior || statusValidacaoEmpresa(anterior) !== 'pendente' || anterior.tipoConta !== 'empresarial');
       setPerfil(novo);
       setPerfilExiste(true);
-      persistir(CHAVES.perfil, novo);
+      manterEstadoRede(CHAVES.perfil, novo);
       if (entrouNaFila) {
         const novosAlertas = criarAlertaAdmin(
           alertasAdmin,
@@ -965,23 +993,26 @@ function App() {
           `Conta empresarial aguardando validação: ${novo.nome} (${novo.usuario})${novo.empresa?.cnpj ? ` · CNPJ ${novo.empresa.cnpj}` : ''}. Confira a veracidade na área Admin e aprove ou rejeite.`,
         );
         setAlertasAdmin(novosAlertas);
-        persistir(CHAVES.alertasAdmin, novosAlertas);
+        manterEstadoRede(CHAVES.alertasAdmin, novosAlertas);
       }
       // Envia o cadastro para a fila de validação quando já há conta no
       // banco neste aparelho (sem conta ParaLelo, fica só local e a
       // tela de aguardando orienta a criar/entrar no ParaLelo).
       // Salvo só após escrita + leitura de volta confirmadas. Falha/
       // timeout avisa que não salvou e mantém a tentativa local.
-      void sincronizarPerfilBancoConfirmado(novo)
-        .then((r) => { if (!r.ok) setAvisoErro(r.mensagem); else void conferirGateBanco(); })
-        .catch(() => setAvisoErro('Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.'));
+      const sessaoAtual = await sessaoBancoValida().catch(() => null);
+      const resultadoPerfil = sessaoAtual
+        ? await sincronizarPerfilBancoConfirmado(novo).catch(() => ({ ok: false, semConta: false, mensagem: 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.' }))
+        : null;
+      if (resultadoPerfil && !resultadoPerfil.ok) setAvisoErro(resultadoPerfil.mensagem);
+      if (resultadoPerfil?.ok) void conferirGateBanco();
       if (fotoNova && avaliacaoFoto && avaliacaoFoto.decisao !== 'bloquear') {
         void verificarMidia({ tipo: 'foto', contexto: novo.tipoConta === 'empresarial' ? 'saude' : 'perfil', descricao: novo.bio, texto: novo.nome, midia: fotoNova })
           .then((r) => {
             if (r.decisao === 'liberar') {
               setPerfil((atual) => {
                 const liberado = { ...atual, foto: fotoNova, fotoModeracao: undefined };
-                gravarJson(CHAVES.perfil, liberado);
+                manterEstadoRede(CHAVES.perfil, liberado);
                 void sincronizarPerfilBancoConfirmado(liberado).catch(() => undefined);
                 return liberado;
               });
@@ -997,30 +1028,37 @@ function App() {
       // pelo Gmail não contabilizava no passaporte de quem convidou.
       // Servidor é idempotente: reabrir/logar de novo não duplica.
       if (!anterior && conviteAtivo && novo.tipoConta !== 'empresarial') {
-        void registrarAceiteServidor(conviteAtivo.token, {
+        const aceite = await registrarAceiteServidorDetalhado(conviteAtivo.token, {
           nome: novo.nome,
           usuario: novo.usuario.replace(/^@/, ''),
-        })
-          .then((ok) => {
-            if (ok) {
-              try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
-            } else {
-              setAvisoErro('Seu aceite ainda não foi confirmado. Reabra o link do convite para concluir.');
-            }
-          })
-          .catch(() => setAvisoErro('Seu aceite ainda não foi confirmado. Reabra o link do convite para concluir.'));
+        }).catch(() => ({ ok: false, mensagem: mensagemMotivoConvite('falha-gravacao') }));
+        if (aceite.ok) {
+          try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
+        } else {
+          setAvisoErro(aceite.mensagem || 'Seu aceite ainda não foi confirmado. Reabra o link do convite para concluir.');
+        }
       }
       // Editar perfil JÁ DENTRO do app não joga para o login: continua
       // dentro. Só cadastro novo (fora do app) vai para o login.
       if (tela === 'app') {
         setTela('app');
-      } else if (empresaPodeUsarRede(novo)) {
-        setTela('login');
+      } else if (sessaoAtual && resultadoPerfil?.ok) {
+        // Gmail/Facebook/link já autenticado não cai em login local
+        // sem senha: perfil confirmado entra ou aguarda validação.
+        persistir(CHAVES.sessao, 'dentro');
+        iniciarSessao(novo.usuario || sessaoAtual.email);
+        setTela(empresaPodeUsarRede(novo) ? 'app' : 'aguardando-validacao');
+      } else if (sessaoAtual) {
+        // Login existe, perfil ainda não confirmou: fica no cadastro
+        // com a tentativa e o motivo simples para salvar de novo.
+        setPerfilCadastroInicial(novo);
+        setTela('criar-perfil');
       } else {
+        setAvisoLoginRede('Cadastro preenchido. Entre com o mesmo e-mail ou pelo Google/Facebook para vincular e concluir.');
         setTela('login');
       }
     },
-    [persistir, perfilExiste, conviteAtivo, perfil, alertasAdmin, tela],
+    [persistir, perfilExiste, conviteAtivo, perfil, alertasAdmin, tela, conferirGateBanco, iniciarSessao],
   );
 
   const entrar = useCallback(
@@ -1079,7 +1117,7 @@ function App() {
       // sem contas (antes ele era pulado e convite revogado/forjado
       // passava na validação local do primeiro cadastro).
       if (conviteToken) {
-        const veredicto = await validarConviteServidor(conviteToken);
+        const veredicto = await validarConviteServidor(conviteToken, usuario.trim().toLowerCase());
         veredictoFresco = veredicto;
         if (veredicto) {
           if (
@@ -1088,7 +1126,7 @@ function App() {
             veredicto.estado === 'expirado'
           ) {
             conviteValido = false;
-          } else if (veredicto.estado === 'valido' && veredicto.assinado) {
+          } else if ((veredicto.estado === 'valido' || veredicto.estado === 'aceito') && veredicto.assinado) {
             conviteValido = true;
           }
           // Qualquer outro estado (incl. sem assinatura ou servidor
@@ -1114,7 +1152,7 @@ function App() {
       try {
         const novas = await criarConta(contas, { usuario, senha, confirmar });
         setContas(novas);
-        persistir(CHAVES.contas, novas);
+        manterEstadoRede(CHAVES.contas, novas);
         // O cadastro com o link carimba o passaporte de quem convidou.
         // (Num link
         // autocontido — convidado em outro aparelho — o carimbo fica
@@ -1125,8 +1163,8 @@ function App() {
             const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
             setConvitesLink(uso.convites);
             setCarimbos(uso.carimbos);
-            persistir(CHAVES.convitesLink, uso.convites);
-            persistir(CHAVES.carimbos, uso.carimbos);
+            manterEstadoRede(CHAVES.convitesLink, uso.convites);
+            manterEstadoRede(CHAVES.carimbos, uso.carimbos);
           } catch {
             // O carimbo não impede a entrada; a conta já foi criada.
           }
@@ -1182,11 +1220,11 @@ function App() {
       if (desconectarWhatsApp) {
         const c = { ...conexoes, whatsapp: null };
         setConexoes(c);
-        persistir(CHAVES.conexoes, c);
+        manterEstadoRede(CHAVES.conexoes, c);
       }
       setAdminAutenticado(false);
       persistir(CHAVES.sessao, 'fora');
-      persistir(CHAVES.usuarioLogado, null);
+      manterEstadoRede(CHAVES.usuarioLogado, null);
       setTela('login');
     },
     [conexoes, persistir],
@@ -1199,7 +1237,7 @@ function App() {
       if (!mencionaPerseguicao(texto)) return;
       const novos = criarAlertaAdmin(alertasAdmin, 'perseguicao', 'Menção de perseguição detectada num post ou comentário.');
       setAlertasAdmin(novos);
-      persistir(CHAVES.alertasAdmin, novos);
+      manterEstadoRede(CHAVES.alertasAdmin, novos);
     },
     [alertasAdmin, persistir],
   );
@@ -1209,7 +1247,7 @@ function App() {
   const registrarMidia = useCallback((contexto: ContextoMidia, motivo: string) => {
     setAlertasAdmin((atuais) => {
       const novos = criarAlertaAdmin(atuais, 'midia', `Foto/vídeo em verificação (${contexto}): ${motivo}. Autor: ${perfil.nome}.`);
-      gravarJson(CHAVES.alertasAdmin, novos);
+      manterEstadoRede(CHAVES.alertasAdmin, novos);
       return novos;
     });
   }, [perfil.nome]);
@@ -1235,12 +1273,12 @@ function App() {
               if (r.decisao === 'liberar') {
                 setPosts((atuais) => {
                   const liberados = atuais.map((x) => x.id === post.id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x);
-                  gravarJson(CHAVES.posts, liberados);
+                  manterEstadoRede(CHAVES.posts, liberados);
                   return liberados;
                 });
                 void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
               } else if (r.decisao === 'bloquear') {
-                setPosts((atuais) => { const f = atuais.filter((x) => x.id !== post.id); gravarJson(CHAVES.posts, f); return f; });
+                setPosts((atuais) => { const f = atuais.filter((x) => x.id !== post.id); manterEstadoRede(CHAVES.posts, f); return f; });
                 setAvisoErro(r.mensagem);
               }
             })
@@ -1254,7 +1292,7 @@ function App() {
           if (gravado) {
             setPosts((atuais) => {
               const ligados = [{ ...post, bancoId: gravado.bancoId, autorId: gravado.autorId }, ...atuais.filter((p) => p.id !== post.id)];
-              gravarJson(CHAVES.posts, ligados);
+              manterEstadoRede(CHAVES.posts, ligados);
               return ligados;
             });
           } else {
@@ -1284,14 +1322,14 @@ function App() {
           setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
           void verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
             .then((r) => {
-              if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.momentos, f); return f; });
-              else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
+              if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.momentos, f); return f; });
+              else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
             }).catch(() => undefined);
           return null;
         }
         setMomentos(momentos);
         void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
-          if (gravou) setMomentos((atuais) => { const f = [novos[0], ...atuais]; gravarJson(CHAVES.momentos, f); return f; });
+          if (gravou) setMomentos((atuais) => { const f = [novos[0], ...atuais]; manterEstadoRede(CHAVES.momentos, f); return f; });
           else setAvisoErro('Não foi publicado agora. Tente novamente.');
         }).catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
         return null;
@@ -1314,8 +1352,8 @@ function App() {
         setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
         void verificarMidia({ tipo: 'video', contexto: 'momento', midia: video })
           .then((r) => {
-            if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.momentos, f); return f; });
-            else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
+            if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.momentos, f); return f; });
+            else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
           }).catch(() => undefined);
         return null;
       } catch (e) {
@@ -1334,13 +1372,13 @@ function App() {
       if (post.bancoId) {
         // Post do ParaLelo: reação só vale quando o banco confirma.
         void reagirPostBanco(post.bancoId, minhaNova).then((ok) => {
-          if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
+          if (ok) { setPosts(novos); manterEstadoRede(CHAVES.posts, novos); }
           else setAvisoErro('A reação NÃO foi gravada (sem login no ParaLelo ou sem conexão). Nada mudou.');
         }).catch(() => setAvisoErro('A reação NÃO foi gravada. Nada mudou.'));
         return;
       }
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
     },
     [posts, persistir],
   );
@@ -1359,14 +1397,14 @@ function App() {
             ? { ...p, comentarios: [...p.comentarios, { id: `banco-${gravado.bancoId}`, bancoId: gravado.bancoId, autorId: gravado.autorId, autor: perfil.nome, texto: texto.trim(), criadoEm: Date.now() }] }
             : p);
           setPosts(novos);
-          persistir(CHAVES.posts, novos);
+          manterEstadoRede(CHAVES.posts, novos);
           alertarPerseguicao(texto);
         }).catch(() => setAvisoErro('O comentário NÃO foi gravado. Ele não foi publicado.'));
         return;
       }
       const novos = adicionarComentario(posts, postId, texto);
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
       alertarPerseguicao(texto);
     },
     [posts, perfil.nome, persistir, alertarPerseguicao],
@@ -1376,7 +1414,7 @@ function App() {
     (postId: string) => {
       const novos = alternarSalvar(posts, postId);
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
     },
     [posts, persistir],
   );
@@ -1397,13 +1435,13 @@ function App() {
         // Excluir de verdade: primeiro o banco confirma, depois sai
         // da tela. Sem confirmação, fica — nada de ressuscitar.
         void excluirPostBanco(post.bancoId).then((ok) => {
-          if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
+          if (ok) { setPosts(novos); manterEstadoRede(CHAVES.posts, novos); }
           else setAvisoErro('O post NÃO foi excluído no ParaLelo (sem login do dono ou sem conexão). Ele continua publicado.');
         }).catch(() => setAvisoErro('O post NÃO foi excluído no ParaLelo. Ele continua publicado.'));
         return;
       }
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
     },
     [posts, persistir],
   );
@@ -1412,7 +1450,7 @@ function App() {
     (comunidade: string) => {
       const novos = alternarMembership(memberships, comunidade);
       setMemberships(novos);
-      persistir(CHAVES.memberships, novos);
+      manterEstadoRede(CHAVES.memberships, novos);
     },
     [memberships, persistir],
   );
@@ -1423,7 +1461,7 @@ function App() {
       try {
         const novos = fn();
         setGrupos(novos);
-        persistir(CHAVES.grupos, novos);
+        manterEstadoRede(CHAVES.grupos, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui guardar.';
@@ -1465,7 +1503,7 @@ function App() {
           setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
           void verificarMidia({ tipo: 'video', contexto: 'canal', descricao: input.descricao, texto: input.titulo, midia: input.url })
             .then((r) => {
-              if (r.decisao === 'liberar') setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: g.publicacoes.map((pub) => pub.moderacao?.criadoEm === moderacao.criadoEm ? { ...pub, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : pub) } : g); gravarJson(CHAVES.grupos, f); return f; });
+              if (r.decisao === 'liberar') setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: g.publicacoes.map((pub) => pub.moderacao?.criadoEm === moderacao.criadoEm ? { ...pub, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : pub) } : g); manterEstadoRede(CHAVES.grupos, f); return f; });
               else if (r.decisao === 'bloquear') setAvisoErro(r.mensagem);
             }).catch(() => undefined);
         }
@@ -1519,21 +1557,21 @@ function App() {
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarTopico(topicos, { ...input, moderacao });
         setTopicos(novos);
-        persistir(CHAVES.topicos, novos);
+        manterEstadoRede(CHAVES.topicos, novos);
         if (moderacao) {
           registrarMidia('comunidade', moderacao.motivo);
           setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
           void verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
             .then((r) => {
-              if (r.decisao === 'liberar') setTopicos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.topicos, f); return f; });
-              else if (r.decisao === 'bloquear') { setTopicos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.topicos, f); return f; }); setAvisoErro(r.mensagem); }
+              if (r.decisao === 'liberar') setTopicos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.topicos, f); return f; });
+              else if (r.decisao === 'bloquear') { setTopicos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.topicos, f); return f; }); setAvisoErro(r.mensagem); }
             }).catch(() => undefined);
           return null;
         }
         setTopicos(topicos);
         void criarTopicoBanco({ titulo: input.titulo, texto: input.texto, fotoDescricao: input.fotoDescricao })
           .then((r) => {
-            if (r.ok) setTopicos((atuais) => { const f = [novos[0], ...atuais]; gravarJson(CHAVES.topicos, f); return f; });
+            if (r.ok) setTopicos((atuais) => { const f = [novos[0], ...atuais]; manterEstadoRede(CHAVES.topicos, f); return f; });
             else setAvisoErro(r.mensagem);
           })
           .catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
@@ -1550,7 +1588,7 @@ function App() {
       try {
         const novos = responderTopico(topicos, topicoId, texto);
         setTopicos(novos);
-        persistir(CHAVES.topicos, novos);
+        manterEstadoRede(CHAVES.topicos, novos);
         espelhar('forum_replies', { content: texto.trim() });
         return null;
       } catch (e) {
@@ -1564,7 +1602,7 @@ function App() {
     (topicoId: string) => {
       const novos = excluirTopico(topicos, topicoId);
       setTopicos(novos);
-      persistir(CHAVES.topicos, novos);
+      manterEstadoRede(CHAVES.topicos, novos);
     },
     [topicos, persistir],
   );
@@ -1580,7 +1618,7 @@ function App() {
         if (!(conexoes.instagram?.origem === 'oauth' && conexoes.instagram.confirmado)) paraSalvar.instagram = conexoes.instagram;
       }
       setConexoes(paraSalvar);
-      persistir(CHAVES.conexoes, paraSalvar);
+      manterEstadoRede(CHAVES.conexoes, paraSalvar);
       if (paraSalvar.whatsapp) espelhar('whatsapp_connections', payloadWhatsApp(paraSalvar, null));
     },
     [persistir, espelhar, conexoes, sessaoRedesBanco],
@@ -1592,7 +1630,7 @@ function App() {
       const erro = validarDescricaoAcessibilidade(d);
       if (erro) return erro;
       setDescricaoAcessibilidade(d);
-      persistir(CHAVES.descricaoAcessibilidade, d);
+      manterEstadoRede(CHAVES.descricaoAcessibilidade, d);
       return null;
     },
     [persistir],
@@ -1603,7 +1641,7 @@ function App() {
       try {
         const novo = anexarLaudo(laudo, input);
         setLaudo(novo);
-        persistir(CHAVES.laudo, novo);
+        manterEstadoRede(CHAVES.laudo, novo);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui anexar o laudo.';
@@ -1618,7 +1656,7 @@ function App() {
       try {
         const novo = resolverLaudo(laudo, decisao);
         setLaudo(novo);
-        persistir(CHAVES.laudo, novo);
+        manterEstadoRede(CHAVES.laudo, novo);
       } catch {
         // O laudo já foi resolvido; nada a fazer.
       }
@@ -1660,7 +1698,7 @@ function App() {
         convidadorFoto: perfil.foto,
       });
       setConvitesLink(novos);
-      persistir(CHAVES.convitesLink, novos);
+      manterEstadoRede(CHAVES.convitesLink, novos);
       return null;
     },
     [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir],
@@ -1683,7 +1721,7 @@ function App() {
       }
       const novos = revogarConviteLink(convitesLink, id);
       setConvitesLink(novos);
-      persistir(CHAVES.convitesLink, novos);
+      manterEstadoRede(CHAVES.convitesLink, novos);
       return null;
     },
     [convitesLink, persistir],
@@ -1704,7 +1742,7 @@ function App() {
       const hashes = comHash.map((c) => c.tokenHash).filter((h): h is string => Boolean(h));
       if (comHash.some((c, i) => c.tokenHash !== convitesLink[i]?.tokenHash)) {
         setConvitesLink(comHash);
-        persistir(CHAVES.convitesLink, comHash);
+        manterEstadoRede(CHAVES.convitesLink, comHash);
       }
       if (hashes.length === 0) return;
       const aceites = await sincronizarAceitesServidor(hashes);
@@ -1713,8 +1751,8 @@ function App() {
       if (merged.novosCarimbos > 0 || merged.convites.some((c, i) => c.usos !== comHash[i]?.usos)) {
         setConvitesLink(merged.convites);
         setCarimbos(merged.carimbos);
-        persistir(CHAVES.convitesLink, merged.convites);
-        persistir(CHAVES.carimbos, merged.carimbos);
+        manterEstadoRede(CHAVES.convitesLink, merged.convites);
+        manterEstadoRede(CHAVES.carimbos, merged.carimbos);
       }
     } catch {
       /* sem rede ou sem Supabase: os carimbos locais continuam valendo */
@@ -1737,7 +1775,7 @@ function App() {
       try {
         const novos = adicionarLinkExterno(externos, input);
         setExternos(novos);
-        persistir(CHAVES.externos, novos);
+        manterEstadoRede(CHAVES.externos, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui adicionar o link.';
@@ -1750,7 +1788,7 @@ function App() {
     (id: string) => {
       const novos = externos.filter((l) => l.id !== id);
       setExternos(novos);
-      persistir(CHAVES.externos, novos);
+      manterEstadoRede(CHAVES.externos, novos);
     },
     [externos, persistir],
   );
@@ -1760,7 +1798,7 @@ function App() {
       try {
         const novos = adicionarServicoLink(servicos, input);
         setServicos(novos);
-        persistir(CHAVES.servicos, novos);
+        manterEstadoRede(CHAVES.servicos, novos);
         espelhar('service_links', payloadServico(novos[0], null));
         return null;
       } catch (e) {
@@ -1774,7 +1812,7 @@ function App() {
     (id: string) => {
       const novos = servicos.filter((l) => l.id !== id);
       setServicos(novos);
-      persistir(CHAVES.servicos, novos);
+      manterEstadoRede(CHAVES.servicos, novos);
     },
     [servicos, persistir],
   );
@@ -1789,7 +1827,7 @@ function App() {
     (conviteId: string, nome: string, tipo: EventoConvite['tipo'], encontro?: Encontro) => {
       const novos = registrarEventoConvite(historicoConvites, { conviteId, nome, tipo, encontro });
       setHistoricoConvites(novos);
-      persistir(CHAVES.historicoConvites, novos);
+      manterEstadoRede(CHAVES.historicoConvites, novos);
     },
     [historicoConvites, persistir],
   );
@@ -1800,7 +1838,7 @@ function App() {
         empilharAmizade();
         const novos = adicionarAmigo(amigos, input);
         setAmigos(novos);
-        persistir(CHAVES.amigos, novos);
+        manterEstadoRede(CHAVES.amigos, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui adicionar o amigo.';
@@ -1814,7 +1852,7 @@ function App() {
       empilharAmizade();
       const novos = removerAmigo(amigos, id);
       setAmigos(novos);
-      persistir(CHAVES.amigos, novos);
+      manterEstadoRede(CHAVES.amigos, novos);
     },
     [amigos, persistir, empilharAmizade],
   );
@@ -1825,7 +1863,7 @@ function App() {
         empilharAmizade();
         const novos = enviarConviteAmizade(convites, input);
         setConvites(novos);
-        persistir(CHAVES.convites, novos);
+        manterEstadoRede(CHAVES.convites, novos);
         registrarEvento(novos[0].id, input.nome.trim(), 'enviado', input.encontro);
         return null;
       } catch (e) {
@@ -1842,8 +1880,8 @@ function App() {
         const { convites: novosConvites, amigos: novosAmigos } = aceitarConviteAmizade(convites, amigos, id, encontro);
         setConvites(novosConvites);
         setAmigos(novosAmigos);
-        persistir(CHAVES.convites, novosConvites);
-        persistir(CHAVES.amigos, novosAmigos);
+        manterEstadoRede(CHAVES.convites, novosConvites);
+        manterEstadoRede(CHAVES.amigos, novosAmigos);
         const convite = novosConvites.find((c) => c.id === id);
         registrarEvento(id, convite?.nome || '', 'aceito', convite?.encontro);
         return null;
@@ -1861,7 +1899,7 @@ function App() {
         const convite = convites.find((c) => c.id === id);
         const novos = recusarConviteAmizade(convites, id);
         setConvites(novos);
-        persistir(CHAVES.convites, novos);
+        manterEstadoRede(CHAVES.convites, novos);
         registrarEvento(id, convite?.nome || '', 'recusado');
         return null;
       } catch (e) {
@@ -1877,7 +1915,7 @@ function App() {
         empilharAmizade();
         const novos = cancelarConviteEnviado(convites, id);
         setConvites(novos);
-        persistir(CHAVES.convites, novos);
+        manterEstadoRede(CHAVES.convites, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui cancelar o convite.';
@@ -1894,8 +1932,8 @@ function App() {
     setPilhaDesfazer(pilha);
     setAmigos(anterior.amigos);
     setConvites(anterior.convites);
-    persistir(CHAVES.amigos, anterior.amigos);
-    persistir(CHAVES.convites, anterior.convites);
+    manterEstadoRede(CHAVES.amigos, anterior.amigos);
+    manterEstadoRede(CHAVES.convites, anterior.convites);
     const ultimo = historicoConvites[0];
     if (ultimo) registrarEvento(ultimo.conviteId, ultimo.nome, 'desfeito');
   }, [pilhaDesfazer, historicoConvites, persistir, registrarEvento]);
@@ -1905,7 +1943,7 @@ function App() {
       try {
         const novos = agendarEncontroAmigo(amigos, amigoId, encontro);
         setAmigos(novos);
-        persistir(CHAVES.amigos, novos);
+        manterEstadoRede(CHAVES.amigos, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui marcar o encontro.';
@@ -1919,7 +1957,7 @@ function App() {
       try {
         const novos = cancelarEncontroAmigo(amigos, amigoId);
         setAmigos(novos);
-        persistir(CHAVES.amigos, novos);
+        manterEstadoRede(CHAVES.amigos, novos);
       } catch {
         // Sem encontro para cancelar; nada a fazer.
       }
@@ -1931,7 +1969,7 @@ function App() {
     (amigoId: string, lugar: string) => {
       const novos = editarLugarAmigo(amigos, amigoId, lugar);
       setAmigos(novos);
-      persistir(CHAVES.amigos, novos);
+      manterEstadoRede(CHAVES.amigos, novos);
     },
     [amigos, persistir],
   );
@@ -1941,7 +1979,7 @@ function App() {
       try {
         const novos = adicionarFamiliar(familiares, input);
         setFamiliares(novos);
-        persistir(CHAVES.familiares, novos);
+        manterEstadoRede(CHAVES.familiares, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui adicionar o familiar.';
@@ -1954,7 +1992,7 @@ function App() {
     (id: string) => {
       const novos = removerFamiliar(familiares, id);
       setFamiliares(novos);
-      persistir(CHAVES.familiares, novos);
+      manterEstadoRede(CHAVES.familiares, novos);
     },
     [familiares, persistir],
   );
@@ -1964,7 +2002,7 @@ function App() {
       try {
         const novos = editarParentesco(familiares, id, parentesco);
         setFamiliares(novos);
-        persistir(CHAVES.familiares, novos);
+        manterEstadoRede(CHAVES.familiares, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui trocar o parentesco.';
@@ -1977,7 +2015,7 @@ function App() {
     (id: string, lugar: string) => {
       const novos = editarLugarFamiliar(familiares, id, lugar);
       setFamiliares(novos);
-      persistir(CHAVES.familiares, novos);
+      manterEstadoRede(CHAVES.familiares, novos);
     },
     [familiares, persistir],
   );
@@ -1987,7 +2025,7 @@ function App() {
       try {
         const novos = adicionarMedico(medicos, input);
         setMedicos(novos);
-        persistir(CHAVES.medicos, novos);
+        manterEstadoRede(CHAVES.medicos, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui adicionar.';
@@ -2000,7 +2038,7 @@ function App() {
     (id: string) => {
       const novos = removerMedico(medicos, id);
       setMedicos(novos);
-      persistir(CHAVES.medicos, novos);
+      manterEstadoRede(CHAVES.medicos, novos);
     },
     [medicos, persistir],
   );
@@ -2047,7 +2085,7 @@ function App() {
       try {
         const novos = adicionarConvenioParceiro(convenios, input);
         setConvenios(novos);
-        persistir(CHAVES.convenios, novos);
+        manterEstadoRede(CHAVES.convenios, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui cadastrar.';
@@ -2059,7 +2097,7 @@ function App() {
     (id: string) => {
       const novos = removerConvenioParceiro(convenios, id);
       setConvenios(novos);
-      persistir(CHAVES.convenios, novos);
+      manterEstadoRede(CHAVES.convenios, novos);
     },
     [convenios, persistir],
   );
@@ -2069,7 +2107,7 @@ function App() {
       try {
         const m = definirMentor(input);
         setMentor(m);
-        persistir(CHAVES.mentor, m);
+        manterEstadoRede(CHAVES.mentor, m);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui cadastrar o mentor.';
@@ -2081,8 +2119,8 @@ function App() {
   const removerMentorAcao = useCallback(() => {
     setMentor(null);
     setOrientacoesMentor([]);
-    persistir(CHAVES.mentor, null);
-    persistir(CHAVES.orientacoesMentor, []);
+    manterEstadoRede(CHAVES.mentor, null);
+    manterEstadoRede(CHAVES.orientacoesMentor, []);
   }, [persistir]);
 
   const adicionarOrientacaoAcao = useCallback(
@@ -2090,7 +2128,7 @@ function App() {
       try {
         const novos = adicionarOrientacaoMentor(orientacoesMentor, texto);
         setOrientacoesMentor(novos);
-        persistir(CHAVES.orientacoesMentor, novos);
+        manterEstadoRede(CHAVES.orientacoesMentor, novos);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui guardar a orientação.';
@@ -2103,7 +2141,7 @@ function App() {
     (id: string) => {
       const novos = removerOrientacaoMentor(orientacoesMentor, id);
       setOrientacoesMentor(novos);
-      persistir(CHAVES.orientacoesMentor, novos);
+      manterEstadoRede(CHAVES.orientacoesMentor, novos);
     },
     [orientacoesMentor, persistir],
   );
@@ -2192,7 +2230,7 @@ function App() {
   const alternarFeedAmigosAcao = useCallback(() => {
     const novo = { ...perfil, feedAmigosAtivo: !perfil.feedAmigosAtivo };
     setPerfil(novo);
-    persistir(CHAVES.perfil, novo);
+    manterEstadoRede(CHAVES.perfil, novo);
   }, [perfil, persistir]);
 
   // Marca/desmarca um assunto como interesse (fica salvo no perfil).
@@ -2200,7 +2238,7 @@ function App() {
     (assunto: string) => {
       const novo = { ...perfil, interesses: alternarInteresse(perfil.interesses, assunto) };
       setPerfil(novo);
-      persistir(CHAVES.perfil, novo);
+      manterEstadoRede(CHAVES.perfil, novo);
     },
     [perfil, persistir],
   );
@@ -2212,7 +2250,7 @@ function App() {
       try {
         const novas = await trocarSenha(contas, { usuario, ...input });
         setContas(novas);
-        persistir(CHAVES.contas, novas);
+        manterEstadoRede(CHAVES.contas, novas);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui trocar a senha.';
@@ -2227,7 +2265,7 @@ function App() {
       try {
         const novas = criarDenuncia(denuncias, { alvoTipo: alvo.tipo, alvoId: alvo.id, alvoTexto: alvo.texto, motivo, detalhe });
         setDenuncias(novas);
-        persistir(CHAVES.denuncias, novas);
+        manterEstadoRede(CHAVES.denuncias, novas);
         // Hater (ódio/perseguição) gera alerta destacado para o admin.
         const tipoAlerta = motivo === 'odio' ? 'hater' as const : 'denuncia' as const;
         const novosAlertas = criarAlertaAdmin(
@@ -2238,7 +2276,7 @@ function App() {
             : `Nova denúncia (${motivo}): ${alvo.texto.slice(0, 120)}`,
         );
         setAlertasAdmin(novosAlertas);
-        persistir(CHAVES.alertasAdmin, novosAlertas);
+        manterEstadoRede(CHAVES.alertasAdmin, novosAlertas);
         // Banco real: denúncia e alerta gravam no Supabase (fila do
         // Admin em qualquer aparelho). Sem login no ParaLelo, fica o
         // registro deste aparelho e nada é fingido.
@@ -2260,14 +2298,14 @@ function App() {
       try {
         const novas = resolverDenuncia(denuncias, id, resolucao);
         setDenuncias(novas);
-        persistir(CHAVES.denuncias, novas);
+        manterEstadoRede(CHAVES.denuncias, novas);
         void resolverDenunciaBanco(id, resolucao).catch(() => undefined);
         if (resolucao === 'apagar') {
           if (denuncia.alvoTipo === 'post') {
             const alvo = posts.find((p) => p.id === denuncia.alvoId);
             const novosPosts = posts.filter((p) => p.id !== denuncia.alvoId);
             setPosts(novosPosts);
-            persistir(CHAVES.posts, novosPosts);
+            manterEstadoRede(CHAVES.posts, novosPosts);
             if (alvo?.bancoId) {
               void excluirPostBanco(alvo.bancoId).then((ok) => {
                 if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
@@ -2279,7 +2317,7 @@ function App() {
             const comentarioAlvo = postAlvo?.comentarios.find((c) => c.id === comentarioId);
             const novosPosts = excluirComentario(posts, postId, comentarioId);
             setPosts(novosPosts);
-            persistir(CHAVES.posts, novosPosts);
+            manterEstadoRede(CHAVES.posts, novosPosts);
             if (comentarioAlvo?.bancoId) {
               void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
                 if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
@@ -2296,16 +2334,16 @@ function App() {
           } else if (denuncia.alvoTipo === 'usuario') {
             const novosAmigos = amigos.filter((a) => a.id !== denuncia.alvoId);
             setAmigos(novosAmigos);
-            persistir(CHAVES.amigos, novosAmigos);
+            manterEstadoRede(CHAVES.amigos, novosAmigos);
             const novosFamiliares = familiares.filter((f) => f.id !== denuncia.alvoId);
             setFamiliares(novosFamiliares);
-            persistir(CHAVES.familiares, novosFamiliares);
+            manterEstadoRede(CHAVES.familiares, novosFamiliares);
           }
         }
         if (resolucao === 'bloquear' && denuncia.alvoTipo === 'usuario') {
           const novosBloqueados = bloquearUsuario(bloqueados, denuncia.alvoTexto, 'Denúncia resolvida pelo admin');
           setBloqueados(novosBloqueados);
-          persistir(CHAVES.bloqueados, novosBloqueados);
+          manterEstadoRede(CHAVES.bloqueados, novosBloqueados);
           setUltimoBloqueio(denuncia.alvoTexto);
         }
       } catch {
@@ -2320,7 +2358,7 @@ function App() {
       const alvo = posts.find((p) => p.id === postId);
       const novos = posts.filter((p) => p.id !== postId);
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
       if (alvo?.bancoId) {
         void excluirPostBanco(alvo.bancoId).then((ok) => {
           if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
@@ -2335,7 +2373,7 @@ function App() {
       const comentarioAlvo = posts.find((p) => p.id === postId)?.comentarios.find((c) => c.id === comentarioId);
       const novos = excluirComentario(posts, postId, comentarioId);
       setPosts(novos);
-      persistir(CHAVES.posts, novos);
+      manterEstadoRede(CHAVES.posts, novos);
       if (comentarioAlvo?.bancoId) {
         void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
           if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
@@ -2350,11 +2388,11 @@ function App() {
       if (tipo === 'amigo') {
         const novos = removerAmigo(amigos, id);
         setAmigos(novos);
-        persistir(CHAVES.amigos, novos);
+        manterEstadoRede(CHAVES.amigos, novos);
       } else {
         const novos = removerFamiliar(familiares, id);
         setFamiliares(novos);
-        persistir(CHAVES.familiares, novos);
+        manterEstadoRede(CHAVES.familiares, novos);
       }
     },
     [amigos, familiares, persistir],
@@ -2365,7 +2403,7 @@ function App() {
       try {
         const novos = bloquearUsuario(bloqueados, usuario, motivo);
         setBloqueados(novos);
-        persistir(CHAVES.bloqueados, novos);
+        manterEstadoRede(CHAVES.bloqueados, novos);
         void bloquearUsuarioBanco(usuario.trim(), motivo).catch(() => undefined);
         setUltimoBloqueio(usuario.trim());
         return null;
@@ -2380,7 +2418,7 @@ function App() {
     (usuario: string) => {
       const novos = desbloquearUsuario(bloqueados, usuario);
       setBloqueados(novos);
-      persistir(CHAVES.bloqueados, novos);
+      manterEstadoRede(CHAVES.bloqueados, novos);
       void desbloquearUsuarioBanco(usuario.trim()).catch(() => undefined);
       setUltimoBloqueio((u) => (u && u.toLowerCase() === usuario.trim().toLowerCase() ? null : u));
     },
@@ -2395,7 +2433,7 @@ function App() {
   const marcarAlertasLidosAcao = useCallback(() => {
     const novos = marcarAlertasLidos(alertasAdmin);
     setAlertasAdmin(novos);
-    persistir(CHAVES.alertasAdmin, novos);
+    manterEstadoRede(CHAVES.alertasAdmin, novos);
     void marcarAlertasLidosBanco().catch(() => undefined);
   }, [alertasAdmin, persistir]);
 
@@ -2408,7 +2446,7 @@ function App() {
         const validacaoEmpresa = resolverValidacaoEmpresa(perfil.validacaoEmpresa, decisao, motivo);
         const novo: Perfil = { ...perfil, validacaoEmpresa };
         setPerfil(novo);
-        persistir(CHAVES.perfil, novo);
+        manterEstadoRede(CHAVES.perfil, novo);
         registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${novo.nome}`);
         // Salvo só após escrita + leitura de volta confirmadas. Falha/
       // timeout avisa que não salvou e mantém a tentativa local.
@@ -2456,7 +2494,7 @@ function App() {
     }
     const novo: Perfil = { ...perfil, validacaoEmpresa: doBanco };
     setPerfil(novo);
-    persistir(CHAVES.perfil, novo);
+    manterEstadoRede(CHAVES.perfil, novo);
     if (doBanco.status === 'aprovada') {
       setAvisoValidacao('✓ Empresa aprovada pelo administrador. Uso da rede liberado!');
       setTela('app');
@@ -2539,13 +2577,14 @@ function App() {
       perfilLocalEmail: perfil.email || null,
       empresaLocalBloqueada: empresaBloqueada,
       conviteValido: Boolean(conviteAtivo),
+      aceiteRegistrado: veredictoServidor?.estado === 'aceito',
     })
       .then(async (r) => {
         if (!vivo) return;
         // Abertura comum, sem volta social: só administrador
         // reconhecido abre direto (comportamento anterior). Sessão
         // do ParaLelo esquecida no aparelho não abre a rede sozinha.
-        if (!volta.entrou && !volta.erro && r.destino !== 'admin') return;
+        if (!volta.entrou && !volta.erro && !r.sessao) return;
         setAvisoLoginRede(r.aviso);
         if (r.sessao && !r.limparSessao) {
           setSessaoRedesBanco({
@@ -2575,7 +2614,7 @@ function App() {
           };
           setPerfil(novo);
           setPerfilExiste(true);
-          persistir(CHAVES.perfil, novo);
+          manterEstadoRede(CHAVES.perfil, novo);
           return novo;
         };
         if (r.destino === 'admin' && r.sessao) {
@@ -2635,6 +2674,18 @@ function App() {
           }
         }
         if (r.destino === 'criar-perfil') {
+          const emailSessao = r.sessao?.email || perfil.email || '';
+          const nomeSessao = r.perfilBanco?.nome || r.sessao?.nomeProvedor || (perfilExiste ? perfil.nome : '');
+          const usuarioSugerido = r.perfilBanco?.usuario || (perfilExiste ? perfil.usuario : '') || (emailSessao ? `@${emailSessao.split('@')[0].toLowerCase().replace(/[^a-z0-9._]/g, '')}` : '');
+          setPerfilCadastroInicial({
+            ...(perfilExiste ? perfil : perfilPadrao()),
+            nome: nomeSessao,
+            usuario: usuarioSugerido,
+            email: emailSessao,
+            tipoConta: r.perfilBanco?.tipoConta || perfil.tipoConta || 'pessoal',
+            empresa: r.perfilBanco?.empresa || perfil.empresa,
+            visivelNaRede: reconciliarVisivelNaRede(perfil.visivelNaRede, r.perfilBanco?.visivelNaRede ?? null),
+          });
           setTela('criar-perfil');
           return;
         }
@@ -2642,8 +2693,9 @@ function App() {
       })
       .catch(() => {
         if (vivo) {
+          voltaLoginProcessada.current = false;
           setAvisoLoginRede(
-            'O login voltou da entrada, mas não consegui concluir a entrada no ParaLelo. Tente de novo ou entre com e-mail e senha.',
+            'Não consegui concluir a entrada agora. Toque em Tentar novamente ou troque de conta.',
           );
           setTela('login');
         }
@@ -2663,6 +2715,7 @@ function App() {
     carregarFilasAdminBanco,
     persistir,
     iniciarSessao,
+    tentativaVoltaLogin,
   ]);
 
   // Consentimento dado depois da volta social: conclui a entrada
@@ -2863,19 +2916,19 @@ function App() {
       if (tipo === 'post') {
         if (decisao === 'aprovar') {
           const post = posts.find((x) => x.id === id);
-          setPosts((atuais) => { const f = atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x); gravarJson(CHAVES.posts, f); return f; });
+          setPosts((atuais) => { const f = atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x); manterEstadoRede(CHAVES.posts, f); return f; });
           if (post) void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
-        } else setPosts((atuais) => { const f = atuais.filter((x) => x.id !== id); gravarJson(CHAVES.posts, f); return f; });
+        } else setPosts((atuais) => { const f = atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.posts, f); return f; });
       } else if (tipo === 'momento') {
-        setMomentos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); gravarJson(CHAVES.momentos, f); return f; });
+        setMomentos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.momentos, f); return f; });
       } else if (tipo === 'topico') {
-        setTopicos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); gravarJson(CHAVES.topicos, f); return f; });
+        setTopicos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.topicos, f); return f; });
       } else if (tipo === 'grupo') {
-        setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: decisao === 'aprovar' ? g.publicacoes.map((pub) => pub.id === id ? { ...pub, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: pub.moderacao?.criadoEm || agora, decididoEm: agora } } : pub) : g.publicacoes.filter((pub) => pub.id !== id) } : g); gravarJson(CHAVES.grupos, f); return f; });
+        setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: decisao === 'aprovar' ? g.publicacoes.map((pub) => pub.id === id ? { ...pub, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: pub.moderacao?.criadoEm || agora, decididoEm: agora } } : pub) : g.publicacoes.filter((pub) => pub.id !== id) } : g); manterEstadoRede(CHAVES.grupos, f); return f; });
       } else if (tipo === 'perfil') {
         setPerfil((atual) => {
           const novo = decisao === 'aprovar' && atual.fotoModeracao ? { ...atual, foto: atual.fotoModeracao.foto, fotoModeracao: undefined } : { ...atual, fotoModeracao: undefined };
-          gravarJson(CHAVES.perfil, novo);
+          manterEstadoRede(CHAVES.perfil, novo);
           void sincronizarPerfilBancoConfirmado(novo).catch(() => undefined);
           return novo;
         });
@@ -2897,6 +2950,7 @@ function App() {
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={() => setTela('criar-perfil')}>Completar cadastro</button>
             <button type="button" className="btn secundario" onClick={() => void conferirGateBanco()}>Conferir de novo</button>
+            <button type="button" className="btn secundario" onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setTela('login'); }}>Sair / trocar conta</button>
             {perfilExiste && (
               <button type="button" className="btn secundario" onClick={() => salvarPerfil(perfil)}>
                 Migrar meu cadastro deste aparelho
@@ -3199,7 +3253,16 @@ function App() {
   const avisoVoltaLogin = avisoLoginRede ? (
     <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
       <strong>{mensagemUsuario(avisoLoginRede)}</strong>
-      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoLoginRede(null)}>
+      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => { voltaLoginProcessada.current = false; setTentativaVoltaLogin((n) => n + 1); }}>
+        Tentar novamente
+      </button>
+      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}>
+        Conta empresarial sem convite
+      </button>
+      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setAvisoLoginRede(null); setTela('login'); }}>
+        Sair / trocar conta
+      </button>
+      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => setAvisoLoginRede(null)}>
         Fechar
       </button>
     </div>
@@ -3301,7 +3364,7 @@ function App() {
             </div>
           </div>
         ) : (
-          <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} semConvite={!perfilExiste && !conviteAtivo} />
+          <CriarPerfil key={`${(perfilCadastroInicial || perfil).email || ''}-${(perfilCadastroInicial || perfil).usuario || ''}`} config={config} perfilInicial={perfilCadastroInicial || perfil} onSalvar={salvarPerfil} semConvite={!perfilExiste && !conviteAtivo} />
         )}
         <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>

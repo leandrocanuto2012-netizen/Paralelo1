@@ -8,7 +8,7 @@
 import { supabasePublicoDeEnv, validarConviteNoServidor } from '../../../lib/convite-servidor';
 
 export async function POST(req: Request) {
-  let corpo: { token?: string };
+  let corpo: { token?: string; convidadoUsuario?: string };
   try {
     corpo = (await req.json()) as typeof corpo;
   } catch {
@@ -21,6 +21,7 @@ export async function POST(req: Request) {
   const resultado = await validarConviteNoServidor(token, {
     segredo: process.env.CONVITE_SECRET || '',
     supabase: supabasePublicoDeEnv(process.env),
+    convidadoUsuario: (corpo.convidadoUsuario || '').trim(),
   });
   if (resultado.estado === 'nao-configurado') {
     return Response.json(

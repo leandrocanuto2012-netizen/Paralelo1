@@ -49,6 +49,7 @@ const mensagensUsuario = require('/tmp/paralelo-test/mensagens-usuario.js');
 const visibilidadeRede = require('/tmp/paralelo-test/visibilidade-rede.js');
 const filtroMidia = require('/tmp/paralelo-test/filtro-midia.js');
 const gateBanco = require('/tmp/paralelo-test/gate-banco.js');
+const guardaStorage = require('/tmp/paralelo-test/guarda-storage.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -1460,7 +1461,7 @@ test('convite: aceite só de convite válido e grava a linha certa no servidor',
     { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: AGORA_CV2 + 25 * 60 * 60 * 1000, buscar: buscar2 },
   );
   eq(r2.ok, false);
-  ok(!buscar2.chamadas.some((ch) => ch.url.includes('aceites_convite')), 'expirado não grava aceite');
+  ok(!buscar2.chamadas.some((ch) => ch.url.includes('aceites_convite') && ch.init?.method === 'POST'), 'expirado não grava aceite novo');
 });
 
 test('convite: revogar grava o hash na tabela de revogados', async () => {
@@ -1611,10 +1612,10 @@ test('persistência: quota cheia não bloqueia rede nem vira erro', () => {
   global.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
   global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage };
   try {
-    eq(store.gravarJson('chave-teste-quota', { a: 1 }), false, 'preferência sem espaço fica só em memória');
-    eq(store.lerJson('chave-teste-quota', null).a, 1, 'preferência vale nesta sessão');
-    eq(store.gravarJson(store.CHAVES.posts, [{ id: 'x' }]), true, 'chave da rede é no-op banco-real, não quota');
-    eq(store.gravarJson(store.CHAVES.perfil, { nome: 'Tanko' }), true, 'perfil não depende de storage');
+    eq(store.gravarJson(store.CHAVES.acessibilidade, { a: 1 }), false, 'preferência sem espaço fica só em memória');
+    eq(store.lerJson(store.CHAVES.acessibilidade, null).a, 1, 'preferência vale nesta sessão');
+    joga(() => store.gravarJson(store.CHAVES.posts, [{ id: 'x' }]), 'post local sobe erro guarda dura');
+    joga(() => store.gravarJson(store.CHAVES.perfil, { nome: 'Tanko' }), 'perfil local sobe erro guarda dura');
   } finally {
     global.localStorage.setItem = original;
     delete global.window;
@@ -2747,8 +2748,75 @@ test('direct storage cheio: perfil ausente diagnostica, erro nao zera, busca pre
   ok(banco.includes('abrirDirectBanco') && banco.includes('registrarDiagnosticoDirect'), 'diagnostico sessao/perfil/sql/timeout');
   ok(banco.includes('sessaoMemoria') && banco.includes('fetchComTimeout'), 'sessao memoria + timeout Direct');
   const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
-  ok(admin.includes('Diagnóstico do Direct (só Admin)'), 'detalhe tecnico so Admin');
+  ok(admin.includes('Diagnóstico de login, perfil e Direct (só Admin)'), 'detalhe tecnico so Admin');
 });
+
+test('guarda dura storage: perfil/post/Direct local sobe erro, preferência passa, varredura limpa', () => {
+  for (const chave of [store.CHAVES.perfil, store.CHAVES.posts, 'paralelo-direct-mensagens-v1', 'paralelo-desconhecida-v1']) {
+    let erro = null;
+    try { store.gravarJson(chave, { x: 1 }); } catch (e) { erro = e; }
+    ok(erro && erro.codigo === 'STORAGE_REDE_PROIBIDO', `storage rede proibido ${chave}`);
+    ok(erro.mensagemUsuario.includes('Não salvou neste aparelho'), 'aviso simples usuario');
+  }
+  eq(guardaStorage.lerUltimoDiagnosticoStorageRedeAdmin().categoria, 'storage-rede-proibido', 'diagnostico Admin');
+  ok(store.gravarJson(store.CHAVES.acessibilidade, { fonte: 'normal' }), 'preferencia acessibilidade permitida');
+  let erroIdb = null;
+  try { guardaStorage.assertSemIndexedDbRede('perfil'); } catch (e) { erroIdb = e; }
+  ok(erroIdb && erroIdb.codigo === 'STORAGE_REDE_PROIBIDO', 'IndexedDB rede proibido');
+  const arquivos = [];
+  const andar = (dir) => { for (const nome of fs.readdirSync(dir)) { const arq = path.join(dir, nome); if (fs.statSync(arq).isDirectory()) andar(arq); else if (/\.(ts|tsx|js)$/.test(nome)) arquivos.push(arq); } };
+  ['app', 'components', 'lib'].forEach((d) => andar(path.join(__dirname, '..', d)));
+  const proibidas = [];
+  for (const arq of arquivos) {
+    const texto = fs.readFileSync(arq, 'utf8');
+    if (/indexedDB\.open|caches\.open|cache\.put/.test(texto)) proibidas.push(`${arq}: indexeddb/cache`);
+    for (const linha of texto.split('\n')) {
+      if (!/(localStorage|sessionStorage)\.setItem/.test(linha)) continue;
+      if (!/(CHAVE_SESSAO|CHAVE_CONVITE_PENDENTE|CHAVE_OCULTAS|CHAVE_OCULTAR|paralelo-ultima-aba|assertStoragePermitido)/.test(linha) && !arq.endsWith('lib/store.ts')) proibidas.push(`${arq}: ${linha.trim()}`);
+    }
+  }
+  eq(proibidas, [], 'varredura storage sem banco local');
+});
+
+test('convite expirado nao inibe existente: aceite antes, expira depois, login F5 continua', async () => {
+  const segredo = 'segredo-teste';
+  const agora = Date.now();
+  const { token } = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: 'leandrocanuto2012@gmail.com', expiraEm: agora + 1000, apresentacao: 'vem' },
+    segredo,
+  );
+  const aceites = [];
+  const buscar = async (url, init = {}) => {
+    if (String(url).includes('/aceites_convite') && init.method === 'POST') {
+      aceites.push(JSON.parse(init.body));
+      return { ok: true, status: 201, json: async () => [] };
+    }
+    if (String(url).includes('/aceites_convite')) return { ok: true, status: 200, json: async () => aceites };
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const opts = { segredo, supabase: { url: 'https://exemplo.supabase.co', chave: 'publica' }, buscar, agora };
+  eq((await conviteServidor.registrarAceiteServidor(token, { nome: 'Tanko', usuario: 'tanko' }, opts)).ok, true, 'aceita antes expirar');
+  const depois = { ...opts, agora: agora + 2000, convidadoUsuario: 'tanko' };
+  eq((await conviteServidor.validarConviteNoServidor(token, depois)).estado, 'aceito', 'expirado depois nao inibe aceite');
+  eq((await conviteServidor.registrarAceiteServidor(token, { nome: 'Tanko', usuario: 'tanko' }, depois)).ok, true, 'relogin/F5 aceite idempotente');
+  eq(aceites.length, 1, 'aceite nao duplica');
+  eq(voltaLogin.decidirVoltaLogin({
+    sessaoConfirmada: true, ehAdmin: false,
+    perfilBanco: { tipoConta: 'pessoal', statusEmpresa: null },
+    perfilLocalCompativel: false, empresaLocalBloqueada: false, conviteValido: false, aceiteRegistrado: true,
+  }).destino, 'app', 'perfil existente entra mesmo convite expirado');
+  eq(voltaLogin.decidirVoltaLogin({
+    sessaoConfirmada: true, ehAdmin: false, perfilBanco: null,
+    perfilLocalCompativel: false, empresaLocalBloqueada: false, conviteValido: false, aceiteRegistrado: true,
+  }).limparSessao, false, 'aceite registrado nao apaga login/perfil parcial');
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  const syncPerfil = banco.slice(banco.indexOf('export async function sincronizarPerfilBanco'), banco.indexOf('// Fila do administrador')); ok(syncPerfil.includes("method: 'POST'") && syncPerfil.includes("method: 'PATCH'") && !syncPerfil.includes('merge-duplicates'), 'perfil cria/edita separado sem upsert');
+  ok(banco.includes('Esse usuário (@) já está em uso'), 'duplicado motivo simples');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('Gmail/Facebook/link já autenticado não cai em login local'), 'salvar Gmail entra');
+  ok(page.includes('Conta empresarial sem convite') && page.includes('Tentar novamente'), 'sem tela morta');
+});
+
 
 // ---------- Resultado ----------
 (async () => {

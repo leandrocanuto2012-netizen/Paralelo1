@@ -31,6 +31,7 @@ export interface EntradaVoltaLogin {
   perfilLocalCompativel: boolean;
   empresaLocalBloqueada: boolean;
   conviteValido: boolean;
+  aceiteRegistrado?: boolean;
   // Erro ao conferir admin/perfil no ParaLelo (SQL não rodado, RLS,
   // rede). Nunca vira silêncio: entra no aviso quando impede a entrada.
   erroBanco?: string | null;
@@ -107,6 +108,13 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
       };
     }
     return { destino: 'app', aviso: 'Você entrou no ParaLelo com a sua conta ParaLelo. ✓', limparSessao: false };
+  }
+  if (e.aceiteRegistrado) {
+    return {
+      destino: 'criar-perfil',
+      aviso: 'Seu aceite já estava registrado. Complete ou confira seu cadastro para entrar; convite expirado não inibe usuário existente.',
+      limparSessao: false,
+    };
   }
   if (e.conviteValido) {
     return {

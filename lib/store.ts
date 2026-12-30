@@ -49,6 +49,7 @@ import {
   Visibilidade,
   novoId,
 } from './types';
+import { assertStoragePermitido } from './guarda-storage';
 
 export const CHAVES = {
   perfil: 'paralelo-perfil-v1',
@@ -120,6 +121,7 @@ function ler(chave: string): string | null {
 // memória nesta sessão e devolve false SEM erro para a pessoa:
 // função da rede é do banco e nunca depende deste armazenamento.
 export function gravar(chave: string, valor: string): boolean {
+  assertStoragePermitido(chave, 'localStorage');
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(chave, valor);
@@ -157,15 +159,11 @@ export const CHAVES_SENSIVEIS = new Set<string>([
 ]);
 
 export function gravarJson(chave: string, valor: unknown): boolean {
-  // Chave da rede: intencionalmente NÃO grava no aparelho. Isso é
-  // sucesso do desenho banco-real, não falha nem quota cheia; quem
-  // chama não pode transformar em aviso nem bloquear a ação.
-  if (CHAVES_SENSIVEIS.has(chave)) return true;
-  try {
-    return gravar(chave, JSON.stringify(valor));
-  } catch {
-    return false;
-  }
+  // Guarda dura: dado da rede em storage sobe erro explícito e
+  // nunca continua como se tivesse salvado. Só preferência
+  // acessibilidade/aparelho não sensível passa.
+  assertStoragePermitido(chave, 'localStorage');
+  return gravar(chave, JSON.stringify(valor));
 }
 
 // Limpa legado sensível deste aparelho (após migração consentida

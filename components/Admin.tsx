@@ -29,10 +29,13 @@ import {
   enviarLinkEmailBanco,
   listarConvitesAdminBanco,
   listarUsuariosAdminBanco,
+  lerUltimoDiagnosticoBancoAdmin,
   lerUltimoDiagnosticoDirect,
   type ConviteAdminResumo,
 } from '../lib/banco';
 import type { DiagnosticoDirect } from '../lib/direct';
+import { lerUltimoDiagnosticoStorageRedeAdmin } from '../lib/guarda-storage';
+import { lerUltimoDiagnosticoConviteAdmin } from '../lib/convites-cliente';
 import {
   ROTULO_SELO_VISIBILIDADE,
   filtrarUsuariosAdmin,
@@ -128,6 +131,9 @@ export default function Admin(props: Props) {
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [diagnosticoDirect, setDiagnosticoDirect] = useState<DiagnosticoDirect | null>(null);
+  const [diagnosticoBanco, setDiagnosticoBanco] = useState<ReturnType<typeof lerUltimoDiagnosticoBancoAdmin>>(null);
+  const [diagnosticoStorage, setDiagnosticoStorage] = useState<ReturnType<typeof lerUltimoDiagnosticoStorageRedeAdmin>>(null);
+  const [diagnosticoConvite, setDiagnosticoConvite] = useState<ReturnType<typeof lerUltimoDiagnosticoConviteAdmin>>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [mostrarTroca, setMostrarTroca] = useState(false);
   const [senhaAtual, setSenhaAtual] = useState('');
@@ -354,11 +360,26 @@ export default function Admin(props: Props) {
       </div>
 
       <div className="card">
-        <h2>Diagnóstico do Direct (só Admin)</h2>
+        <h2>Diagnóstico de login, perfil e Direct (só Admin)</h2>
         <p className="card-sub">Última falha registrada neste aparelho: sessão, perfil, permissão, SQL, timeout, rede ou banco. Usuário comum só vê aviso simples.</p>
-        <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => setDiagnosticoDirect(lerUltimoDiagnosticoDirect())}>
+        <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => { setDiagnosticoDirect(lerUltimoDiagnosticoDirect()); setDiagnosticoBanco(lerUltimoDiagnosticoBancoAdmin()); setDiagnosticoStorage(lerUltimoDiagnosticoStorageRedeAdmin()); setDiagnosticoConvite(lerUltimoDiagnosticoConviteAdmin()); }}>
           Atualizar diagnóstico do Direct
         </button>
+        {diagnosticoBanco ? (
+          <p className="card-sub">
+            Login/perfil: {diagnosticoBanco.operacao} · {diagnosticoBanco.categoria}
+            {diagnosticoBanco.status ? ` · HTTP ${diagnosticoBanco.status}` : ''}
+            {diagnosticoBanco.codigo ? ` · código ${diagnosticoBanco.codigo}` : ''}
+            {' · '}{new Date(diagnosticoBanco.em).toLocaleString('pt-BR')}
+            <br />{diagnosticoBanco.mensagemAdmin}
+          </p>
+        ) : <p className="card-sub">Nenhum erro de login/perfil registrado neste aparelho.</p>}
+        {diagnosticoStorage ? (
+          <p className="card-sub">Storage proibido: {diagnosticoStorage.destino} · {diagnosticoStorage.chave} · {new Date(diagnosticoStorage.em).toLocaleString('pt-BR')}<br />{diagnosticoStorage.mensagemAdmin}</p>
+        ) : null}
+        {diagnosticoConvite ? (
+          <p className="card-sub">Convite: {diagnosticoConvite.operacao} · motivo {diagnosticoConvite.motivo}{diagnosticoConvite.donoMascarado ? ` · dono ${diagnosticoConvite.donoMascarado}` : ''}{diagnosticoConvite.expiraEm ? ` · expira ${new Date(diagnosticoConvite.expiraEm).toLocaleString('pt-BR')}` : ''} · {new Date(diagnosticoConvite.em).toLocaleString('pt-BR')}</p>
+        ) : null}
         {diagnosticoDirect ? (
           <div className="lista-item-sub">
             {diagnosticoDirect.operacao} · categoria {diagnosticoDirect.categoria}

@@ -39,10 +39,39 @@ export async function anexarHashesConvite(convites: ConviteLink[]): Promise<Conv
   return saida;
 }
 
+export interface DiagnosticoConviteAdmin {
+  operacao: string;
+  motivo: string;
+  donoMascarado?: string;
+  expiraEm?: number;
+  revogacaoVerificada?: boolean;
+  em: number;
+}
+let ultimoDiagnosticoConvite: DiagnosticoConviteAdmin | null = null;
+export function lerUltimoDiagnosticoConviteAdmin(): DiagnosticoConviteAdmin | null { return ultimoDiagnosticoConvite; }
+function mascararDono(valor?: string): string | undefined {
+  if (!valor) return undefined;
+  const [antes, depois] = valor.split('@');
+  return depois ? `${antes.slice(0, 3)}…@${depois}` : valor;
+}
+function registrarDiagnosticoConvite(d: DiagnosticoConviteAdmin): void { ultimoDiagnosticoConvite = d; }
+export function mensagemMotivoConvite(motivo?: string | null): string {
+  if (motivo === 'expirado') return 'Este convite expirou. Peça um convite novo ou crie conta empresarial sem convite.';
+  if (motivo === 'revogado') return 'Este convite foi cancelado. Peça um convite novo ou crie conta empresarial sem convite.';
+  if (motivo === 'limite-convites' || motivo === 'limite') return 'O limite de convites pendentes foi atingido. Quem convidou precisa cancelar um pendente ou pedir novo depois.';
+  if (motivo === 'nao-configurado') return 'Não foi possível conferir o convite agora. Toque em Tentar novamente.';
+  if (motivo === 'falha-gravacao') return 'Seu cadastro foi conferido, mas o aceite do convite não gravou. Toque em Tentar novamente.';
+  if (motivo === 'sem-token' || motivo === 'inexistente') return 'Não encontrei um convite válido neste link. Peça um convite novo ou crie conta empresarial sem convite.';
+  return 'Este convite não foi aceito. Peça um convite novo ou crie conta empresarial sem convite.';
+}
+
 async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promise<T | null> {
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(), 10000);
   try {
     const sessao = lerSessaoBanco();
     const resp = await fetch(rota, {
+      signal: controle.signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -54,19 +83,33 @@ async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promis
     return dados;
   } catch {
     return null;
+  } finally {
+    clearTimeout(relogio);
   }
 }
 
 // Validação no ParaLelo: válido/expirado/revogado/forjado/inexistente.
 // null = a rota não respondeu (sem rede ou deploy antigo) — o chamador
 // usa a validação local.
-export async function validarConviteServidor(token: string): Promise<ResultadoValidacaoConvite | null> {
-  const dados = await postJson<{ ok: boolean; estado?: string } & ResultadoValidacaoConvite>(
+export async function validarConviteServidor(token: string, convidadoUsuario?: string): Promise<ResultadoValidacaoConvite | null> {
+  const dados = await postJson<{ ok: boolean; estado?: string; erro?: string } & ResultadoValidacaoConvite>(
     '/api/convite-validar',
-    { token },
+    { token, convidadoUsuario },
   );
-  if (!dados || !dados.estado) return null;
-  return dados as ResultadoValidacaoConvite;
+  if (!dados || !dados.estado) {
+    registrarDiagnosticoConvite({ operacao: 'validar-convite', motivo: dados?.erro || 'sem-resposta', em: Date.now() });
+    return null;
+  }
+  const resultado = dados as ResultadoValidacaoConvite;
+  registrarDiagnosticoConvite({
+    operacao: 'validar-convite',
+    motivo: resultado.estado,
+    donoMascarado: mascararDono(resultado.convidadorUsuario),
+    expiraEm: resultado.expiraEm,
+    revogacaoVerificada: resultado.revogacaoVerificada,
+    em: Date.now(),
+  });
+  return resultado;
 }
 
 // Pede ao ParaLelo um link assinado (cv2), com a sessão da conta.
@@ -96,16 +139,25 @@ export async function revogarConviteServidor(token: string): Promise<{ ok: boole
 
 // Registra o aceite no ParaLelo, para o carimbo chegar a quem convidou.
 // false = não gravou — o carimbo local (remoto) continua valendo.
-export async function registrarAceiteServidor(
+export async function registrarAceiteServidorDetalhado(
   token: string,
   convidado: { nome: string; usuario: string },
-): Promise<boolean> {
-  const dados = await postJson<{ ok: boolean }>('/api/convite-aceite', {
+): Promise<{ ok: boolean; motivo?: string; mensagem?: string }> {
+  const dados = await postJson<{ ok: boolean; erro?: string }>('/api/convite-aceite', {
     token,
     convidadoNome: convidado.nome,
     convidadoUsuario: convidado.usuario,
   });
-  return Boolean(dados && dados.ok);
+  const motivo = dados?.ok ? 'aceito' : dados?.erro || 'sem-resposta';
+  registrarDiagnosticoConvite({ operacao: 'registrar-aceite', motivo, em: Date.now() });
+  return { ok: Boolean(dados?.ok), motivo, mensagem: dados?.ok ? undefined : mensagemMotivoConvite(motivo) };
+}
+
+export async function registrarAceiteServidor(
+  token: string,
+  convidado: { nome: string; usuario: string },
+): Promise<boolean> {
+  return (await registrarAceiteServidorDetalhado(token, convidado)).ok;
 }
 
 // Aceites dos meus links (pelos hashes — nenhum token viaja).
