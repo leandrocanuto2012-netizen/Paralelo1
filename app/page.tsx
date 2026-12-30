@@ -2867,7 +2867,7 @@ function App() {
         </header>
         {avisoVoltaLogin}
         <BoasVindas config={config} onEscolher={escolherModo} />
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -2884,7 +2884,7 @@ function App() {
         </header>
         {avisoVoltaLogin}
         <ConfigurarPermissoes config={config} onConcluir={concluirPermissoes} />
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -2952,7 +2952,7 @@ function App() {
         ) : (
           <CriarPerfil config={config} perfilInicial={perfil} onSalvar={salvarPerfil} semConvite={!perfilExiste && !conviteAtivo} />
         )}
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -2969,7 +2969,7 @@ function App() {
         </header>
         {avisoVoltaLogin}
         <Autorizacao config={config} onAutorizar={autorizar} />
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -3001,7 +3001,7 @@ function App() {
           statusValidacaoEmpresa={statusEmpresa}
           onCriarEmpresarial={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}
         />
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -3073,7 +3073,7 @@ function App() {
             </button>
           </div>
         </div>
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -3099,7 +3099,7 @@ function App() {
           onConfirmarSaida={confirmarSaida}
           onContinuar={() => setTela('app')}
         />
-        <footer className="rodape-tela">{TEXTO_RODAPE}</footer>
+        <footer className="rodape-tela">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></footer>
       </>
     );
   }
@@ -3165,7 +3165,7 @@ function App() {
               <IconeRede rede="whatsapp" /> Falar com alguém no WhatsApp
             </button>
           </div>
-          <div className="rodape-lateral">{TEXTO_RODAPE}</div>
+          <div className="rodape-lateral">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></div>
         </aside>
 
         <main className="main-col">{conteudoAba}</main>
@@ -3201,7 +3201,7 @@ function App() {
         </aside>
       </div>
 
-      <div className="rodape-mobile">{TEXTO_RODAPE}</div>
+      <div className="rodape-mobile">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></div>
       <nav className="bottom-nav" aria-label="Navegação principal">
         <div className="bottom-nav-itens">
           {abasVisiveis.map((a) => (
