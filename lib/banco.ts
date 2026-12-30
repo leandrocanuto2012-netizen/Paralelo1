@@ -10,7 +10,7 @@ import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, Usua
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
 import { visivelParaGravar } from './visibilidade-rede';
-import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, sanitizarErroProvedor, type UsuarioRedeAdmin } from './volta-login';
+import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, mesclarUsuariosAdmin, sanitizarErroProvedor, type LoginAdminBruto, type UsuarioRedeAdmin } from './volta-login';
 import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
@@ -636,9 +636,10 @@ export async function publicarPostBanco(post: Post, perfil: Perfil): Promise<{ b
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) return null;
-  await sincronizarPerfilBanco(perfil);
+  const perfilOk = await sincronizarPerfilBancoConfirmado(perfil).catch(() => null);
+  if (!perfilOk?.ok) return null;
   try {
-    const resp = await fetch(`${cfg.url}/rest/v1/posts`, {
+    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
       method: 'POST',
       headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
       body: JSON.stringify({
@@ -650,7 +651,9 @@ export async function publicarPostBanco(post: Post, perfil: Perfil): Promise<{ b
     if (!resp.ok) return null;
     const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
-    return bancoId ? { bancoId, autorId: sessao.usuarioId } : null;
+    if (!bancoId) return null;
+    const volta = await linhasBanco<{ id: string }>(`posts?select=id&id=eq.${encodeURIComponent(bancoId)}`).catch(() => null);
+    return volta?.length ? { bancoId, autorId: sessao.usuarioId } : null;
   } catch {
     return null;
   }
@@ -1496,7 +1499,7 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
   // separados). Sem o SQL de saúde, avisa honesto — nada fingido.
   const resp = await restBanco('amizades', {
     method: 'POST',
-    headers: { Prefer: 'return=minimal' },
+    headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ solicitante_id: sessao.usuarioId, amigo_id: pessoaId, status: 'pendente' }),
   });
   if (!resp?.ok) {
@@ -1507,6 +1510,10 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
       return { ok: false, mensagem: 'Já existe solicitação ou amizade com essa pessoa. Não duplicamos.' };
     return { ok: false, mensagem: 'Não foi gravado a solicitação de amizade. Tente de novo — nada foi fingido.' };
   }
+  const voltaAmigo = await linhasBanco<Record<string, unknown>>(
+    `amizades?select=solicitante_id,amigo_id,status&solicitante_id=eq.${sessao.usuarioId}&amigo_id=eq.${encodeURIComponent(pessoaId)}`,
+  ).catch(() => null);
+  if (!voltaAmigo?.length) return { ok: false, mensagem: 'Não consegui confirmar a solicitação. Tente de novo.' };
   return { ok: true, mensagem: 'Solicitação de amizade enviada e gravada. Só vira amizade quando a pessoa aceitar. ✓' };
 }
 
@@ -1934,10 +1941,14 @@ export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok:
   if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para entrar na comunidade. Nada foi fingido.' };
   const resp = await restBanco('memberships', {
     method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
     body: JSON.stringify({ community_id: comunidadeId, user_id: sessao.usuarioId, status: 'ativo' }),
   });
   if (!resp?.ok) return { ok: false, mensagem: 'Não foi gravado sua entrada na comunidade. Tente de novo — nada foi fingido.' };
+  const volta = await linhasBanco<Record<string, unknown>>(
+    `memberships?select=community_id,user_id,status&community_id=eq.${encodeURIComponent(comunidadeId)}&user_id=eq.${sessao.usuarioId}`,
+  ).catch(() => null);
+  if (!volta?.length) return { ok: false, mensagem: 'Não consegui confirmar sua entrada na comunidade. Tente de novo.' };
   return { ok: true, mensagem: 'Você entrou na comunidade e isso foi gravado. ✓' };
 }
 
@@ -2437,12 +2448,7 @@ export async function listarUsuariosAdminBanco(): Promise<{
     if (a.convidado_usuario) comAceite.add(a.convidado_usuario.trim().toLowerCase().replace(/^@/, ''));
     if (a.convidado_nome) comAceite.add(a.convidado_nome.trim().toLowerCase());
   }
-  return {
-    estado: 'ok',
-    mensagem: legado
-      ? 'Não foi possível concluir agora. Tente novamente.'
-      : undefined,
-    usuarios: linhas.map((l) => {
+  const perfis: UsuarioRedeAdmin[] = linhas.map((l) => {
       const handle = typeof l.handle === 'string' ? l.handle.replace(/^@/, '') : '';
       const nome = String(l.name || 'Pessoa do ParaLelo');
       return {
@@ -2454,8 +2460,57 @@ export async function listarUsuariosAdminBanco(): Promise<{
         visivelNaRede: legado ? null : l.visivel_na_rede === true ? true : l.visivel_na_rede === false ? false : null,
         temAceiteConvite: comAceite.has(handle.toLowerCase()) || comAceite.has(nome.trim().toLowerCase()),
         criadoEm: typeof l.created_at === 'string' ? l.created_at : null,
+        loginExiste: false,
+        perfilExiste: true,
+        postagensBanco: 0,
       };
-    }),
+    });
+  // Logins reais (função Admin no SQL) + postagens gravadas: clicar/
+  // carregar nunca zera; sem a função, perfis+aceites continuam.
+  let logins: LoginAdminBruto[] = [];
+  try {
+    const respRpc = await restBanco('rpc/listar_logins_admin', { method: 'POST', body: JSON.stringify({}) });
+    if (respRpc?.ok) {
+      const dados = (await respRpc.json().catch(() => [])) as Record<string, unknown>[];
+      if (Array.isArray(dados)) {
+        logins = dados.map((d) => ({
+          id: String(d.id),
+          email: typeof d.email === 'string' ? d.email : null,
+          nome: typeof d.nome === 'string' ? d.nome : null,
+          criadoEm: typeof d.criado_em === 'string' ? d.criado_em : null,
+          ultimoLoginEm: typeof d.ultimo_login_em === 'string' ? d.ultimo_login_em : null,
+        }));
+      }
+    }
+  } catch { /* sem função ainda: não zera a lista */ }
+  const postsBanco = await linhasBanco<{ author_id: string }>('posts?select=author_id&limit=2000').catch(() => []);
+  const postagensPorAutor: Record<string, number> = {};
+  for (const post of postsBanco || []) {
+    if (post.author_id) postagensPorAutor[post.author_id] = (postagensPorAutor[post.author_id] || 0) + 1;
+  }
+  const [amizadesBanco, membershipsBanco] = await Promise.all([
+    linhasBanco<Record<string, unknown>>('amizades?select=solicitante_id,amigo_id,status&limit=2000').catch(() => []),
+    linhasBanco<Record<string, unknown>>('memberships?select=community_id,user_id,status&limit=2000').catch(() => []),
+  ]);
+  const amigosPorUsuario: Record<string, number> = {};
+  for (const a of amizadesBanco || []) {
+    if (a.status === 'aceita' || a.status === 'ativo') {
+      for (const id of [a.solicitante_id, a.amigo_id]) if (typeof id === 'string') amigosPorUsuario[id] = (amigosPorUsuario[id] || 0) + 1;
+    }
+  }
+  const comunidadesPorUsuario: Record<string, number> = {};
+  for (const m of membershipsBanco || []) {
+    if (typeof m.user_id === 'string' && m.status !== 'pendente') comunidadesPorUsuario[m.user_id] = (comunidadesPorUsuario[m.user_id] || 0) + 1;
+  }
+  return {
+    estado: 'ok',
+    mensagem: legado ? 'Alguns estados ainda estão pendentes de confirmação.' : undefined,
+    usuarios: mesclarUsuariosAdmin(
+      logins,
+      perfis,
+      (aceites || []).map((a) => ({ nome: a.convidado_nome, usuario: a.convidado_usuario })),
+      postagensPorAutor,
+    ).map((u) => ({ ...u, amigosBanco: amigosPorUsuario[u.id] || 0, comunidadesBanco: comunidadesPorUsuario[u.id] || 0 })),
   };
 }
 
@@ -2520,4 +2575,32 @@ export async function listarConvitesAdminBanco(): Promise<{
     }
   }
   return { estado: 'ok', convites: lista };
+}
+
+// Salvo de verdade = escrita confirmada E leitura de volta igual.
+// Temporário/local nunca finge salvo: falha/timeout devolve ok=false
+// e quem chamou avisa simples e mantém a tentativa para repetir.
+export async function sincronizarPerfilBancoConfirmado(
+  perfil: Perfil,
+): Promise<{ ok: boolean; mensagem: string; semConta: boolean }> {
+  const sessao = await sessaoBancoValida().catch(() => null);
+  if (!sessao) {
+    return {
+      ok: false,
+      semConta: true,
+      mensagem: 'Ainda não salvou na sua conta. Entre na conta ParaLelo e toque em salvar de novo.',
+    };
+  }
+  const gravou = await sincronizarPerfilBanco(perfil).catch(() => false);
+  if (!gravou) {
+    return { ok: false, semConta: false, mensagem: 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.' };
+  }
+  const volta = await buscarPerfilBanco().catch(() => null);
+  const pb = volta?.perfil;
+  const visivelConfere =
+    perfil.visivelNaRede === undefined || pb?.visivelNaRede === perfil.visivelNaRede;
+  if (!pb || !visivelConfere) {
+    return { ok: false, semConta: false, mensagem: 'Não consegui confirmar que salvou. Toque em salvar de novo.' };
+  }
+  return { ok: true, semConta: false, mensagem: 'Salvo e confirmado.' };
 }

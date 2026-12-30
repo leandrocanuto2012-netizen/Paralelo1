@@ -43,6 +43,7 @@ const voltaLogin = require('/tmp/paralelo-test/volta-login.js');
 const saude = require('/tmp/paralelo-test/saude.js');
 const mensagensUsuario = require('/tmp/paralelo-test/mensagens-usuario.js');
 const visibilidadeRede = require('/tmp/paralelo-test/visibilidade-rede.js');
+const filtroMidia = require('/tmp/paralelo-test/filtro-midia.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -2310,7 +2311,7 @@ test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, blo
       const u = decodeURIComponent(url).toLowerCase();
       return json(pessoas.filter((p) => u.includes('*le*') ? p.handle.includes('le') : p.name.toLowerCase().includes('l') || p.handle.includes('l')));
     }
-    if (url.includes('/rest/v1/amizades')) return json({}, 201);
+    if (url.includes('/rest/v1/amizades')) return json([{ solicitante_id: 'eu', amigo_id: 'u-leandro', status: 'pendente' }], 201);
     return json({}, 404);
   };
   global.localStorage.clear();
@@ -2579,7 +2580,7 @@ test('tanko: Admin lista todos com selo, busca pública só visível, legado exp
   eq(voltaLogin.seloVisibilidade(null), 'legado-sem-escolha');
   ok(voltaLogin.ROTULO_SELO_VISIBILIDADE['legado-sem-escolha'].includes('ainda não escolheu'), 'legado explícito com caminho');
   const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
-  ok(admin.includes('Usuários da rede') && admin.includes('Convites e aceites recentes'), 'Admin lista usuários e convites por identidade');
+  ok(admin.includes('Logins e usuários da rede') && admin.includes('Convites e aceites recentes'), 'Admin lista usuários e convites por identidade');
   ok(admin.includes('EMAIL_ADMIN_CANONICO'), 'identidade ADM canônica na tela');
 });
 
@@ -2665,6 +2666,52 @@ test('visibilidade: um so tique no cadastro, F5/timeout preserva, legado nao som
   eq(visibilidadeRede.visivelParaGravar(undefined, true), true, 'sync sem escolha preserva gravado');
   eq(visibilidadeRede.visivelParaGravar(undefined, null), undefined, 'sync legado omite em vez de gravar invisivel');
   eq(visibilidadeRede.estadoVisibilidadeRede(null), 'legado-sem-escolha');
+});
+
+
+test('filtro midia: comum retem sem provedor, explicito bloqueia, clinico humano, timeout retem', async () => {
+  eq(filtroMidia.avaliarMidiaLocal({ tipo: 'foto', contexto: 'post', descricao: 'familia na praca' }).decisao, 'reter-moderacao', 'sem provedor nao publica direto');
+  eq(filtroMidia.avaliarMidiaLocal({ tipo: 'video', contexto: 'post', descricao: 'conteudo adulto explicito' }).decisao, 'bloquear');
+  eq(filtroMidia.avaliarMidiaLocal({ tipo: 'foto', contexto: 'saude', descricao: 'exame clinico de fisioterapia, corpo' }).motivo, 'duvida-clinica-humano');
+  const timeout = await filtroMidia.verificarMidia(
+    { tipo: 'foto', contexto: 'post', descricao: 'praca' },
+    () => new Promise(() => {}),
+    10,
+  );
+  eq(timeout.decisao, 'reter-moderacao', 'timeout retem, nao publica');
+  const erro = await filtroMidia.verificarMidia(
+    { tipo: 'video', contexto: 'momento', descricao: 'passeio' },
+    async () => { throw new Error('rede'); },
+    100,
+  );
+  eq(erro.decisao, 'reter-moderacao', 'erro retem');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes("moderacao?.status !== 'retido'"), 'retido fora do feed/momentos/topicos');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.includes('Moderação de fotos e vídeos') && admin.includes('Aprovar e publicar'), 'fila Admin aprovar/rejeitar');
+});
+
+test('admin modelo Tanko: login sem perfil, perfil invisivel/visivel, postagem, clicar sem zerar', () => {
+  const perfis = [
+    { id: 'tanko-id', nome: 'Tanko', usuario: '@tanko', tipoConta: 'pessoal', visivelNaRede: true, temAceiteConvite: true, loginExiste: false, perfilExiste: true, postagensBanco: 0 },
+    { id: 'inv-id', nome: 'Invisivel', usuario: '@inv', tipoConta: 'pessoal', visivelNaRede: false, temAceiteConvite: false, loginExiste: false, perfilExiste: true, postagensBanco: 0 },
+  ];
+  const logins = [
+    { id: 'tanko-id', email: 'tanko@exemplo.com', nome: 'Tanko', ultimoLoginEm: '2026-12-30T22:00:00Z' },
+    { id: 'so-login', email: 'solo@exemplo.com', nome: 'So Login' },
+  ];
+  const lista = voltaLogin.mesclarUsuariosAdmin(logins, perfis, [{ nome: 'Aceite Sem Perfil', usuario: 'aceite' }], { 'tanko-id': 3 });
+  eq(lista.length, 4, 'ninguem some nem zera');
+  const tanko = lista.find((u) => u.id === 'tanko-id');
+  ok(tanko.loginExiste && tanko.perfilExiste && tanko.visivelNaRede === true && tanko.postagensBanco === 3, 'Tanko completo visivel postando');
+  const solo = lista.find((u) => u.id === 'so-login');
+  ok(solo.loginExiste && !solo.perfilExiste, 'login existe perfil incompleto');
+  ok(lista.find((u) => u.id === 'inv-id').visivelNaRede === false, 'invisivel continua listado Admin');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.includes("if (u.estado === 'ok') setUsuariosRede") && admin.includes('sem zerar nada'), 'erro nao zera lista/contador');
+  ok(admin.includes('Carregar detalhe') && admin.includes('perfil incompleto'), 'clicar Tanko carrega detalhe');
+  const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(banco.includes('sincronizarPerfilBancoConfirmado') && banco.includes('leitura de volta'), 'salvo so escrita+leitura');
 });
 
 

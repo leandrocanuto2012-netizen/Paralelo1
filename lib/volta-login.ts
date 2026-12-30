@@ -174,6 +174,92 @@ export interface UsuarioRedeAdmin {
   visivelNaRede: boolean | null;
   temAceiteConvite: boolean;
   criadoEm?: string | null;
+  // Modelo separado: login, perfil, visibilidade, aceite e atividade.
+  loginExiste: boolean;
+  perfilExiste: boolean;
+  emailMascarado?: string;
+  ultimoLoginEm?: string | null;
+  postagensBanco: number;
+  amigosBanco?: number;
+  comunidadesBanco?: number;
+}
+
+export interface LoginAdminBruto {
+  id: string;
+  email?: string | null;
+  nome?: string | null;
+  criadoEm?: string | null;
+  ultimoLoginEm?: string | null;
+}
+
+// Mescla login x perfil x aceite x postagens sem zerar ninguém:
+// login sem perfil aparece como incompleto; aceite sem perfil
+// também; perfil sem login listado continua visível ao Admin.
+export function mesclarUsuariosAdmin(
+  logins: LoginAdminBruto[],
+  perfis: UsuarioRedeAdmin[],
+  aceites: { nome?: string; usuario?: string }[],
+  postagensPorAutor: Record<string, number> = {},
+): UsuarioRedeAdmin[] {
+  const porId = new Map<string, UsuarioRedeAdmin>();
+  for (const perfil of perfis) {
+    porId.set(perfil.id, { ...perfil, postagensBanco: postagensPorAutor[perfil.id] || perfil.postagensBanco || 0 });
+  }
+  for (const login of logins) {
+    const existente = porId.get(login.id);
+    if (existente) {
+      porId.set(login.id, {
+        ...existente,
+        loginExiste: true,
+        ultimoLoginEm: login.ultimoLoginEm || existente.ultimoLoginEm,
+        emailMascarado: login.email ? mascararEmailAdmin(login.email) : existente.emailMascarado,
+      });
+    } else {
+      porId.set(login.id, {
+        id: login.id,
+        nome: login.nome || 'Login sem perfil completo',
+        tipoConta: 'pessoal',
+        visivelNaRede: null,
+        temAceiteConvite: false,
+        criadoEm: login.criadoEm,
+        loginExiste: true,
+        perfilExiste: false,
+        emailMascarado: login.email ? mascararEmailAdmin(login.email) : undefined,
+        ultimoLoginEm: login.ultimoLoginEm,
+        postagensBanco: postagensPorAutor[login.id] || 0,
+      });
+    }
+  }
+  const chaves = new Set<string>();
+  for (const u of porId.values()) {
+    chaves.add(u.nome.trim().toLowerCase());
+    if (u.usuario) chaves.add(u.usuario.replace(/^@/, '').trim().toLowerCase());
+  }
+  for (const aceite of aceites) {
+    const nome = (aceite.nome || '').trim();
+    const usuario = (aceite.usuario || '').trim().replace(/^@/, '');
+    if (!nome && !usuario) continue;
+    if (chaves.has(nome.toLowerCase()) || chaves.has(usuario.toLowerCase())) continue;
+    const id = `aceite-sem-perfil-${usuario || nome}`.toLowerCase();
+    porId.set(id, {
+      id,
+      nome: nome || usuario,
+      usuario: usuario ? `@${usuario}` : undefined,
+      tipoConta: 'pessoal',
+      visivelNaRede: null,
+      temAceiteConvite: true,
+      loginExiste: false,
+      perfilExiste: false,
+      postagensBanco: 0,
+    });
+  }
+  return [...porId.values()];
+}
+
+export function mascararEmailAdmin(email: string): string {
+  const [antes, depois] = email.split('@');
+  if (!depois) return email;
+  return `${antes.slice(0, 3)}…@${depois}`;
 }
 
 // Busca do Admin: mostra TODOS (inclusive invisíveis/legados) com

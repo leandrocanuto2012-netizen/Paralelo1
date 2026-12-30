@@ -52,7 +52,15 @@ export interface MembroGrupo {
 // Publicações antigas só têm texto (tipo ausente = mensagem).
 export type TipoPublicacao = 'mensagem' | 'video' | 'podcast' | 'live';
 
+export interface ModeracaoMidia {
+  status: 'retido' | 'liberado' | 'rejeitado';
+  motivo: string;
+  criadoEm: number;
+  decididoEm?: number;
+}
+
 export interface PublicacaoGrupo {
+  moderacao?: ModeracaoMidia;
   id: string;
   tipo?: TipoPublicacao;
   titulo?: string; // título do vídeo/podcast
@@ -113,6 +121,7 @@ export interface Comentario {
 }
 
 export interface Post {
+  moderacao?: ModeracaoMidia;
   id: string;
   texto: string;
   cor: CorPost;
@@ -132,6 +141,7 @@ export interface Post {
 }
 
 export interface Momento {
+  moderacao?: ModeracaoMidia;
   id: string;
   texto?: string;
   foto?: string;
@@ -148,6 +158,7 @@ export interface RespostaForum {
 }
 
 export interface Topico {
+  moderacao?: ModeracaoMidia;
   id: string;
   titulo: string;
   texto: string;
@@ -396,7 +407,7 @@ export interface Denuncia {
 // Alerta para o admin: denúncia, perseguição/hater ou acesso.
 export interface AlertaAdmin {
   id: string;
-  tipo: 'denuncia' | 'hater' | 'perseguicao' | 'acesso' | 'empresa';
+  tipo: 'denuncia' | 'hater' | 'perseguicao' | 'acesso' | 'empresa' | 'midia';
   texto: string;
   lido: boolean;
   criadoEm: number;
@@ -453,6 +464,7 @@ export interface Perfil {
   // Leandro 2026-12-30): só quem marca aparece em busca pública da
   // rede. Nasce desmarcado; alterar no Perfil salva.
   visivelNaRede?: boolean;
+  fotoModeracao?: { foto: string; status: 'retido'; motivo: string; criadoEm: number };
   email?: string;
   whatsapp?: string;
   uf?: string;

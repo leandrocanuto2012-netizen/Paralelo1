@@ -190,6 +190,8 @@ import {
   sairBanco,
   sessaoBancoValida,
   sincronizarPerfilBanco,
+  sincronizarPerfilBancoConfirmado,
+  buscarPerfilBanco,
   trocarSenhaAdminBanco,
 } from '../lib/banco';
 import type { EmpresaBanco, PerfilBanco } from '../lib/banco';
@@ -217,6 +219,7 @@ import Login from '../components/Login';
 import CriarPerfil from '../components/CriarPerfil';
 import { mensagemUsuario } from '../lib/mensagens-usuario';
 import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
+import { avaliarMidiaLocal, verificarMidia, type ContextoMidia } from '../lib/filtro-midia';
 import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
 import Novidades from '../components/Novidades';
@@ -599,6 +602,35 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // F5/reabrir: relê o perfil gravado e reconcilia visibilidade.
+  // Sem registro, avisa pendente (não branco silencioso); erro/timeout
+  // mantém o último estado conhecido, sem desmarcar nem recarregar.
+  const releuPerfilGravado = useRef(false);
+  useEffect(() => {
+    if (!hidratado || releuPerfilGravado.current) return;
+    releuPerfilGravado.current = true;
+    if (!lerSessaoBanco()) return;
+    buscarPerfilBanco()
+      .then((r) => {
+        if (r.perfil) {
+          setPerfil((atual) => {
+            const novo = {
+              ...atual,
+              visivelNaRede: reconciliarVisivelNaRede(atual.visivelNaRede, r.perfil!.visivelNaRede),
+            };
+            gravarJson(CHAVES.perfil, novo);
+            return novo;
+          });
+        } else if (r.sessao && perfilExiste) {
+          setAvisoErro('Seu cadastro ainda está pendente de confirmação. Abra o cadastro e toque em salvar para concluir.');
+        } else if (r.erro) {
+          setAvisoErro('Não foi possível conferir agora. Sua escolha anterior foi mantida.');
+        }
+      })
+      .catch(() => setAvisoErro('Não foi possível conferir agora. Sua escolha anterior foi mantida.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidratado]);
+
   // ---------- valores derivados (v3) ----------
   // Convite por link: o token autocontido da URL vale em qualquer aparelho
   // (a lista local só serve para os links antigos, cv_ + aleatório).
@@ -733,13 +765,14 @@ function App() {
   // com o local, sem duplicar. É isto que faz post de outro aparelho
   // aparecer aqui. Sem banco/sem posts remotos, nada muda.
   useEffect(() => {
+    if (!hidratado) return;
     void buscarPostsBanco()
       .then((remotos) => {
         if (!remotos.length) return;
         setPosts((locais) => mesclarPostsBanco(locais, remotos));
       })
       .catch(() => undefined);
-  }, []);
+  }, [hidratado, tela, adminAutenticado]);
 
   // Persistir DIZ se gravou: quota cheia vira aviso na tela, nunca
   // comemoração de salvamento que some no recarregar.
@@ -873,7 +906,22 @@ function App() {
       }
       const anterior = perfilExiste ? perfil : null;
       const validacaoEmpresa = validacaoAoSalvarPerfil(anterior, p);
-      const novo: Perfil = { ...p, validacaoEmpresa };
+      // Foto nova de perfil/saúde passa pelo filtro antes de ir ao ar:
+      // retida, a foto antiga continua e o Admin decide.
+      const fotoNova = p.foto && p.foto !== anterior?.foto ? p.foto : null;
+      const avaliacaoFoto = fotoNova
+        ? avaliarMidiaLocal({ tipo: 'foto', contexto: p.tipoConta === 'empresarial' ? 'saude' : 'perfil', descricao: p.bio, texto: p.nome })
+        : null;
+      const novo: Perfil = {
+        ...p,
+        validacaoEmpresa,
+        foto: avaliacaoFoto ? anterior?.foto : p.foto,
+        fotoModeracao: fotoNova && avaliacaoFoto && avaliacaoFoto.decisao !== 'bloquear'
+          ? { foto: fotoNova, status: 'retido' as const, motivo: avaliacaoFoto.motivo, criadoEm: Date.now() }
+          : p.fotoModeracao,
+      };
+      if (avaliacaoFoto?.decisao === 'bloquear') setAvisoErro(avaliacaoFoto.mensagem);
+      else if (fotoNova) setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
       const entrouNaFila =
         validacaoEmpresa?.status === 'pendente' &&
         (!anterior || statusValidacaoEmpresa(anterior) !== 'pendente' || anterior.tipoConta !== 'empresarial');
@@ -892,7 +940,28 @@ function App() {
       // Envia o cadastro para a fila de validação quando já há conta no
       // banco neste aparelho (sem conta ParaLelo, fica só local e a
       // tela de aguardando orienta a criar/entrar no ParaLelo).
-      void sincronizarPerfilBanco(novo).catch(() => undefined);
+      // Salvo só após escrita + leitura de volta confirmadas. Falha/
+      // timeout avisa que não salvou e mantém a tentativa local.
+      void sincronizarPerfilBancoConfirmado(novo)
+        .then((r) => { if (!r.ok) setAvisoErro(r.mensagem); })
+        .catch(() => setAvisoErro('Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.'));
+      if (fotoNova && avaliacaoFoto && avaliacaoFoto.decisao !== 'bloquear') {
+        void verificarMidia({ tipo: 'foto', contexto: novo.tipoConta === 'empresarial' ? 'saude' : 'perfil', descricao: novo.bio, texto: novo.nome, midia: fotoNova })
+          .then((r) => {
+            if (r.decisao === 'liberar') {
+              setPerfil((atual) => {
+                const liberado = { ...atual, foto: fotoNova, fotoModeracao: undefined };
+                gravarJson(CHAVES.perfil, liberado);
+                void sincronizarPerfilBancoConfirmado(liberado).catch(() => undefined);
+                return liberado;
+              });
+            } else if (r.decisao === 'bloquear') {
+              setPerfil((atual) => ({ ...atual, fotoModeracao: undefined }));
+              setAvisoErro(r.mensagem);
+            }
+          })
+          .catch(() => undefined);
+      }
       // Aceite do convite também no fluxo social (Google/Facebook):
       // antes só o cadastro usuário+senha registrava, e quem entrava
       // pelo Gmail não contabilizava no passaporte de quem convidou.
@@ -905,9 +974,11 @@ function App() {
           .then((ok) => {
             if (ok) {
               try { window.sessionStorage.removeItem('paralelo-convite-pendente'); } catch { /* ok */ }
+            } else {
+              setAvisoErro('Seu aceite ainda não foi confirmado. Reabra o link do convite para concluir.');
             }
           })
-          .catch(() => undefined);
+          .catch(() => setAvisoErro('Seu aceite ainda não foi confirmado. Reabra o link do convite para concluir.'));
       }
       // Editar perfil JÁ DENTRO do app não joga para o login: continua
       // dentro. Só cadastro novo (fora do app) vai para o login.
@@ -1103,15 +1174,52 @@ function App() {
     [alertasAdmin, persistir],
   );
 
+  // Filtro de foto/vídeo: retido não vai ao ar nem espelha; provedor
+  // liberando depois publica; bloqueando remove e registra.
+  const registrarMidia = useCallback((contexto: ContextoMidia, motivo: string) => {
+    setAlertasAdmin((atuais) => {
+      const novos = criarAlertaAdmin(atuais, 'midia', `Foto/vídeo em verificação (${contexto}): ${motivo}. Autor: ${perfil.nome}.`);
+      gravarJson(CHAVES.alertasAdmin, novos);
+      return novos;
+    });
+  }, [perfil.nome]);
+
   const criarPostAcao = useCallback(
     (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string }): string | null => {
       try {
-        const novos = criarPost(posts, { ...input, autor: perfil.nome });
+        const temMidia = Boolean(input.foto || input.video);
+        const avaliacao = temMidia
+          ? avaliarMidiaLocal({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto })
+          : null;
+        if (avaliacao?.decisao === 'bloquear') { registrarMidia('post', avaliacao.motivo); return avaliacao.mensagem; }
+        const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
+        const novos = criarPost(posts, { ...input, autor: perfil.nome, moderacao });
         if (!persistir(CHAVES.posts, novos)) {
           return 'Não consegui guardar o post neste aparelho (armazenamento cheio). Ele NÃO foi publicado — apague fotos/vídeos antigos e tente de novo.';
         }
         setPosts(novos);
         const post = novos[0];
+        if (moderacao) {
+          registrarMidia(input.comunidade ? 'comunidade' : 'post', moderacao.motivo);
+          setAvisoErro('Foto/vídeo enviado para verificação. Ele só aparece depois da aprovação.');
+          void verificarMidia({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto || input.video })
+            .then((r) => {
+              if (r.decisao === 'liberar') {
+                setPosts((atuais) => {
+                  const liberados = atuais.map((x) => x.id === post.id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x);
+                  gravarJson(CHAVES.posts, liberados);
+                  return liberados;
+                });
+                void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
+              } else if (r.decisao === 'bloquear') {
+                setPosts((atuais) => { const f = atuais.filter((x) => x.id !== post.id); gravarJson(CHAVES.posts, f); return f; });
+                setAvisoErro(r.mensagem);
+              }
+            })
+            .catch(() => undefined);
+          alertarPerseguicao(post.texto);
+          return null;
+        }
         void publicarPostBanco(post, perfil).then((gravado) => {
           if (gravado) {
             // Liga a cópia local ao registro do ParaLelo: ao reabrir não
@@ -1131,17 +1239,30 @@ function App() {
         return e instanceof Error ? e.message : 'Não consegui publicar.';
       }
     },
-    [posts, perfil.nome, persistir, espelhar, alertarPerseguicao],
+    [posts, perfil, persistir, espelhar, alertarPerseguicao, registrarMidia],
   );
 
   const criarMomentoAcao = useCallback(
     (input: { texto?: string; foto?: string; fotoDescricao?: string }): string | null => {
       try {
-        const novos = criarMomento(momentos, input);
+        const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto }) : null;
+        if (avaliacao?.decisao === 'bloquear') { registrarMidia('momento', avaliacao.motivo); return avaliacao.mensagem; }
+        const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
+        const novos = criarMomento(momentos, { ...input, moderacao });
         if (!persistir(CHAVES.momentos, novos)) {
           return 'Não consegui guardar o momento neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
         }
         setMomentos(novos);
+        if (moderacao) {
+          registrarMidia('momento', moderacao.motivo);
+          setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
+          void verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
+            .then((r) => {
+              if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.momentos, f); return f; });
+              else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
+            }).catch(() => undefined);
+          return null;
+        }
         void publicarMomentoBanco(novos[0], perfil).then((gravou) => { if (!gravou) espelhar('momentos', payloadMomento(novos[0], null)); }).catch(() => undefined);
         return null;
       } catch (e) {
@@ -1155,14 +1276,19 @@ function App() {
   const publicarParaVivoAcao = useCallback(
     (video: string, duracaoSegundos: number): string | null => {
       try {
-        const novos = publicarParaVivo(momentos, { video, duracaoSegundos });
+        const moderacao = { status: 'retido' as const, motivo: 'sem-provedor-moderacao', criadoEm: Date.now() };
+        const novos = publicarParaVivo(momentos, { video, duracaoSegundos, moderacao });
         if (!persistir(CHAVES.momentos, novos)) {
           return 'Não consegui guardar o vídeo neste aparelho (armazenamento cheio). Ele NÃO foi publicado.';
         }
         setMomentos(novos);
-        void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
-          if (!gravou) setAvisoErro('Vídeo guardado só neste aparelho — não foi confirmado o momento.');
-        }).catch(() => undefined);
+        registrarMidia('momento', moderacao.motivo);
+        setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
+        void verificarMidia({ tipo: 'video', contexto: 'momento', midia: video })
+          .then((r) => {
+            if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.momentos, f); return f; });
+            else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
+          }).catch(() => undefined);
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui guardar o vídeo.';
@@ -1300,9 +1426,26 @@ function App() {
     [grupos, aplicarGrupos],
   );
   const publicarGrupoAcao = useCallback(
-    (grupoId: string, input: Parameters<typeof publicarNoGrupo>[2]) =>
-      aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, input)),
-    [grupos, aplicarGrupos],
+    (grupoId: string, input: Parameters<typeof publicarNoGrupo>[2]) => {
+      if (input.tipo === 'video' && input.url) {
+        const avaliacao = avaliarMidiaLocal({ tipo: 'video', contexto: 'canal', descricao: input.descricao, texto: `${input.titulo || ''} ${input.texto || ''}` });
+        if (avaliacao.decisao === 'bloquear') { registrarMidia('canal', avaliacao.motivo); setAvisoErro(avaliacao.mensagem); return avaliacao.mensagem; }
+        const moderacao = { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() };
+        const erro = aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, { ...input, moderacao }));
+        if (!erro) {
+          registrarMidia('canal', moderacao.motivo);
+          setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
+          void verificarMidia({ tipo: 'video', contexto: 'canal', descricao: input.descricao, texto: input.titulo, midia: input.url })
+            .then((r) => {
+              if (r.decisao === 'liberar') setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: g.publicacoes.map((pub) => pub.moderacao?.criadoEm === moderacao.criadoEm ? { ...pub, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : pub) } : g); gravarJson(CHAVES.grupos, f); return f; });
+              else if (r.decisao === 'bloquear') setAvisoErro(r.mensagem);
+            }).catch(() => undefined);
+        }
+        return erro;
+      }
+      return aplicarGrupos(() => publicarNoGrupo(grupos, grupoId, input));
+    },
+    [grupos, aplicarGrupos, registrarMidia],
   );
   const iniciarLiveAcao = useCallback(
     (grupoId: string, input: Parameters<typeof iniciarLiveCanal>[2]) =>
@@ -1342,9 +1485,22 @@ function App() {
   const criarTopicoAcao = useCallback(
     (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string }): string | null => {
       try {
-        const novos = criarTopico(topicos, input);
+        const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: `${input.titulo} ${input.texto}` }) : null;
+        if (avaliacao?.decisao === 'bloquear') { registrarMidia('comunidade', avaliacao.motivo); return avaliacao.mensagem; }
+        const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
+        const novos = criarTopico(topicos, { ...input, moderacao });
         setTopicos(novos);
         persistir(CHAVES.topicos, novos);
+        if (moderacao) {
+          registrarMidia('comunidade', moderacao.motivo);
+          setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
+          void verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
+            .then((r) => {
+              if (r.decisao === 'liberar') setTopicos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); gravarJson(CHAVES.topicos, f); return f; });
+              else if (r.decisao === 'bloquear') { setTopicos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); gravarJson(CHAVES.topicos, f); return f; }); setAvisoErro(r.mensagem); }
+            }).catch(() => undefined);
+          return null;
+        }
         espelhar('forum_topics', payloadTopico(novos[0], null));
         return null;
       } catch (e) {
@@ -2219,7 +2375,11 @@ function App() {
         setPerfil(novo);
         persistir(CHAVES.perfil, novo);
         registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${novo.nome}`);
-        void sincronizarPerfilBanco(novo).catch(() => undefined);
+        // Salvo só após escrita + leitura de volta confirmadas. Falha/
+      // timeout avisa que não salvou e mantém a tentativa local.
+      void sincronizarPerfilBancoConfirmado(novo)
+        .then((r) => { if (!r.ok) setAvisoErro(r.mensagem); })
+          .catch(() => setAvisoErro('Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.'));
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui registrar a decisão.';
@@ -2658,14 +2818,45 @@ function App() {
     [acessos, posts, amigos, familiares, memberships, denuncias],
   );
 
+
+  const moderarMidiaAcao = useCallback(
+    (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => {
+      const agora = Date.now();
+      const registro = decisao === 'aprovar' ? 'aprovou foto/vídeo retido' : 'rejeitou foto/vídeo retido (reincidência registrada)';
+      registrarAcessoAcao(adminEmail || 'admin', `${registro}: ${tipo} ${id}`);
+      if (decisao === 'rejeitar') registrarMidia(tipo === 'perfil' ? 'perfil' : tipo === 'grupo' ? 'canal' : tipo === 'topico' ? 'comunidade' : tipo, 'rejeitado-admin');
+      if (tipo === 'post') {
+        if (decisao === 'aprovar') {
+          const post = posts.find((x) => x.id === id);
+          setPosts((atuais) => { const f = atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x); gravarJson(CHAVES.posts, f); return f; });
+          if (post) void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
+        } else setPosts((atuais) => { const f = atuais.filter((x) => x.id !== id); gravarJson(CHAVES.posts, f); return f; });
+      } else if (tipo === 'momento') {
+        setMomentos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); gravarJson(CHAVES.momentos, f); return f; });
+      } else if (tipo === 'topico') {
+        setTopicos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); gravarJson(CHAVES.topicos, f); return f; });
+      } else if (tipo === 'grupo') {
+        setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: decisao === 'aprovar' ? g.publicacoes.map((pub) => pub.id === id ? { ...pub, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: pub.moderacao?.criadoEm || agora, decididoEm: agora } } : pub) : g.publicacoes.filter((pub) => pub.id !== id) } : g); gravarJson(CHAVES.grupos, f); return f; });
+      } else if (tipo === 'perfil') {
+        setPerfil((atual) => {
+          const novo = decisao === 'aprovar' && atual.fotoModeracao ? { ...atual, foto: atual.fotoModeracao.foto, fotoModeracao: undefined } : { ...atual, fotoModeracao: undefined };
+          gravarJson(CHAVES.perfil, novo);
+          void sincronizarPerfilBancoConfirmado(novo).catch(() => undefined);
+          return novo;
+        });
+      }
+    },
+    [posts, perfil, adminEmail, registrarMidia],
+  );
+
   const conteudoAba = useMemo(() => {
     switch (aba) {
       case 'inicio':
         return (
           <Inicio
             perfil={perfil}
-            posts={posts}
-            momentos={momentos}
+            posts={posts.filter((x) => x.moderacao?.status !== 'retido')}
+            momentos={momentos.filter((x) => x.moderacao?.status !== 'retido')}
             config={config}
             onCriarPost={criarPostAcao}
             onCriarMomento={criarMomentoAcao}
@@ -2689,7 +2880,7 @@ function App() {
       case 'explorar':
         return (
           <Explorar
-            posts={posts}
+            posts={posts.filter((x) => x.moderacao?.status !== 'retido')}
             memberships={memberships}
             config={config}
             onAlternarMembership={alternarMembershipAcao}
@@ -2702,7 +2893,7 @@ function App() {
         return (
           <Grupos
             tipo={aba === 'canais' ? 'canal' : 'comunidade'}
-            grupos={grupos}
+            grupos={grupos.map((g) => ({ ...g, publicacoes: g.publicacoes.filter((pub) => pub.moderacao?.status !== 'retido') }))}
             dono={perfil.nome}
             config={config}
             onCriar={criarGrupoAcao}
@@ -2721,7 +2912,7 @@ function App() {
           />
         );
       case 'foruns':
-        return <Foruns topicos={topicos} config={config} onCriarTopico={criarTopicoAcao} onResponder={responderAcao} onExcluirTopico={excluirTopicoAcao} onDenunciar={denunciarAcao} />;
+        return <Foruns topicos={topicos.filter((x) => x.moderacao?.status !== 'retido')} onMidiaRetida={(motivo: string) => registrarMidia('mural', motivo)} config={config} onCriarTopico={criarTopicoAcao} onResponder={responderAcao} onExcluirTopico={excluirTopicoAcao} onDenunciar={denunciarAcao} />;
       case 'redes':
         return (
           <Redes
@@ -2826,7 +3017,7 @@ function App() {
       case 'servicos':
         return <Servicos links={servicos} config={config} onAdicionar={adicionarServicoAcao} onRemover={removerServico} />;
       case 'salvos':
-        return <Salvos posts={posts} perfil={perfil} config={config} verificado={verificado} onReagir={reagir} onComentar={comentar} onSalvar={salvar} onExcluir={excluir} onDenunciar={denunciarAcao} />;
+        return <Salvos posts={posts.filter((x) => x.moderacao?.status !== 'retido')} perfil={perfil} config={config} verificado={verificado} onReagir={reagir} onComentar={comentar} onSalvar={salvar} onExcluir={excluir} onDenunciar={denunciarAcao} />;
       case 'perfil':
         return (
           <PerfilAba
@@ -2865,6 +3056,11 @@ function App() {
             acessos={acessos}
             bloqueados={bloqueados}
             posts={posts}
+            momentos={momentos}
+            topicos={topicos}
+            grupos={grupos}
+            perfilFotoModeracao={perfil.fotoModeracao}
+            onModerarMidia={moderarMidiaAcao}
             amigos={amigos}
             familiares={familiares}
             convites={convites}

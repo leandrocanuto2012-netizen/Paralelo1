@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, AlvoDenuncia, MotivoDenuncia, Topico } from '../lib/types';
 import { COMUNIDADES, tempoRelativo } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
+import { verificarMidia } from '../lib/filtro-midia';
 import IconeRede from './IconeRede';
 import Denunciar from './Denunciar';
 import {
@@ -16,6 +17,7 @@ interface Props {
   onResponder: (topicoId: string, texto: string) => string | null;
   onExcluirTopico: (topicoId: string) => void;
   onDenunciar?: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
+  onMidiaRetida?: (motivo: string) => void;
 }
 
 
@@ -97,7 +99,7 @@ function BuscaForuns({ config }: { config: Acessibilidade }) {
   );
 }
 
-function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunciar?: Props['onDenunciar'] }) {
+function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibilidade; onDenunciar?: Props['onDenunciar']; onMidiaRetida?: Props['onMidiaRetida'] }) {
   const [publicacoes, setPublicacoes] = useState<PublicacaoMural[]>([]);
   const [estado, setEstado] = useState<'carregando' | 'sem-sessao' | 'vazio' | 'erro' | 'ok'>('carregando');
   const [msg, setMsg] = useState<string | null>(null);
@@ -132,7 +134,16 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
   const publicar = async () => {
     setPublicando(true);
     try {
-      const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
+      if (foto) {
+      const filtro = await verificarMidia({ tipo: 'foto', contexto: 'mural', descricao: fotoDescricao, texto, midia: foto }).catch(() => null);
+      if (!filtro || filtro.decisao !== 'liberar') {
+        onMidiaRetida?.(filtro?.motivo || 'erro-filtro-retem');
+        setMsg(filtro?.mensagem || 'Foto enviada para verificação. Ela só aparece depois da aprovação.');
+        setPublicando(false);
+        return;
+      }
+    }
+    const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
       setMsg(r.mensagem); setEstado(r.ok ? 'ok' : 'erro');
       if (r.ok) {
         setTitulo(''); setTexto(''); setFoto(undefined); setFotoDescricao('');
@@ -238,7 +249,7 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
   );
 }
 
-export default function Foruns({ topicos, config, onCriarTopico, onResponder, onExcluirTopico, onDenunciar }: Props) {
+export default function Foruns({ topicos, config, onCriarTopico, onResponder, onExcluirTopico, onDenunciar, onMidiaRetida }: Props) {
   const [titulo, setTitulo] = useState('');
   const [texto, setTexto] = useState('');
   const [comunidade, setComunidade] = useState('');
@@ -293,7 +304,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
   return (
     <div>
       <BuscaForuns config={config} />
-      <MuralForuns config={config} onDenunciar={onDenunciar} />
+      <MuralForuns config={config} onDenunciar={onDenunciar} onMidiaRetida={onMidiaRetida} />
       <div className="card">
         <h2>Fóruns</h2>
         <p className="card-sub">Converse por tópicos, com audiodescrição em tudo.</p>

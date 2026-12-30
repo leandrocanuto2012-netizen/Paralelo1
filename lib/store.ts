@@ -301,7 +301,7 @@ export function validarVideo(videoDataUrl: string | undefined): string | null {
 }
 export function criarPost(
   posts: Post[],
-  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; video?: string },
+  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; video?: string; moderacao?: Post['moderacao'] },
 ): Post[] {
   const erro = validarPost(input);
   if (erro) throw new Error(erro);
@@ -318,6 +318,7 @@ export function criarPost(
     foto: input.foto,
     video: input.video,
     fotoDescricao: input.fotoDescricao?.trim(),
+    moderacao: input.moderacao,
     criadoEm: Date.now(),
     reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
     minhaReacao: null,
@@ -389,7 +390,7 @@ export function mesclarPostsBanco(locais: Post[], remotos: Post[]): Post[] {
 
 export function criarMomento(
   momentos: Momento[],
-  input: { texto?: string; foto?: string; fotoDescricao?: string },
+  input: { texto?: string; foto?: string; fotoDescricao?: string; video?: string; moderacao?: Momento['moderacao'] },
 ): Momento[] {
   if (!input.texto?.trim() && !input.foto) throw new Error('Escreva algo ou escolha uma foto.');
   const erroFotoMomento = validarFoto(input.foto);
@@ -402,6 +403,7 @@ export function criarMomento(
     texto: input.texto?.trim(),
     foto: input.foto,
     fotoDescricao: input.fotoDescricao?.trim(),
+    moderacao: input.moderacao,
     criadoEm: Date.now(),
   };
   return [momento, ...momentos];
@@ -414,7 +416,7 @@ export function momentosAtivos(momentos: Momento[], agora = Date.now()): Momento
 
 export function criarTopico(
   topicos: Topico[],
-  input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string },
+  input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string; moderacao?: Topico['moderacao'] },
 ): Topico[] {
   const erro = validarTopico(input);
   if (erro) throw new Error(erro);
@@ -429,6 +431,7 @@ export function criarTopico(
     audiodescricao: input.audiodescricao?.trim() || undefined,
     foto: input.foto,
     fotoDescricao: input.fotoDescricao?.trim(),
+    moderacao: input.moderacao,
     criadoEm: Date.now(),
     respostas: [],
   };
@@ -738,6 +741,7 @@ export function publicarNoGrupo(
     titulo?: string;
     descricao?: string;
     url?: string;
+    moderacao?: PublicacaoGrupo['moderacao'];
   },
 ): GrupoParaLelo[] {
   const grupo = acharGrupo(grupos, grupoId);
@@ -770,6 +774,7 @@ export function publicarNoGrupo(
     descricao: input.descricao?.trim() || undefined,
     url: input.url?.trim() || undefined,
     texto: (input.texto || input.titulo || '').trim(),
+    moderacao: input.moderacao,
     autor: autor.nome,
     criadoEm: Date.now(),
   };

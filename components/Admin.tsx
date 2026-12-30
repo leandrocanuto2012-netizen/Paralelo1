@@ -47,6 +47,11 @@ interface Props {
   acessos: RegistroAcesso[];
   bloqueados: UsuarioBloqueado[];
   posts: Post[];
+  momentos?: import('../lib/types').Momento[];
+  topicos?: import('../lib/types').Topico[];
+  grupos?: import('../lib/types').GrupoParaLelo[];
+  perfilFotoModeracao?: { foto: string; status: 'retido'; motivo: string; criadoEm: number };
+  onModerarMidia?: (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => void;
   amigos: Amigo[];
   familiares: Familiar[];
   convites: ConviteAmizade[];
@@ -134,15 +139,22 @@ export default function Admin(props: Props) {
   const [convitesRede, setConvitesRede] = useState<ConviteAdminResumo[]>([]);
   const [buscaUsuarioRede, setBuscaUsuarioRede] = useState('');
   const [erroUsuariosRede, setErroUsuariosRede] = useState<string | null>(null);
+  const [usuarioSelecionado, setUsuarioSelecionado] = useState<string | null>(null);
 
   const carregarUsuariosRede = async () => {
     const [u, c] = await Promise.all([
       listarUsuariosAdminBanco().catch(() => ({ estado: 'erro' as const, usuarios: [], mensagem: 'Sem conexão agora.' })),
       listarConvitesAdminBanco().catch(() => ({ estado: 'erro' as const, convites: [], mensagem: 'Sem conexão agora.' })),
     ]);
-    setUsuariosRede(u.usuarios);
-    setConvitesRede(c.convites);
-    setErroUsuariosRede(u.mensagem || c.mensagem || null);
+    // Erro/timeout/sem perfil NUNCA zera contador nem lista: mantém
+    // o último valor real e avisa que não carregou.
+    if (u.estado === 'ok') setUsuariosRede(u.usuarios);
+    if (c.estado === 'ok') setConvitesRede(c.convites);
+    setErroUsuariosRede(
+      u.estado !== 'ok' || c.estado !== 'ok'
+        ? 'Não carregou agora. Mostrando o último estado conhecido, sem zerar nada.'
+        : u.mensagem || c.mensagem || null,
+    );
   };
 
   useEffect(() => {
@@ -414,7 +426,34 @@ export default function Admin(props: Props) {
         </div>
       )}
 
+      
       <div className="card">
+        <h2>Moderação de fotos e vídeos</h2>
+        <p className="card-sub">Foto/vídeo retido não está no ar. Aprove só o que pode publicar; rejeitar remove e registra reincidência. Dúvida clínica fica aqui para decisão humana.</p>
+        {(() => {
+          const itens: { tipo: 'post'|'momento'|'topico'|'grupo'|'perfil'; id: string; grupoId?: string; titulo: string; foto?: string; video?: string; motivo: string }[] = [];
+          posts.filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'post', id: x.id, titulo: `Post de ${x.autor || 'usuário'}: ${x.fotoDescricao || x.texto}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
+          (props.momentos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'momento', id: x.id, titulo: `Momento: ${x.fotoDescricao || x.texto || 'vídeo'}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
+          (props.topicos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'topico', id: x.id, titulo: `Fórum/comunidade: ${x.titulo}`, foto: x.foto, motivo: x.moderacao!.motivo }));
+          (props.grupos || []).forEach((g) => g.publicacoes.filter((pub) => pub.moderacao?.status === 'retido').forEach((pub) => itens.push({ tipo: 'grupo', id: pub.id, grupoId: g.id, titulo: `Canal/comunidade ${g.nome}: ${pub.titulo || pub.texto}`, video: pub.url, motivo: pub.moderacao!.motivo })));
+          if (props.perfilFotoModeracao) itens.push({ tipo: 'perfil', id: 'perfil', titulo: 'Foto de perfil/profissional', foto: props.perfilFotoModeracao.foto, motivo: props.perfilFotoModeracao.motivo });
+          if (!itens.length) return <p style={{ color: 'var(--muted)' }}>Nenhuma foto/vídeo aguardando moderação.</p>;
+          return itens.map((item) => (
+            <div key={`${item.tipo}-${item.id}`} className="lista-item">
+              <div className="lista-item-titulo">{item.titulo}</div>
+              <div className="lista-item-sub">Motivo da retenção: {item.motivo}</div>
+              {item.foto && <img src={item.foto} alt="Foto retida para moderação" style={{ maxWidth: 240, borderRadius: 12 }} />}
+              {item.video && <video src={item.video} controls playsInline style={{ maxWidth: 320, borderRadius: 12 }} aria-label="Vídeo retido para moderação" />}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                <button type="button" className="btn pequeno" onClick={() => props.onModerarMidia?.(item.tipo, item.id, 'aprovar', item.grupoId)}>Aprovar e publicar</button>
+                <button type="button" className="btn perigo pequeno" onClick={() => props.onModerarMidia?.(item.tipo, item.id, 'rejeitar', item.grupoId)}>Rejeitar e remover</button>
+              </div>
+            </div>
+          ));
+        })()}
+      </div>
+
+<div className="card">
         <h2>Alertas ({alertas.length})</h2>
         {naoLidos > 0 && (
           <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={props.onMarcarAlertasLidos}>
@@ -437,10 +476,10 @@ export default function Admin(props: Props) {
 
 
       <div className="card">
-        <h2>Usuários da rede ({usuariosRede.length})</h2>
+        <h2>Logins e usuários da rede ({usuariosRede.length || (erroUsuariosRede ? 'não carregou' : 0)})</h2>
         <p className="card-sub">
-          Todos os perfis gravados no ParaLelo, inclusive invisíveis e legados — só o Admin vê esta lista,
-          sem contato privado. Busca pública continua só para quem marcou "Ficar visível na rede".
+          Login, perfil, visibilidade, aceite e postagens separados — inclusive invisíveis, legados e
+          login sem perfil completo. Só o Admin vê esta lista. Busca pública continua só para quem marcou "Ficar visível na rede".
           Administrador canônico: somente {EMAIL_ADMIN_CANONICO} (public.admins); outra conta não abre Admin.
         </p>
         <div className="campo">
@@ -468,11 +507,25 @@ export default function Admin(props: Props) {
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">{u.nome}{u.usuario ? ` · ${u.usuario}` : ''}</div>
               <div className="lista-item-sub">
-                {u.tipoConta}
+                {u.loginExiste ? 'login existe' : 'login não listado'} · {u.perfilExiste ? 'perfil na rede' : 'perfil incompleto'}
+                {' · '}{u.tipoConta}
                 {u.tipoConta === 'empresarial' && u.statusEmpresa ? ` · validação: ${u.statusEmpresa}` : ''}
                 {' · '}{ROTULO_SELO_VISIBILIDADE[seloVisibilidade(u.visivelNaRede)]}
-                {' · '}{u.temAceiteConvite ? 'aceite de convite registrado' : 'sem aceite de convite registrado'}
+                {' · '}{u.temAceiteConvite ? 'aceite registrado' : 'sem aceite registrado'}
+                {' · '}{u.postagensBanco} postagem(ns) gravada(s) · {u.amigosBanco || 0} amigo(s) · {u.comunidadesBanco || 0} comunidade(s)
+                {u.emailMascarado ? ` · ${u.emailMascarado}` : ''}
+                {u.ultimoLoginEm ? ` · último login ${new Date(u.ultimoLoginEm).toLocaleString('pt-BR')}` : ''}
               </div>
+              <button type="button" className="btn secundario pequeno" onClick={() => setUsuarioSelecionado(usuarioSelecionado === u.id ? null : u.id)}>
+                {usuarioSelecionado === u.id ? 'Fechar detalhe' : 'Carregar detalhe'}
+              </button>
+              {usuarioSelecionado === u.id && (
+                <div className="aviso" role="status" style={{ marginTop: 8 }}>
+                  {u.perfilExiste
+                    ? `Registro real carregado: ${u.nome}, ${seloVisibilidade(u.visivelNaRede)}, ${u.postagensBanco} postagem(ns) gravada(s) · {u.amigosBanco || 0} amigo(s) · {u.comunidadesBanco || 0} comunidade(s), aceite ${u.temAceiteConvite ? 'registrado' : 'não registrado'}. Nada foi zerado.`
+                    : 'Login existe, perfil incompleto. Ação: peça para a pessoa reabrir o link de convite, completar o cadastro e marcar Ficar visível na rede. Nada foi apagado nem zerado.'}
+                </div>
+              )}
             </div>
             <span className="chip">{seloVisibilidade(u.visivelNaRede) === 'visivel' ? 'Visível' : seloVisibilidade(u.visivelNaRede) === 'invisivel' ? 'Invisível' : 'Legado'}</span>
           </div>

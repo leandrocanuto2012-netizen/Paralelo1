@@ -37,7 +37,7 @@ export const MENSAGEM_SEM_CAMERA =
 // (com o vídeo e a duração) e aparece na seção Momentos do Início.
 export function publicarParaVivo(
   momentos: Momento[],
-  input: { video: string; duracaoSegundos: number; texto?: string },
+  input: { video: string; duracaoSegundos: number; texto?: string; moderacao?: Momento['moderacao'] },
 ): Momento[] {
   if (!podePublicarParaVivo(input.duracaoSegundos)) {
     throw new Error('O vídeo do ParaVivo precisa ter de 1 a 30 segundos.');
@@ -49,6 +49,7 @@ export function publicarParaVivo(
     texto: input.texto?.trim() || undefined,
     video: input.video,
     duracao: Math.round(input.duracaoSegundos),
+    moderacao: input.moderacao,
     criadoEm: Date.now(),
   };
   return [momento, ...momentos];
