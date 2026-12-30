@@ -10,12 +10,15 @@ import { useState } from 'react';
 import type { Acessibilidade, RegistroSaude } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
+import BuscaAreas from './BuscaAreas';
+import type { PessoaBuscaAmigo } from '../lib/banco';
 
 interface Props {
   itens: RegistroSaude[];
   config: Acessibilidade;
   onAdicionar: (input: { titulo: string; detalhe: string; contato?: string }) => string | null;
   onRemover: (id: string) => void;
+  onConversarDirect?: (pessoa: PessoaBuscaAmigo) => void;
 }
 
 interface ConfigArea {
@@ -234,7 +237,31 @@ function TelaSaude({ area, itens, config, onAdicionar, onRemover }: Props & { ar
 }
 
 export function Farmacias(props: Props) {
-  return <TelaSaude area="farmacias" {...props} />;
+  return (
+    <div>
+      <BuscaAreas area="farmacias" config={props.config} onConversarDirect={props.onConversarDirect} />
+      {props.itens.length > 0 && (
+        <div className="card">
+          <h3 style={{ margin: '8px 0 6px' }}>Farmácias que você guardou ({props.itens.length})</h3>
+          {props.itens.map((item) => (
+            <div key={item.id} className="lista-item">
+              <div className="lista-item-corpo">
+                <div className="lista-item-titulo">{item.titulo}</div>
+                <div className="lista-item-sub">{item.detalhe}{item.contato ? ` · ${item.contato}` : ''}</div>
+              </div>
+              <button type="button" className="btn perigo pequeno" onClick={() => props.onRemover(item.id)}>
+                Remover
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Clinicas(props: { config: Acessibilidade; onConversarDirect?: (pessoa: PessoaBuscaAmigo) => void }) {
+  return <BuscaAreas area="clinicas" config={props.config} onConversarDirect={props.onConversarDirect} />;
 }
 
 export function Terapias(props: Props) {

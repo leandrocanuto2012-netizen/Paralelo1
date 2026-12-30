@@ -42,6 +42,7 @@ const ABAS_POR_PALAVRA: { palavras: string[]; aba: AbaId }[] = [
   { palavras: ['familia', 'familiares'], aba: 'familia' },
   { palavras: ['medicos', 'medico', 'profissionais', 'profissional', 'doutor', 'doutora'], aba: 'medicos' },
   { palavras: ['farmacias', 'farmacia'], aba: 'farmacias' },
+  { palavras: ['clinicas', 'clinica', 'consultorio'], aba: 'clinicas' },
   { palavras: ['terapias', 'terapia', 'fisioterapia', 'fisioterapeuta'], aba: 'terapias' },
   { palavras: ['receituario', 'receita', 'receitas', 'meus remedios'], aba: 'receituario' },
   { palavras: ['dicas personalizadas', 'dicas', 'dica'], aba: 'dicas' },

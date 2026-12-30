@@ -6,6 +6,8 @@ import type { Acessibilidade, Mentor, OrientacaoMentor } from '../lib/types';
 import { tempoRelativo } from '../lib/types';
 import { descrever, falar } from '../lib/voz';
 import { useAnuncioTela } from './useAnuncio';
+import BuscaAreas from './BuscaAreas';
+import type { PessoaBuscaAmigo } from '../lib/banco';
 
 interface Props {
   mentor: Mentor | null;
@@ -15,30 +17,17 @@ interface Props {
   onRemoverMentor: () => void;
   onAdicionarOrientacao: (texto: string) => string | null;
   onRemoverOrientacao: (id: string) => void;
+  onConversarDirect?: (pessoa: PessoaBuscaAmigo) => void;
 }
 
 export const TEXTO_DESCRICAO_MENTOR =
-  'Tela Mentor. Aqui fica a pessoa que te orienta no ParaLelo. Se ainda não tem mentor, cadastre com nome e área. Com o mentor cadastrado, você pode guardar as orientações e mensagens dele e ouvir cada uma.';
+  'Tela Mentor. Aqui você procura mentor realmente cadastrado no banco do ParaLelo, que se declarou mentor. Nada de cadastrar mentor digitando nome. Com o mentor escolhido, você pode guardar as orientações e mensagens dele e ouvir cada uma.';
 
-export default function MentorAba({ mentor, orientacoes, config, onDefinirMentor, onRemoverMentor, onAdicionarOrientacao, onRemoverOrientacao }: Props) {
-  const [nome, setNome] = useState('');
-  const [area, setArea] = useState('');
+export default function MentorAba({ mentor, orientacoes, config, onDefinirMentor, onRemoverMentor, onAdicionarOrientacao, onRemoverOrientacao, onConversarDirect }: Props) {
   const [orientacao, setOrientacao] = useState('');
   const [erro, setErro] = useState<string | null>(null);
 
   useAnuncioTela(TEXTO_DESCRICAO_MENTOR, config);
-
-  const definir = () => {
-    const msg = onDefinirMentor({ nome, area });
-    if (msg) {
-      setErro(msg);
-      return;
-    }
-    setErro(null);
-    setNome('');
-    setArea('');
-    void falar('Mentor cadastrado!', config);
-  };
 
   const adicionarOrientacao = () => {
     const msg = onAdicionarOrientacao(orientacao);
@@ -66,22 +55,25 @@ export default function MentorAba({ mentor, orientacoes, config, onDefinirMentor
           Ouvir esta tela
         </button>
 
+        <BuscaAreas
+          area="mentores"
+          config={config}
+          onConversarDirect={onConversarDirect}
+          onEscolherMentor={(m) => {
+            const msg = onDefinirMentor({ nome: m.nome, area: m.area || 'Mentoria' });
+            if (msg) { setErro(msg); return; }
+            setErro(null);
+            void falar('Mentor escolhido!', config);
+          }}
+        />
+
         {!mentor && (
           <>
             <div className="vazio">
               <div className="vazio-icone">🧭</div>
-              <p><strong>Você ainda não tem um mentor cadastrado.</strong></p>
-              <p>Cadastre abaixo a pessoa que te orienta.</p>
+              <p><strong>Você ainda não escolheu um mentor.</strong></p>
+              <p>Procure acima um mentor cadastrado no banco e toque em escolher como meu mentor.</p>
             </div>
-            <div className="campo">
-              <label htmlFor="mentor-nome">Nome do mentor</label>
-              <input id="mentor-nome" type="text" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Carlos Almeida" />
-            </div>
-            <div className="campo">
-              <label htmlFor="mentor-area">Área</label>
-              <input id="mentor-area" type="text" value={area} onChange={(e) => setArea(e.target.value)} placeholder="Ex.: Negócios, Estudos, Saúde" />
-            </div>
-            <button type="button" className="btn" onClick={definir}>Cadastrar mentor</button>
           </>
         )}
 

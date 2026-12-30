@@ -226,7 +226,7 @@ export interface ServicoLink {
 export type AbaId =
   | 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes'
   | 'amigos' | 'direct' | 'familia' | 'medicos'
-  | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios'
+  | 'farmacias' | 'clinicas' | 'terapias' | 'receituario' | 'dicas' | 'convenios'
   | 'mentor' | 'metaverso'
   | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
@@ -243,6 +243,7 @@ export const NOMES_ABAS: Record<AbaId, string> = {
   familia: 'Família',
   medicos: 'Médicos',
   farmacias: 'Farmácias',
+  clinicas: 'Clínicas',
   terapias: 'Terapias',
   receituario: 'Receituário',
   dicas: 'Dicas personalizadas',
@@ -378,7 +379,7 @@ export const ROTULOS_MOTIVO_DENUNCIA: Record<MotivoDenuncia, string> = {
   outro: 'Outro',
 };
 
-export type AlvoDenuncia = 'post' | 'comentario' | 'usuario' | 'direct-mensagem' | 'direct-conversa';
+export type AlvoDenuncia = 'post' | 'comentario' | 'usuario' | 'direct-mensagem' | 'direct-conversa' | 'mural';
 
 export interface Denuncia {
   id: string;

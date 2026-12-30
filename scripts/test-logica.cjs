@@ -552,7 +552,8 @@ test('paratela: cada aba tem descrição com título e números reais', () => {
   ok(telas.descricaoDaAba('metaverso', d).includes('2 conectadas'), 'metaverso cita redes conectadas');
   ok(telas.descricaoDaAba('admin', d).includes('Admin'), 'admin descreve o painel');
   ok(telas.descricaoDaAba('novidades', d).includes('Novidades'), 'novidades descreve a órbita');
-  ok(telas.descricaoDaAba('farmacias', d).includes('2 farmácias'), 'farmácias cita a lista');
+  ok(telas.descricaoDaAba('farmacias', d).includes('procura farmácia'), 'farmácias descreve a busca no banco');
+  ok(telas.descricaoDaAba('clinicas', d).includes('procura clínica'), 'clínicas descreve a busca no banco');
   ok(telas.descricaoDaAba('terapias', d).includes('Terapias'), 'terapias descreve a tela');
   ok(telas.descricaoDaAba('receituario', d).includes('não substitui'), 'receituário avisa que não substitui o médico');
   ok(telas.descricaoDaAba('dicas', d).includes('não cria dica médica'), 'dicas avisa que o app não cria dica');
@@ -2036,6 +2037,105 @@ test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, blo
   ok(!amigos.includes('amigo-lugar') && !amigos.includes('MapaLugar') && !amigos.includes('Editar lugar'), 'sem lugar/localização em amigos');
   const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-busca-amigos.sql'), 'utf8');
   ok(sql.includes('localizar_email') && sql.includes('buscar_pessoa_contato_exato') && sql.includes('public.amizades'), 'SQL consentimento + amizade no banco');
+});
+
+
+// ---------- Procurar nas áreas + mural dos Fóruns (29/12 noite) ----------
+test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor declarado, forum real, mural grava/apaga', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoAreas = require('/tmp/paralelo-test/banco.js');
+  const empresas = [
+    { id: 'e-far', name: 'Farmácia Vida', handle: 'farmacia.vida', avatar_url: null, account_type: 'empresarial', business_status: 'aprovada',
+      business_data: { nome: 'Farmácia Vida', segmento: 'Farmácia', especialidades: 'manipulação', cidade: 'São José dos Pinhais', uf: 'PR', whatsapp: '41999990000', horarios: 'Seg a Sex 8h-18h' } },
+    { id: 'e-cli', name: 'Clínica Luz', handle: 'clinica.luz', avatar_url: null, account_type: 'empresarial', business_status: 'aprovada',
+      business_data: { nome: 'Clínica Luz', segmento: 'Clínica', especialidades: 'fisioterapia, cardiologia', registroProfissional: 'CRM-PR 12345', cidade: 'São José dos Pinhais', uf: 'PR' } },
+    { id: 'e-pend', name: 'Farmácia Pendente', handle: 'far.pendente', avatar_url: null, account_type: 'empresarial', business_status: 'pendente',
+      business_data: { nome: 'Farmácia Pendente', segmento: 'Farmácia', especialidades: 'manipulação' } },
+  ];
+  const mentores = [
+    { id: 'u-mentor', name: 'Carlos Mentor', handle: 'carlos.mentor', bio: 'ajudo', avatar_url: null, mentor: true, mentor_area: 'Negócios' },
+    { id: 'u-bloq-mentor', name: 'Mentor Bloqueado', handle: 'mentor.bloq', bio: null, avatar_url: null, mentor: true, mentor_area: 'Negócios' },
+  ];
+  let mural = [
+    { id: 'm-1', author_id: 'outro', titulo: 'Aviso', texto: 'Encontro sábado', foto_url: null, foto_descricao: null,
+      created_at: new Date().toISOString(), profiles: { name: 'Maria', handle: 'maria' } },
+    { id: 'm-bloq', author_id: 'u-bloq-mentor', titulo: 'Bloqueado', texto: 'não aparece', foto_url: null, foto_descricao: null,
+      created_at: new Date().toISOString(), profiles: { name: 'Bloqueado', handle: 'bloq' } },
+  ];
+  let chamadas = 0;
+  global.fetch = async (url, init = {}) => {
+    chamadas++;
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados) });
+    const u = decodeURIComponent(url);
+    if (u.includes('direct_bloqueios')) return json([{ bloqueador_id: 'eu', bloqueado_id: 'u-bloq-mentor' }]);
+    if (u.includes('/rest/v1/profiles') && u.includes('mentor=eq.true')) return json(mentores);
+    if (u.includes('/rest/v1/profiles') && init.method === 'PATCH') return json({}, 204);
+    if (u.includes('/rest/v1/profiles')) return json(empresas.filter((e) => e.business_status === 'aprovada'));
+    if (u.includes('/rest/v1/communities')) return json([{ id: 'c-1', name: 'Acessibilidade para Todos', description: 'tema acessibilidade' }]);
+    if (u.includes('/rest/v1/forum_topics')) return json([{ id: 't-1', title: 'Rampa na entrada', content: 'acessibilidade no bairro', community_id: 'c-1', author_id: 'outro', created_at: new Date().toISOString(), profiles: { name: 'Maria' } }]);
+    if (u.includes('/rest/v1/memberships')) return json({}, 201);
+    if (u.includes('/rest/v1/forum_mural') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      mural = [{ id: 'm-novo', author_id: corpo.author_id, titulo: corpo.titulo, texto: corpo.texto,
+        foto_url: corpo.foto_url, foto_descricao: corpo.foto_descricao, created_at: new Date().toISOString(),
+        profiles: { name: 'Eu', handle: 'eu' } }, ...mural];
+      return json({}, 201);
+    }
+    if (u.includes('/rest/v1/forum_mural') && init.method === 'DELETE') {
+      const id = u.split('id=eq.')[1];
+      const antes = mural.length;
+      mural = mural.filter((m) => !(m.id === id && m.author_id === 'eu'));
+      return json(mural.length < antes ? [{ id }] : []);
+    }
+    if (u.includes('/rest/v1/forum_mural')) return json(mural);
+    return json({}, 404);
+  };
+  global.localStorage.clear();
+  chamadas = 0;
+  let r = await bancoAreas.buscarEmpresasBanco('farmacias', 'vida');
+  eq(r.estado, 'sem-sessao'); eq(chamadas, 0, 'sem sessão não busca nem finge');
+  global.localStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'eu', email: 'eu@exemplo.com',
+  }));
+  r = await bancoAreas.buscarEmpresasBanco('farmacias', 'manipulacao');
+  eq(r.empresas.map((e) => e.nome), ['Farmácia Vida'], 'farmácia aprovada por especialidade, pendente fora');
+  r = await bancoAreas.buscarEmpresasBanco('clinicas', 'fisioterapia');
+  eq(r.empresas.map((e) => e.nome), ['Clínica Luz'], 'clínica aprovada por especialidade');
+  r = await bancoAreas.buscarEmpresasBanco('medicos', 'cardiologia');
+  eq(r.empresas.map((e) => e.nome), ['Clínica Luz'], 'médico só com registro profissional, farmácia fora');
+  r = await bancoAreas.buscarEmpresasBanco('farmacias', 'inexistente');
+  eq(r.empresas.length, 0, 'inexistente vazio honesto');
+  let rm = await bancoAreas.buscarMentoresBanco('negocios');
+  eq(rm.mentores.map((m) => m.nome), ['Carlos Mentor'], 'mentor só declarado, bloqueado fora');
+  const decl = await bancoAreas.salvarDeclaracaoMentorBanco({ mentor: true, area: 'Estudos' });
+  eq(decl.ok, true, 'declarar mentor grava no banco');
+  const rf = await bancoAreas.buscarForunsBanco('acessibilidade');
+  eq(rf.foruns.length, 1); eq(rf.topicos.length, 1, 'fórum e tópico reais do banco');
+  const entrada = await bancoAreas.entrarForumBanco('c-1');
+  eq(entrada.ok, true, 'entrar no fórum grava no banco');
+  let lista = await bancoAreas.listarMuralBanco();
+  eq(lista.publicacoes.map((x) => x.id), ['m-1'], 'mural lista real, bloqueado fora');
+  const semDesc = await bancoAreas.publicarMuralBanco({ texto: 'oi', foto: 'data:image/png;base64,AAA' });
+  eq(semDesc.ok, false, 'foto sem descrição não publica no mural');
+  const pub = await bancoAreas.publicarMuralBanco({ titulo: 'Novo', texto: 'Aviso novo' });
+  eq(pub.ok, true, 'publicar mural grava no banco');
+  lista = await bancoAreas.listarMuralBanco();
+  eq(lista.publicacoes[0].id, 'm-novo', 'publicado volta do banco com autor real');
+  eq(await bancoAreas.excluirMuralBanco('m-1'), false, 'apagar mural de outro não apaga');
+  eq(await bancoAreas.excluirMuralBanco('m-novo'), true, 'dono apaga do mural');
+  const farmacias = fs.readFileSync(path.join(__dirname, '..', 'components', 'Saude.tsx'), 'utf8');
+  ok(farmacias.includes('BuscaAreas') && farmacias.includes('Clinicas'), 'farmácias e clínicas com busca');
+  const medicos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Medicos.tsx'), 'utf8');
+  ok(medicos.includes('BuscaAreas') && !medicos.includes('med-nome'), 'médicos sem cadastrar por nome');
+  const mentor = fs.readFileSync(path.join(__dirname, '..', 'components', 'Mentor.tsx'), 'utf8');
+  ok(mentor.includes('BuscaAreas') && !mentor.includes('mentor-nome'), 'mentor sem cadastrar por nome');
+  const foruns = fs.readFileSync(path.join(__dirname, '..', 'components', 'Foruns.tsx'), 'utf8');
+  ok(foruns.includes('Procurar fórum') && foruns.includes('Mural de avisos dos Fóruns'), 'fóruns com busca e mural');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-buscas-areas.sql'), 'utf8');
+  ok(sql.includes('public.forum_mural') && sql.includes('mentor boolean') && sql.includes('is_admin()'), 'SQL mentor + mural RLS dono/admin');
 });
 
 

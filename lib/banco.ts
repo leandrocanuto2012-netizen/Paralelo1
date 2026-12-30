@@ -1381,3 +1381,343 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
   }
   return { ok: true, mensagem: 'Amigo adicionado e gravado no banco. ✓' };
 }
+
+// ---------- Procurar nas áreas: Farmácias, Clínicas, Médicos,
+// Mentores e Fóruns (ordem do Leandro, 2026-12-29) ----------
+// Mesmo padrão de Amigos: só cadastro real do banco, estado vazio
+// honesto, sem sessão aviso para entrar sem fingir busca. Empresa
+// pendente/rejeitada nunca aparece como ativa. Nada inventado:
+// endereço, convênio, horário e contato só os que a própria empresa
+// cadastrou como dado público aprovado.
+export type AreaBuscaEmpresa = 'farmacias' | 'clinicas' | 'medicos';
+export interface EmpresaBusca {
+  id: string;
+  nome: string;
+  usuario?: string;
+  segmento: string;
+  especialidades?: string;
+  descricao?: string;
+  cidade?: string;
+  uf?: string;
+  horarios?: string;
+  acessibilidadeLocal?: string[];
+  contatoPublico?: string;
+  site?: string;
+  foto?: string;
+}
+const SEGMENTOS_POR_AREA: Record<AreaBuscaEmpresa, string[]> = {
+  farmacias: ['Farmácia'],
+  clinicas: ['Clínica', 'Consultório'],
+  medicos: ['Clínica', 'Consultório', 'Saúde', 'Terapias'],
+};
+function normalizarBusca(s: string): string {
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+async function idsBloqueadosBanco(meuId: string): Promise<Set<string>> {
+  const bloqueios = await linhasBanco<{ bloqueador_id: string; bloqueado_id: string }>(
+    `direct_bloqueios?select=bloqueador_id,bloqueado_id&or=(bloqueador_id.eq.${encodeURIComponent(meuId)},bloqueado_id.eq.${encodeURIComponent(meuId)})`,
+  ).catch(() => [] as { bloqueador_id: string; bloqueado_id: string }[]);
+  const ids = new Set<string>();
+  for (const b of bloqueios || []) ids.add(b.bloqueador_id === meuId ? b.bloqueado_id : b.bloqueador_id);
+  return ids;
+}
+export async function buscarEmpresasBanco(
+  area: AreaBuscaEmpresa,
+  termo: string,
+): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; empresas: EmpresaBusca[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', empresas: [] };
+  try {
+    const [linhas, bloqueados] = await Promise.all([
+      linhasBanco<Record<string, unknown>>(
+        'profiles?select=id,name,handle,bio,avatar_url,account_type,business_data,business_status' +
+          '&account_type=eq.empresarial&business_status=eq.aprovada&order=name.asc&limit=100',
+      ),
+      idsBloqueadosBanco(sessao.usuarioId),
+    ]);
+    if (linhas === null) {
+      return { estado: 'erro', empresas: [], mensagem: 'O banco recusou a busca agora. Tente de novo em instantes.' };
+    }
+    const t = normalizarBusca(termo.replace(/^@/, ''));
+    const segmentos = SEGMENTOS_POR_AREA[area];
+    const empresas: EmpresaBusca[] = [];
+    for (const l of linhas) {
+      const dados = (l.business_data || {}) as Record<string, unknown>;
+      const segmento = typeof dados.segmento === 'string' ? dados.segmento : '';
+      if (!segmentos.includes(segmento)) continue;
+      if (bloqueados.has(String(l.id))) continue;
+      // Médicos: só quem declarou registro profissional no cadastro
+      // exigente — farmácia não entra como médico.
+      if (area === 'medicos' && !(typeof dados.registroProfissional === 'string' && dados.registroProfissional.trim())) continue;
+      const empresa: EmpresaBusca = {
+        id: String(l.id),
+        nome: typeof dados.nome === 'string' && dados.nome ? dados.nome : String(l.name || 'Empresa do ParaLelo'),
+        usuario: typeof l.handle === 'string' && l.handle ? `@${l.handle.replace(/^@/, '')}` : undefined,
+        segmento,
+        especialidades: typeof dados.especialidades === 'string' && dados.especialidades ? dados.especialidades : undefined,
+        descricao: typeof dados.descricao === 'string' && dados.descricao ? dados.descricao : undefined,
+        cidade: typeof dados.cidade === 'string' && dados.cidade ? dados.cidade : undefined,
+        uf: typeof dados.uf === 'string' && dados.uf ? dados.uf : undefined,
+        horarios: typeof dados.horarios === 'string' && dados.horarios ? dados.horarios : undefined,
+        acessibilidadeLocal: Array.isArray(dados.acessibilidadeLocal)
+          ? (dados.acessibilidadeLocal as unknown[]).filter((a): a is string => typeof a === 'string')
+          : undefined,
+        contatoPublico:
+          (typeof dados.whatsapp === 'string' && dados.whatsapp) ||
+          (typeof dados.telefone === 'string' && dados.telefone) ||
+          (typeof dados.email === 'string' && dados.email) ||
+          undefined,
+        site: typeof dados.site === 'string' && dados.site ? dados.site : undefined,
+        foto: typeof l.avatar_url === 'string' && l.avatar_url ? l.avatar_url : undefined,
+      };
+      if (t) {
+        const texto = normalizarBusca(
+          [empresa.nome, empresa.usuario || '', empresa.segmento, empresa.especialidades || '',
+           empresa.descricao || '', empresa.cidade || '', empresa.uf || ''].join(' '),
+        );
+        if (!texto.includes(t)) continue;
+      }
+      empresas.push(empresa);
+    }
+    return { estado: 'ok', empresas: empresas.slice(0, 30) };
+  } catch {
+    return { estado: 'erro', empresas: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+  }
+}
+
+// Mentores: só quem se declarou mentor no próprio perfil, gravado no
+// banco (colunas mentor/mentor_area do paralelo-buscas-areas.sql).
+// Sem declaração, ninguém é listado como mentor.
+export interface MentorBusca {
+  id: string;
+  nome: string;
+  usuario?: string;
+  area?: string;
+  bio?: string;
+  foto?: string;
+}
+export async function buscarMentoresBanco(
+  termo: string,
+): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; mentores: MentorBusca[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', mentores: [] };
+  try {
+    const [linhas, bloqueados] = await Promise.all([
+      linhasBanco<Record<string, unknown>>(
+        'profiles?select=id,name,handle,bio,avatar_url,mentor,mentor_area&mentor=eq.true&order=name.asc&limit=100',
+      ),
+      idsBloqueadosBanco(sessao.usuarioId),
+    ]);
+    if (linhas === null) {
+      return {
+        estado: 'erro', mentores: [],
+        mensagem: 'A busca de mentores ainda não está ligada no banco (falta rodar o SQL das buscas das áreas). Nada foi fingido.',
+      };
+    }
+    const t = normalizarBusca(termo.replace(/^@/, ''));
+    const mentores = linhas
+      .filter((l) => String(l.id) !== sessao.usuarioId && !bloqueados.has(String(l.id)))
+      .map((l): MentorBusca => ({
+        id: String(l.id),
+        nome: typeof l.name === 'string' && l.name ? l.name : 'Mentor do ParaLelo',
+        usuario: typeof l.handle === 'string' && l.handle ? `@${l.handle.replace(/^@/, '')}` : undefined,
+        area: typeof l.mentor_area === 'string' && l.mentor_area ? l.mentor_area : undefined,
+        bio: typeof l.bio === 'string' && l.bio ? l.bio : undefined,
+        foto: typeof l.avatar_url === 'string' && l.avatar_url ? l.avatar_url : undefined,
+      }))
+      .filter((m) => !t || normalizarBusca([m.nome, m.usuario || '', m.area || '', m.bio || ''].join(' ')).includes(t));
+    return { estado: 'ok', mentores: mentores.slice(0, 30) };
+  } catch {
+    return { estado: 'erro', mentores: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+  }
+}
+export async function salvarDeclaracaoMentorBanco(input: {
+  mentor: boolean;
+  area?: string;
+}): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para se declarar mentor. Nada foi fingido.' };
+  if (input.mentor && !(input.area || '').trim()) {
+    return { ok: false, mensagem: 'Escreva a área em que você pode mentorar (ex.: Negócios, Estudos).' };
+  }
+  const resp = await restBanco(`profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ mentor: input.mentor, mentor_area: input.mentor ? (input.area || '').trim() : null }),
+  });
+  if (!resp?.ok) {
+    return { ok: false, mensagem: 'O banco não gravou sua declaração de mentor. Confira se o SQL das buscas das áreas já rodou — nada foi fingido.' };
+  }
+  return {
+    ok: true,
+    mensagem: input.mentor
+      ? 'Você se declarou mentor e isso foi gravado no banco. Quem procurar mentor pode te encontrar. ✓'
+      : 'Declaração de mentor retirada e gravada no banco.',
+  };
+}
+
+// Fóruns: procurar fórum/tópico existente no banco (communities +
+// forum_topics). A busca não cria fórum nenhum.
+export interface ForumBusca {
+  id: string;
+  nome: string;
+  descricao?: string;
+}
+export interface TopicoBusca {
+  id: string;
+  titulo: string;
+  texto: string;
+  comunidade?: string;
+  autor: string;
+  autorId: string;
+  criadoEm: number;
+}
+export async function buscarForunsBanco(
+  termo: string,
+): Promise<{ estado: 'sem-sessao' | 'ok' | 'erro'; foruns: ForumBusca[]; topicos: TopicoBusca[]; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', foruns: [], topicos: [] };
+  try {
+    const [comunidades, topicos] = await Promise.all([
+      linhasBanco<Record<string, unknown>>('communities?select=id,name,description&order=name.asc&limit=100'),
+      linhasBanco<Record<string, unknown>>(
+        'forum_topics?select=id,title,content,community_id,author_id,created_at,profiles(name)&order=created_at.desc&limit=100',
+      ),
+    ]);
+    if (comunidades === null || topicos === null) {
+      return { estado: 'erro', foruns: [], topicos: [], mensagem: 'O banco recusou a busca de fóruns agora. Tente de novo em instantes.' };
+    }
+    const t = normalizarBusca(termo);
+    const nomeComunidade = new Map(comunidades.map((c) => [String(c.id), String(c.name || '')]));
+    const foruns = comunidades
+      .map((c): ForumBusca => ({
+        id: String(c.id),
+        nome: String(c.name || 'Fórum do ParaLelo'),
+        descricao: typeof c.description === 'string' && c.description ? c.description : undefined,
+      }))
+      .filter((f) => !t || normalizarBusca(`${f.nome} ${f.descricao || ''}`).includes(t));
+    const topicosBusca = topicos
+      .map((l): TopicoBusca => ({
+        id: String(l.id),
+        titulo: String(l.title || 'Tópico'),
+        texto: String(l.content || ''),
+        comunidade: l.community_id ? nomeComunidade.get(String(l.community_id)) : undefined,
+        autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+        autorId: String(l.author_id || ''),
+        criadoEm: Date.parse(String(l.created_at || '')) || 0,
+      }))
+      .filter((x) => !t || normalizarBusca(`${x.titulo} ${x.texto} ${x.comunidade || ''}`).includes(t));
+    return { estado: 'ok', foruns: foruns.slice(0, 30), topicos: topicosBusca.slice(0, 30) };
+  } catch {
+    return { estado: 'erro', foruns: [], topicos: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+  }
+}
+export async function entrarForumBanco(comunidadeId: string): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para entrar no fórum. Nada foi fingido.' };
+  const resp = await restBanco('memberships', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ community_id: comunidadeId, user_id: sessao.usuarioId }),
+  });
+  if (!resp?.ok) return { ok: false, mensagem: 'O banco não gravou sua entrada no fórum. Tente de novo — nada foi fingido.' };
+  return { ok: true, mensagem: 'Você entrou no fórum e isso foi gravado no banco. ✓' };
+}
+
+// ---------- Mural de avisos dos Fóruns (ordem do Leandro) ----------
+// Tabela forum_mural (paralelo-buscas-areas.sql): publicar grava no
+// banco e só aparece como publicado depois da confirmação; listar só
+// publicação real com autor real; apagar só dono ou admin (RLS).
+export interface PublicacaoMural {
+  id: string;
+  autorId: string;
+  autor: string;
+  autorUsuario?: string;
+  titulo?: string;
+  texto: string;
+  foto?: string;
+  fotoDescricao?: string;
+  criadoEm: number;
+  meu: boolean;
+}
+export async function listarMuralBanco(): Promise<{
+  estado: 'sem-sessao' | 'ok' | 'erro';
+  publicacoes: PublicacaoMural[];
+  mensagem?: string;
+}> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { estado: 'sem-sessao', publicacoes: [] };
+  try {
+    const [linhas, bloqueados] = await Promise.all([
+      linhasBanco<Record<string, unknown>>(
+        'forum_mural?select=id,author_id,titulo,texto,foto_url,foto_descricao,created_at,profiles(name,handle)' +
+          '&order=created_at.desc&limit=50',
+      ),
+      idsBloqueadosBanco(sessao.usuarioId),
+    ]);
+    if (linhas === null) {
+      return {
+        estado: 'erro', publicacoes: [],
+        mensagem: 'O mural ainda não está ligado no banco (falta rodar o SQL das buscas das áreas). Nada foi fingido.',
+      };
+    }
+    return {
+      estado: 'ok',
+      publicacoes: linhas
+        .filter((l) => !bloqueados.has(String(l.author_id)))
+        .map((l): PublicacaoMural => ({
+          id: String(l.id),
+          autorId: String(l.author_id),
+          autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+          autorUsuario: (l.profiles as { handle?: string } | null)?.handle
+            ? `@${String((l.profiles as { handle?: string }).handle).replace(/^@/, '')}`
+            : undefined,
+          titulo: typeof l.titulo === 'string' && l.titulo ? l.titulo : undefined,
+          texto: String(l.texto || ''),
+          foto: typeof l.foto_url === 'string' && l.foto_url ? l.foto_url : undefined,
+          fotoDescricao: typeof l.foto_descricao === 'string' && l.foto_descricao ? l.foto_descricao : undefined,
+          criadoEm: Date.parse(String(l.created_at || '')) || 0,
+          meu: String(l.author_id) === sessao.usuarioId,
+        })),
+    };
+  } catch {
+    return { estado: 'erro', publicacoes: [], mensagem: 'Sem conexão com o banco para abrir o mural agora. Tente de novo.' };
+  }
+}
+export async function publicarMuralBanco(input: {
+  titulo?: string;
+  texto: string;
+  foto?: string;
+  fotoDescricao?: string;
+}): Promise<{ ok: boolean; mensagem: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para publicar no mural. Nada foi fingido.' };
+  if (!input.texto.trim()) return { ok: false, mensagem: 'Escreva o aviso antes de publicar no mural.' };
+  if (input.foto && !(input.fotoDescricao || '').trim()) {
+    return { ok: false, mensagem: 'Foto no mural precisa de descrição, para quem não pode ver. Descreva a foto e publique de novo.' };
+  }
+  const resp = await restBanco('forum_mural', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      author_id: sessao.usuarioId,
+      titulo: (input.titulo || '').trim() || null,
+      texto: input.texto.trim(),
+      foto_url: input.foto || null,
+      foto_descricao: input.foto ? (input.fotoDescricao || '').trim() : null,
+    }),
+  });
+  if (!resp?.ok) {
+    return { ok: false, mensagem: 'O banco não gravou a publicação do mural. Confira se o SQL das buscas das áreas já rodou — nada foi fingido.' };
+  }
+  return { ok: true, mensagem: 'Publicado no mural e gravado no banco. ✓' };
+}
+export async function excluirMuralBanco(id: string): Promise<boolean> {
+  const resp = await restBanco(`forum_mural?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=representation' },
+  });
+  if (!resp || !resp.ok) return false;
+  const linhas = (await resp.json().catch(() => [])) as unknown[];
+  return Array.isArray(linhas) && linhas.length > 0;
+}

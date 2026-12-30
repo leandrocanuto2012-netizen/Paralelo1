@@ -167,6 +167,7 @@ import {
   comentarPostBanco,
   excluirComentarioBanco,
   excluirMensagemDirectBanco,
+  excluirMuralBanco,
   excluirPostBanco,
   lerSessaoBanco,
   reagirPostBanco,
@@ -226,7 +227,7 @@ import Amigos from '../components/Amigos';
 import Direct from '../components/Direct';
 import Familia from '../components/Familia';
 import Medicos from '../components/Medicos';
-import { DicasPersonalizadas, Farmacias, Receituario, Terapias } from '../components/Saude';
+import { Clinicas, DicasPersonalizadas, Farmacias, Receituario, Terapias } from '../components/Saude';
 import Convenios from '../components/Convenios';
 import MentorAba from '../components/Mentor';
 import Metaverso from '../components/Metaverso';
@@ -237,7 +238,7 @@ import Ferramentas from '../components/Ferramentas';
 import IconeRede from '../components/IconeRede';
 
 type Tela = 'bemvindo' | 'permissoes' | 'autorizacao' | 'login' | 'criar-perfil' | 'aguardando-validacao' | 'app' | 'saida';
-type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'direct' | 'familia' | 'medicos' | 'farmacias' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
+type Aba = 'inicio' | 'novidades' | 'explorar' | 'comunidades' | 'canais' | 'foruns' | 'redes' | 'amigos' | 'direct' | 'familia' | 'medicos' | 'farmacias' | 'clinicas' | 'terapias' | 'receituario' | 'dicas' | 'convenios' | 'mentor' | 'metaverso' | 'servicos' | 'salvos' | 'perfil' | 'admin';
 
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   {
@@ -322,6 +323,13 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
     nome: 'Farmácias',
     icone: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m10.5 3.5 10 10a4.24 4.24 0 0 1-6 6l-10-10a4.24 4.24 0 0 1 6-6z" /><path d="m8.5 8.5 7 7" /></svg>
+    ),
+  },
+  {
+    id: 'clinicas',
+    nome: 'Clínicas',
+    icone: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M2 21h20M12 7v6M9 10h6" /></svg>
     ),
   },
   {
@@ -2052,6 +2060,10 @@ function App() {
                 if (!ok) setAvisoErro('Comentário apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
               }).catch(() => undefined);
             }
+          } else if (denuncia.alvoTipo === 'mural') {
+            void excluirMuralBanco(denuncia.alvoId).then((ok) => {
+              if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas a publicação do mural NÃO foi apagada no banco (RLS/login de admin ou SQL das buscas das áreas não rodado). Ela pode continuar no mural.');
+            }).catch(() => undefined);
           } else if (denuncia.alvoTipo === 'direct-mensagem') {
             void excluirMensagemDirectBanco(denuncia.alvoId).then((ok) => {
               if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas a mensagem do Direct NÃO foi apagada no banco (RLS/login de admin ou SQL do Direct não rodado). Ela pode continuar na conversa.');
@@ -2617,7 +2629,7 @@ function App() {
           />
         );
       case 'foruns':
-        return <Foruns topicos={topicos} config={config} onCriarTopico={criarTopicoAcao} onResponder={responderAcao} onExcluirTopico={excluirTopicoAcao} />;
+        return <Foruns topicos={topicos} config={config} onCriarTopico={criarTopicoAcao} onResponder={responderAcao} onExcluirTopico={excluirTopicoAcao} onDenunciar={denunciarAcao} />;
       case 'redes':
         return (
           <Redes
@@ -2681,9 +2693,11 @@ function App() {
           />
         );
       case 'medicos':
-        return <Medicos medicos={medicos} config={config} onAdicionar={adicionarMedicoAcao} onRemover={removerMedicoAcao} />;
+        return <Medicos medicos={medicos} config={config} onAdicionar={adicionarMedicoAcao} onRemover={removerMedicoAcao} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
       case 'farmacias':
-        return <Farmacias itens={farmacias} config={config} onAdicionar={adicionarSaudeAcao('farmacias')} onRemover={removerSaudeAcao('farmacias')} />;
+        return <Farmacias itens={farmacias} config={config} onAdicionar={adicionarSaudeAcao('farmacias')} onRemover={removerSaudeAcao('farmacias')} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
+      case 'clinicas':
+        return <Clinicas config={config} onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }} />;
       case 'terapias':
         return <Terapias itens={terapias} config={config} onAdicionar={adicionarSaudeAcao('terapias')} onRemover={removerSaudeAcao('terapias')} />;
       case 'receituario':
@@ -2702,6 +2716,7 @@ function App() {
             onRemoverMentor={removerMentorAcao}
             onAdicionarOrientacao={adicionarOrientacaoAcao}
             onRemoverOrientacao={removerOrientacaoAcao}
+            onConversarDirect={(pessoa) => { setPessoaDirectInicial(pessoa); irParaAba('direct'); }}
           />
         );
       case 'metaverso':
