@@ -112,16 +112,13 @@ export async function trocarSenha(
 
 // ---------- Administrador (só o Leandro, validado no banco) ----------
 
-// A aba Admin só aparece para o administrador validado NO BANCO
-// (Supabase + tabela admins) ou pela entrada discreta no Perfil, onde
-// ele digita e-mail+senha do banco. Nada de conta local do aparelho.
-export function abaAdminVisivel(input: {
-  contaExiste: boolean;
-  autenticado: boolean;
-  viaPerfil: boolean;
-}): boolean {
-  void input.contaExiste;
-  return input.autenticado || input.viaPerfil;
+// A aba/botão Admin só aparece para o administrador validado NO
+// BANCO (Supabase + tabela admins/is_admin). Usuário comum,
+// visitante e empresarial sem admin nunca veem entrada Admin em
+// navegação, Metaverso ou Perfil (pedido do Leandro, 2026-12-30).
+// Enquanto a conferência no banco não confirma, não mostra.
+export function abaAdminVisivel(input: { autenticado: boolean }): boolean {
+  return input.autenticado;
 }
 // Sem criarContaAdmin local: o administrador é a conta do Supabase
 // Auth reconhecida na tabela admins (lib/banco.ts). Nada local.

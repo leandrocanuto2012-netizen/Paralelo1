@@ -49,11 +49,6 @@ interface Props {
   carimbos: Carimbo[];
   // Pontuação do convidador (taxa de aceitação) — mostra no passaporte.
   pontuacao: PontuacaoConvidador;
-  // Área do administrador (discreta): entra no Admin para criar a conta
-  // (primeiro acesso) ou fazer login. Só o Leandro usa.
-  adminContaExiste: boolean;
-  adminAutenticado: boolean;
-  onIrAdmin: () => void;
 }
 
 export default function Perfil({
@@ -82,9 +77,6 @@ export default function Perfil({
   onAnexarLaudo,
   carimbos,
   pontuacao,
-  adminContaExiste,
-  adminAutenticado,
-  onIrAdmin,
 }: Props) {
   const [editando, setEditando] = useState(false);
   const [mostrarTermo, setMostrarTermo] = useState(false);
@@ -796,18 +788,7 @@ export default function Perfil({
         <p className="card-sub">Você está dentro do ParaLelo. Sair não apaga nada.</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="btn perigo" onClick={onSair}>Sair do ParaLelo</button>
-          {!adminAutenticado && (
-            <button type="button" className="btn secundario" onClick={onIrAdmin}>
-              Área do administrador
-            </button>
-          )}
         </div>
-        {!adminAutenticado && (
-          <p className="card-sub" style={{ marginTop: 8 }}>
-            A área do administrador é só do Leandro — entra com o e-mail e a senha da conta do banco,
-            e só abre para quem o banco reconhece como administrador.
-          </p>
-        )}
       </div>
     </div>
   );

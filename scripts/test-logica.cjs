@@ -943,11 +943,9 @@ test('meeting: lista encontros de amigos (confirmados) e de convites pendentes (
 });
 
 // ---------- v3: Admin só para o admin + abertura + rodapé ----------
-test('admin: aba escondida do usuário convencional, visível só validado no banco ou via Perfil', () => {
-  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: false }), false);
-  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: true, viaPerfil: false }), true);
-  eq(auth.abaAdminVisivel({ contaExiste: false, autenticado: false, viaPerfil: false }), false);
-  eq(auth.abaAdminVisivel({ contaExiste: true, autenticado: false, viaPerfil: true }), true);
+test('admin: aba/botão escondidos de usuário comum, visitante e empresarial; só admin validado no banco vê', () => {
+  eq(auth.abaAdminVisivel({ autenticado: false }), false);
+  eq(auth.abaAdminVisivel({ autenticado: true }), true);
 });
 test('abertura: app abre direto no Metaverso; rodapé presente', () => {
   eq(tipos.ABA_ABERTURA, 'metaverso');

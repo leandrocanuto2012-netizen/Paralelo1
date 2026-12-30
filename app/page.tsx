@@ -499,8 +499,6 @@ function App() {
   const [conferenciaConvite, setConferenciaConvite] = useState<'sem-token' | 'verificando' | 'pronto' | 'falha'>('sem-token');
   const [tentativaConvite, setTentativaConvite] = useState(0);
   const [pessoaDirectInicial, setPessoaDirectInicial] = useState<{ id: string; nome: string; usuario?: string } | null>(null);
-  // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
-  const [adminViaPerfil, setAdminViaPerfil] = useState(false);
   // Fila de validação empresarial gravada no banco (Admin).
   const [empresasBanco, setEmpresasBanco] = useState<EmpresaBanco[]>([]);
   const [erroEmpresasBanco, setErroEmpresasBanco] = useState<string | null>(null);
@@ -670,9 +668,9 @@ function App() {
     };
   }, [conviteToken, tentativaConvite]);
 
-  // Admin validado no banco: a aba só aparece para quem o banco
-  // reconheceu como administrador, ou pela entrada discreta no Perfil.
-  const adminVisivel = abaAdminVisivel({ contaExiste: true, autenticado: adminAutenticado, viaPerfil: adminViaPerfil });
+  // Admin validado no banco: aba/botão só aparecem para quem o
+  // banco reconheceu como administrador (is_admin).
+  const adminVisivel = abaAdminVisivel({ autenticado: adminAutenticado });
   const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
@@ -925,7 +923,6 @@ function App() {
           if (!r.admin) return r.erro || 'Usuário ou senha incorretos. Confira e tente de novo.';
           setAdminEmail(r.admin.email);
           setAdminAutenticado(true);
-          setAdminViaPerfil(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(perfil.usuario || r.admin.email);
           setAba('admin');
@@ -1072,7 +1069,6 @@ function App() {
         persistir(CHAVES.conexoes, c);
       }
       setAdminAutenticado(false);
-      setAdminViaPerfil(false);
       persistir(CHAVES.sessao, 'fora');
       persistir(CHAVES.usuarioLogado, null);
       setTela('login');
@@ -1933,13 +1929,6 @@ function App() {
     ativa?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
   }, [aba, tela]);
 
-  // Entrada discreta na área do administrador, pelo Perfil: mostra a
-  // aba Admin para criar o acesso (primeiro acesso) ou fazer login.
-  const irAdminAcao = useCallback(() => {
-    setAdminViaPerfil(true);
-    irParaAba('admin');
-  }, [irParaAba]);
-
   // Clicar no centro do Metaverso (o sol): se estiver conectado, a foto
   // fica colorida (e continua colorida depois); se não estiver, fica
   // preta e branca. Nos dois casos, abre a rede social (Início).
@@ -1958,9 +1947,13 @@ function App() {
   }, [tela, empresaBloqueada]);
 
   // Guarda da aba Admin: usuário convencional nunca fica nela — se
-  // cair aqui sem permissão (ex.: ?aba=admin na URL), volta ao Metaverso.
+  // cair aqui sem is_admin validado no banco (URL, voz, estado
+  // salvo), sai com aviso honesto e nunca abre o painel.
   useEffect(() => {
-    if (tela === 'app' && aba === 'admin' && !adminVisivel) irParaAba(ABA_ABERTURA);
+    if (tela === 'app' && aba === 'admin' && !adminVisivel) {
+      setAvisoLoginRede('A área do administrador é só para quem o banco reconhece como administrador.');
+      irParaAba(ABA_ABERTURA);
+    }
   }, [tela, aba, adminVisivel, irParaAba]);
 
   // ---------- Privacidade e Segurança + filtro do feed ----------
@@ -2377,7 +2370,6 @@ function App() {
         if (r.destino === 'admin' && r.sessao) {
           setAdminEmail(r.sessao.email);
           setAdminAutenticado(true);
-          setAdminViaPerfil(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(perfil.usuario || r.sessao.email);
           setAba(abaParam === 'metaverso' || abaParam === 'redes' ? abaParam : 'admin');
@@ -2452,7 +2444,6 @@ function App() {
 
   const sairAdminAcao = useCallback(() => {
     setAdminAutenticado(false);
-    setAdminViaPerfil(false);
     setAba(ABA_ABERTURA);
   }, []);
 
@@ -2831,9 +2822,6 @@ function App() {
             onAnexarLaudo={anexarLaudoAcao}
             carimbos={carimbos}
             pontuacao={pontuacao}
-            adminContaExiste={true}
-            adminAutenticado={adminAutenticado}
-            onIrAdmin={irAdminAcao}
           />
         );
       case 'admin':
@@ -2900,7 +2888,7 @@ function App() {
     marcarAlertasLidosAcao, trocarSenhaAdminAcao,
     descricaoAcessibilidade, laudo, fotoColorida, convitesLink, carimbos, pontuacao, verificado,
     oauthConfig, salvarDescricaoAcao, anexarLaudoAcao, resolverLaudoAcao,
-    criarConviteLinkAcao, revogarConviteLinkAcao, irAdminAcao, aoClicarCentro,
+    criarConviteLinkAcao, revogarConviteLinkAcao, aoClicarCentro,
     empresasBanco, erroEmpresasBanco, resolverValidacaoEmpresaAcao, atualizarEmpresasBancoAcao, resolverValidacaoBancoAcao,
   ]);
 
