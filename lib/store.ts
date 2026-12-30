@@ -2258,6 +2258,64 @@ export function passaporteCheio(totalCarimbos: number, taxaAceitacao: number | n
   return nivelRecompensa(totalCarimbos, taxaAceitacao).nivel >= MARCOS_RECOMPENSA.length;
 }
 
+// ---------- Passaporte visual: carimbo de estado + impressão ----------
+// O carimbo grande do passaporte vem do estado REAL do convite:
+// válido aguardando, aceito/efetivado (usos > 0, com a data do
+// carimbo mais recente quando houver), expirado ou revogado. Sem
+// dado, nenhum carimbo é inventado — a página de carimbos só lista
+// aceites reais.
+export type EstadoCarimboPassaporte = 'valido' | 'aceito' | 'expirado' | 'revogado';
+
+export function estadoCarimboPassaporte(
+  convite: ConviteLink,
+  carimbos: Carimbo[] = [],
+  agora: number = Date.now(),
+): { estado: EstadoCarimboPassaporte; rotulo: string; data: number | null } {
+  if (convite.revogado) return { estado: 'revogado', rotulo: 'REVOGADO', data: null };
+  if (convite.usos > 0) {
+    const doConvite = carimbos.filter((c) => c.conviteId === convite.id);
+    const data = doConvite.length ? Math.max(...doConvite.map((c) => c.criadoEm)) : null;
+    return { estado: 'aceito', rotulo: 'ACEITO · EFETIVADO', data };
+  }
+  if (agora >= convite.expiraEm) return { estado: 'expirado', rotulo: 'EXPIRADO', data: convite.expiraEm };
+  return { estado: 'valido', rotulo: 'VÁLIDO · AGUARDANDO', data: convite.expiraEm };
+}
+
+// Dados da impressão do passaporte: só dados públicos (nome, usuário,
+// apresentação, validade, estado e carimbos reais com data). Token,
+// link e QR NÃO vão para o papel por padrão — quem tiver o papel com
+// link válido entra na rede. Só entram se o usuário escolher incluir
+// o QR sabendo disso (incluirQr = true, com aviso na tela).
+export function dadosImpressaoPassaporte(
+  convite: ConviteLink,
+  carimbos: Carimbo[] = [],
+  incluirQr: boolean = false,
+  agora: number = Date.now(),
+): {
+  nome: string;
+  usuario: string;
+  apresentacao: string;
+  validade: number;
+  estado: EstadoCarimboPassaporte;
+  rotuloEstado: string;
+  carimbos: { convidadoNome: string; criadoEm: number }[];
+  link: string | null;
+} {
+  const estado = estadoCarimboPassaporte(convite, carimbos, agora);
+  return {
+    nome: convite.convidadorNome,
+    usuario: convite.convidadorUsuario,
+    apresentacao: convite.apresentacao,
+    validade: convite.expiraEm,
+    estado: estado.estado,
+    rotuloEstado: estado.rotulo,
+    carimbos: carimbos
+      .filter((c) => c.conviteId === convite.id)
+      .map((c) => ({ convidadoNome: c.convidadoNome, criadoEm: c.criadoEm })),
+    link: incluirQr && conviteLinkVale(convite, agora) ? urlConvite(convite.token) : null,
+  };
+}
+
 // Qual convite o Passaporte mostra: o primeiro que ainda vale; se
 // nenhum vale, o mais recente (expirado/revogado, com o estado claro
 // e o caminho de gerar um novo). Nunca um expirado escondendo um válido.

@@ -1617,3 +1617,85 @@ body.alto-contraste .ferramenta-extra-resposta { color: #000; }
 body.alto-contraste .instalar-app { background: #fff; border: 2px solid #000; box-shadow: none; color: #000; }
 body.alto-contraste .instalar-app-botao { background: #000; color: #fff; }
 body.alto-contraste .instalar-app-fechar { border: 2px solid #000; color: #000; }
+
+/* ---------- Passaporte visual: carimbos, animação e impressão ---------- */
+/* Abrir o passaporte: sobe e aparece, sem esconder informação. */
+@keyframes passaporte-abrir {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.passaporte-animado { animation: passaporte-abrir 0.45s ease-out both; }
+/* Carimbo batendo na página ao aparecer/efetivar. */
+@keyframes carimbo-bater {
+  0% { opacity: 0; transform: scale(1.7) rotate(-10deg); }
+  60% { opacity: 1; transform: scale(0.94) rotate(-4deg); }
+  100% { opacity: 1; transform: scale(1) rotate(-4deg); }
+}
+.passaporte-carimbos-estado {
+  display: flex; gap: 10px; flex-wrap: wrap; padding: 12px 18px 0;
+}
+.passaporte-carimbo-grande {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 1px;
+  border: 3px double currentColor; border-radius: 10px; padding: 6px 14px;
+  font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
+  transform: rotate(-4deg); animation: carimbo-bater 0.5s ease-out both;
+  background: rgba(255, 255, 255, 0.72);
+}
+.passaporte-carimbo-grande small { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; }
+.passaporte-carimbo-grande.estado-valido { color: #075e54; }
+.passaporte-carimbo-grande.estado-aceito { color: #128c7e; }
+.passaporte-carimbo-grande.estado-expirado { color: #8a5a00; }
+.passaporte-carimbo-grande.estado-revogado { color: #b3261e; }
+.passaporte-carimbo-grande.estado-cheio { color: #7a5200; background: linear-gradient(135deg, #fff6d8, #ffe9a8); }
+.passaporte-pagina-carimbos {
+  display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px;
+  border: 1.5px dashed var(--borda-forte); border-radius: 12px; padding: 12px;
+  background: repeating-linear-gradient(0deg, rgba(7, 94, 84, 0.04) 0 26px, transparent 26px 52px);
+}
+.passaporte-carimbo-visual {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 1px;
+  border: 2.5px double #128c7e; border-radius: 50%; width: 108px; height: 108px;
+  justify-content: center; text-align: center; padding: 8px; color: #075e54;
+  font-size: 0.82rem; background: rgba(255, 255, 255, 0.78);
+  animation: carimbo-bater 0.5s ease-out both; overflow-wrap: anywhere;
+}
+.passaporte-carimbo-visual small { font-size: 0.7rem; font-weight: 700; }
+.passaporte-carimbo-visual.giro-1 { transform: rotate(3deg); }
+.passaporte-carimbo-visual.giro-2 { transform: rotate(-7deg); }
+.passaporte-imprimir-qr {
+  display: flex; gap: 8px; align-items: flex-start; min-height: 44px;
+  font-size: 0.9rem; color: #1d2b26; max-width: 520px;
+}
+.passaporte-imprimir-qr input { width: 22px; height: 22px; flex-shrink: 0; margin-top: 2px; }
+.passaporte-so-impressao { display: none; }
+/* Alto contraste: carimbo preto/branco, sem degradê nem transparência. */
+body.alto-contraste .passaporte-carimbo-grande,
+body.alto-contraste .passaporte-carimbo-visual {
+  background: #fff; color: #000; border-color: #000; box-shadow: none;
+}
+body.alto-contraste .passaporte-pagina-carimbos { background: #fff; border-color: #000; }
+body.alto-contraste .passaporte-imprimir-qr { color: #000; }
+/* Redução de movimento: nada anima, tudo já aparece no lugar. */
+@media (prefers-reduced-motion: reduce) {
+  .passaporte-animado,
+  .passaporte-carimbo-grande,
+  .passaporte-carimbo-visual { animation: none; }
+}
+/* Impressão limpa: só o passaporte, sem botões e sem token.
+   QR/link só se o usuário marcou incluir (classe imprimir-com-qr);
+   a faixa MRZ, que traz pedaço do token, nunca imprime. */
+@media print {
+  body * { visibility: hidden; }
+  .passaporte, .passaporte * { visibility: visible; }
+  .passaporte {
+    position: absolute; inset: 0 auto auto 0; width: 100%;
+    box-shadow: none; animation: none; margin: 0;
+  }
+  .passaporte-acoes, .passaporte-mrz { display: none !important; }
+  .passaporte:not(.imprimir-com-qr) .passaporte-qr { display: none !important; }
+  .passaporte-so-impressao {
+    display: block; padding: 10px 18px 0; font-size: 0.9rem; color: #000;
+    overflow-wrap: anywhere;
+  }
+  .passaporte-carimbo-grande, .passaporte-carimbo-visual { animation: none; }
+}

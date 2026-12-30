@@ -2194,6 +2194,44 @@ test('limite convites: 3 pendentes barra, revogar libera, expirado/aceito fora, 
 });
 
 
+// ---------- Passaporte visual: carimbo de estado e impressão sem segredo ----------
+test('passaporte visual: carimbo do estado real e impressao sem token por padrao', () => {
+  const agora = Date.now();
+  const base = {
+    id: 'c1', token: 'cv2.segredo-do-link.assinatura', apresentacao: 'Vem!',
+    convidadorNome: 'Leandro', convidadorUsuario: 'leandro@exemplo.com',
+    criadoEm: agora - 1000, expiraEm: agora + store.DURACAO_CONVITE_MS,
+    revogado: false, usos: 0, assinado: true,
+  };
+  eq(store.estadoCarimboPassaporte(base, [], agora).estado, 'valido');
+  eq(store.estadoCarimboPassaporte({ ...base, expiraEm: agora - 1 }, [], agora).estado, 'expirado');
+  eq(store.estadoCarimboPassaporte({ ...base, revogado: true }, [], agora).estado, 'revogado');
+  const carimbos = [{ id: 'k1', conviteId: 'c1', convidadoNome: 'Maria', criadoEm: agora - 500 }];
+  const aceito = store.estadoCarimboPassaporte({ ...base, usos: 1 }, carimbos, agora);
+  eq(aceito.estado, 'aceito'); eq(aceito.data, agora - 500, 'data real do carimbo');
+  // Impressão padrão: dados públicos e carimbos reais, sem token/link.
+  const papel = store.dadosImpressaoPassaporte({ ...base, usos: 1 }, carimbos, false, agora);
+  eq(papel.link, null, 'sem link no papel por padrao');
+  ok(!JSON.stringify(papel).includes('segredo-do-link'), 'token nao vai para o papel');
+  eq(papel.carimbos.length, 1); eq(papel.carimbos[0].convidadoNome, 'Maria');
+  eq(papel.estado, 'aceito');
+  // Com escolha do usuário e convite válido, o link entra; expirado, não.
+  ok(store.dadosImpressaoPassaporte(base, [], true, agora).link.includes('cv2.'), 'QR/link so com escolha');
+  eq(store.dadosImpressaoPassaporte({ ...base, expiraEm: agora - 1 }, [], true, agora).link, null, 'expirado nao imprime link');
+  // Sem carimbo real, página vazia: nada inventado.
+  eq(store.dadosImpressaoPassaporte(base, [], false, agora).carimbos.length, 0);
+  // Tela/CSS: animação com redução de movimento, alto contraste e print limpo.
+  const componente = fs.readFileSync(path.join(__dirname, '..', 'components', 'PassaporteConvite.tsx'), 'utf8');
+  ok(componente.includes('Imprimir passaporte') && componente.includes('Incluir QR do convite na impressão'), 'botao imprimir com aviso do QR');
+  ok(componente.includes('PASSAPORTE CHEIO') && componente.includes('passaporte-pagina-carimbos'), 'carimbos visuais na tela');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'app', 'globals.css'), 'utf8');
+  ok(css.includes('@keyframes carimbo-bater') && css.includes('@keyframes passaporte-abrir'), 'animacoes do passaporte');
+  ok(css.includes('prefers-reduced-motion: reduce') && css.includes('.passaporte-animado'), 'reducao de movimento respeitada');
+  ok(css.includes('@media print') && css.includes('.passaporte:not(.imprimir-com-qr) .passaporte-qr'), 'print sem QR por padrao');
+  ok(css.includes('body.alto-contraste .passaporte-carimbo-grande'), 'alto contraste no carimbo');
+});
+
+
 // ---------- Procurar amigo: só pessoa real do banco, sem lugar/cadastro por nome ----------
 test('busca amigos: @L parcial, @LE refina, e-mail/telefone exato sem expor, bloqueado fora', async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';

@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { Carimbo, ConviteLink } from '../lib/types';
 import type { PontuacaoConvidador } from '../lib/store';
-import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, formatarValidadeConvite, nivelRecompensa, podeCancelarConviteLink, urlConvite } from '../lib/store';
+import { conviteLinkExpirado, conviteLinkVale, dadosCartaoConvite, dadosImpressaoPassaporte, estadoCarimboPassaporte, formatarValidadeConvite, nivelRecompensa, passaporteCheio, podeCancelarConviteLink, urlConvite } from '../lib/store';
 import IconeRede from './IconeRede';
 import type { LimiteConvites } from '../lib/convites-cliente';
 
@@ -39,6 +39,9 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   const [copiado, setCopiado] = useState(false);
   const [cancelando, setCancelando] = useState(false);
   const [erroCancelar, setErroCancelar] = useState<string | null>(null);
+  // Impressão: QR/link fora do papel por padrão; só entra com escolha
+  // do usuário sabendo que quem tiver o papel pode usar o link.
+  const [incluirQrImpressao, setIncluirQrImpressao] = useState(false);
   const nivel = nivelRecompensa(carimbos.length, pontuacao?.taxa ?? null);
   const carimbosDoConvite = carimbos.filter((c) => c.conviteId === convite.id);
   const iniciais = (convite.convidadorNome.trim()[0] || 'P').toUpperCase();
@@ -48,6 +51,9 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   // Expirado não trava convite novo e pode ser cancelado de verdade.
   const linkVale = conviteLinkVale(convite);
   const expirado = conviteLinkExpirado(convite);
+  const carimboEstado = estadoCarimboPassaporte(convite, carimbos);
+  const cheio = limiteConvites ? limiteConvites.passaporteCheio : passaporteCheio(carimbos.length, pontuacao?.taxa ?? null);
+  const impressao = dadosImpressaoPassaporte(convite, carimbos, incluirQrImpressao);
   const estadoLink = convite.revogado
     ? 'Cancelado/revogado — não vale mais'
     : expirado
@@ -120,10 +126,25 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   };
 
   return (
-    <div className="passaporte" aria-label={`Passaporte ParaLelo de ${convite.convidadorNome}`}>
+    <div
+      className={`passaporte passaporte-animado${incluirQrImpressao ? ' imprimir-com-qr' : ''}`}
+      aria-label={`Passaporte ParaLelo de ${convite.convidadorNome}`}
+    >
       <div className="passaporte-topo">
         <span className="passaporte-titulo">Passaporte ParaLelo</span>
         <span className="passaporte-sub">Universo ParaLelo · Convite oficial</span>
+      </div>
+      <div className="passaporte-carimbos-estado" aria-label={`Estado do convite: ${carimboEstado.rotulo}`}>
+        <span className={`passaporte-carimbo-grande estado-${carimboEstado.estado}`}>
+          {carimboEstado.rotulo}
+          {carimboEstado.data ? <small>{new Date(carimboEstado.data).toLocaleDateString('pt-BR')}</small> : null}
+        </span>
+        {cheio && (
+          <span className="passaporte-carimbo-grande estado-cheio">
+            PASSAPORTE CHEIO
+            <small>nível máximo</small>
+          </span>
+        )}
       </div>
       <div className="passaporte-corpo">
         <div className="passaporte-foto" aria-hidden="true">
@@ -184,6 +205,19 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
             crie um convite novo aqui no Passaporte e mande o link novo.
           </p>
         )}
+        <button type="button" className="btn secundario pequeno" onClick={() => window.print()}>
+          Imprimir passaporte
+        </button>
+        <label className="passaporte-imprimir-qr">
+          <input
+            type="checkbox"
+            checked={incluirQrImpressao}
+            onChange={(e) => setIncluirQrImpressao(e.target.checked)}
+            disabled={!linkVale}
+          />
+          Incluir QR do convite na impressão — atenção: quem tiver o papel com o QR/link pode usar o convite.
+          Sem marcar, o papel sai sem QR, sem link e sem token.
+        </label>
         {onCancelarConvite && podeCancelarConviteLink(convite) && (
           <button type="button" className="btn secundario pequeno" onClick={() => void cancelar()} disabled={cancelando}>
             {cancelando ? 'Cancelando…' : expirado ? 'Cancelar link expirado' : 'Cancelar este link'}
@@ -196,6 +230,11 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
         )}
       </div>
 
+      <p className="passaporte-so-impressao">
+        {impressao.link
+          ? `Link do convite (impresso por sua escolha): ${impressao.link}`
+          : 'QR, link e token do convite não foram impressos, por segurança.'}
+      </p>
       <div className="passaporte-carimbos">
         <h4>
           Carimbos ({carimbosDoConvite.length})
@@ -205,6 +244,16 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
         </h4>
         {carimbosDoConvite.length === 0 && (
           <p>Nenhum carimbo ainda — quando alguém entrar com este link, o carimbo aparece aqui.</p>
+        )}
+        {carimbosDoConvite.length > 0 && (
+          <div className="passaporte-pagina-carimbos" aria-label="Página de carimbos do passaporte">
+            {carimbosDoConvite.map((c, i) => (
+              <span key={c.id} className={`passaporte-carimbo-visual giro-${i % 3}`} style={{ animationDelay: `${i * 120}ms` }}>
+                <strong>✓ {c.convidadoNome}</strong>
+                <small>entrou · {new Date(c.criadoEm).toLocaleDateString('pt-BR')}</small>
+              </span>
+            ))}
+          </div>
         )}
         {carimbosDoConvite.map((c) => (
           <div key={c.id} className="passaporte-carimbo">
