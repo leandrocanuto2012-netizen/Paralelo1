@@ -20,11 +20,11 @@ interface Props {
   pontuacao?: PontuacaoConvidador;
   // Compartilhar o link do convite (Web Share / WhatsApp / copiar).
   onCompartilharLink?: (link: string) => void;
-  // Cancelar/revogar este link de verdade (grava no banco). Vale
+  // Cancelar/revogar este link de verdade (salva). Vale
   // também para expirado: libera o Passaporte sem travar convite novo.
   // Devolve mensagem de erro honesta ou null quando gravou.
   onCancelarConvite?: (id: string) => Promise<string | null>;
-  // Situação do limite de convites pendentes contada no banco.
+  // Situação do limite de convites pendentes contada no ParaLelo.
   limiteConvites?: LimiteConvites | null;
 }
 
@@ -59,7 +59,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
     : expirado
       ? `Expirado em ${formatarValidadeConvite(convite.expiraEm)} — não vale mais e não trava convite novo`
       : convite.assinado
-        ? 'Assinado — verificado no servidor'
+        ? 'Assinado — verificado no ParaLelo'
         : 'Antigo sem assinatura — não vale mais, crie um novo';
 
   useEffect(() => {
@@ -90,7 +90,7 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
       const erro = await onCancelarConvite(convite.id);
       if (erro) setErroCancelar(erro);
     } catch {
-      setErroCancelar('Não consegui gravar o cancelamento no banco agora. Tente de novo.');
+      setErroCancelar('Não consegui gravar o cancelamento no ParaLelo agora. Tente de novo.');
     } finally {
       setCancelando(false);
     }
@@ -283,10 +283,10 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
         {limiteConvites && (
           <p className="passaporte-pontuacao" role="status">
             {limiteConvites.admin
-              ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite para administrador.`
+              ? `Convites pendentes: ${limiteConvites.pendentes} · sem limite para administrador.`
               : limiteConvites.passaporteCheio
-                ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
-                : `Convites pendentes no banco: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Se algum não for efetivado, revogue para liberar a vaga.`}
+                ? `Convites pendentes: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
+                : `Convites pendentes: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Se algum não for efetivado, revogue para liberar a vaga.`}
           </p>
         )}
         <p className="nota-honesta">

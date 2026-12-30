@@ -1,14 +1,14 @@
 // Verificação por código via API do WhatsApp Business (Meta).
-// Só funciona com as credenciais configuradas no servidor:
+// Só funciona com as credenciais configuradas no ParaLelo:
 //   WHATSAPP_BUSINESS_PHONE_NUMBER_ID — ID do número no Meta Business
 //   WHATSAPP_BUSINESS_ACCESS_TOKEN   — token de acesso (nunca no repo)
 //   WHATSAPP_BUSINESS_TEMPLATE       — nome do modelo de mensagem
 //                                      (opcional; padrão 'codigo_verificacao')
 // Sem elas, tudo devolve 'nao-configurado' e NADA é marcado como
 // confirmado. O código NUNCA é devolvido ao cliente (grave da
-// auditoria 2026-12-29): o servidor devolve só um desafio assinado
+// auditoria 2026-12-29): o ParaLelo devolve só um desafio assinado
 // (HMAC de número+código+validade, segredo WHATSAPP_OTP_SECRET ou
-// CONVITE_SECRET) e confere o código digitado no servidor.
+// CONVITE_SECRET) e confere o código digitado no ParaLelo.
 
 export interface ConfigWhatsAppBusiness {
   phoneNumberId: string;

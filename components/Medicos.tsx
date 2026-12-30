@@ -1,6 +1,6 @@
 // Aba Médicos / Profissionais — procurar médico/clínica real
-// cadastrado e aprovado no banco, igual Amigos. Nada de cadastrar
-// médico digitando nome: só localizar quem existe no banco. A lista
+// cadastrado e aprovado, igual Amigos. Nada de cadastrar
+// médico digitando nome: só localizar quem existe no ParaLelo. A lista
 // guardada antes continua visível para remover, sem formulário novo.
 import type { Acessibilidade, Medico } from '../lib/types';
 import { descrever } from '../lib/voz';
@@ -18,7 +18,7 @@ interface Props {
 }
 
 export const TEXTO_DESCRICAO_MEDICOS =
-  'Tela Médicos e Profissionais. Aqui você procura médico ou clínica realmente cadastrado e aprovado no banco do ParaLelo, por nome, arroba, especialidade ou cidade. Nada aqui é inventado e não dá para cadastrar digitando nome.';
+  'Tela Médicos e Profissionais. Aqui você procura médico ou clínica realmente cadastrado e aprovado do ParaLelo, por nome, arroba, especialidade ou cidade. Nada aqui é inventado e não dá para cadastrar digitando nome.';
 
 export default function Medicos({ medicos, config, onRemover, onConversarDirect }: Props) {
   useAnuncioTela(TEXTO_DESCRICAO_MEDICOS, config);

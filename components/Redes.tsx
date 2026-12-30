@@ -2,7 +2,7 @@
 // WhatsApp: o número fica salvo (primeiro passo) e depois é
 // CONFIRMADO — pela confirmação no wa.me (grátis) ou pelo código da
 // API do WhatsApp Business. Facebook/Instagram: conexão de verdade é
-// o login oficial Meta pelo banco do ParaLelo (Supabase Auth), o
+// o login oficial Meta pelo ParaLelo do ParaLelo (Supabase Auth), o
 // mesmo já provado na tela de login — Instagram entra pela conta
 // Meta/Facebook, sem provedor separado. Salvar nome/@ à mão continua
 // só "Salvo". X ficou de lado por decisão do Leandro e segue
@@ -59,7 +59,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
   const [codigoDigitado, setCodigoDigitado] = useState('');
   const [enviandoCodigo, setEnviandoCodigo] = useState(false);
 
-  // Descobre se a verificação por código está ligada no servidor.
+  // Descobre se a verificação por código está ligada no ParaLelo.
   useEffect(() => {
     let ativo = true;
     fetch('/api/whatsapp-verificar')
@@ -103,8 +103,8 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
   };
 
   // wa.me à mão é MANUAL e não confirma número nenhum: só abre o
-  // WhatsApp. Confirmado só pelo código conferido no servidor e
-  // gravado no banco (abaixo). Nada de "Já confirmei".
+  // WhatsApp. Confirmado só pelo código conferido no ParaLelo e
+  // gravado (abaixo). Nada de "Já confirmei".
   const abrirWhatsAppManual = () => {
     const whats = conexoes.whatsapp;
     if (!whats || !whats.numero) {
@@ -113,12 +113,12 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
     }
     setErro(null);
     window.open(`https://wa.me/${whats.numero.replace(/\D/g, '')}`, '_blank');
-    setAviso('WhatsApp aberto à mão. Isso NÃO confirma o número — a confirmação é pelo código verificado no servidor, abaixo.');
+    setAviso('WhatsApp aberto à mão. Isso NÃO confirma o número — a confirmação é pelo código verificado no ParaLelo, abaixo.');
   };
 
-  // WhatsApp Business: o servidor envia o código e confere o que a
+  // WhatsApp Business: o ParaLelo envia o código e confere o que a
   // pessoa digitou. O código nunca vem para esta tela; vem só um
-  // desafio assinado. Confirmado só depois de gravar no banco.
+  // desafio assinado. Confirmado só depois de salvar.
   const cabecalhoBanco = () => {
     const sessao = lerSessaoBanco();
     return {
@@ -150,7 +150,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
       setDesafioCodigo(dados.desafio);
       setAviso('Código enviado no seu WhatsApp. Digite o código de 6 números abaixo.');
     } catch {
-      setErro('Não foi possível falar com o servidor para enviar o código.');
+      setErro('Não foi possível falar com o ParaLelo para enviar o código.');
     } finally {
       setEnviandoCodigo(false);
     }
@@ -173,20 +173,20 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
       }
       const gravou = await gravarConfirmacaoWhatsAppBanco(whats.numeroMascarado);
       if (!gravou) {
-        setErro('O código conferiu no servidor, mas a confirmação não gravou no banco, então o número NÃO está confirmado. Confira a conta do banco e o SQL das confirmações.');
+        setErro('Não foi possível concluir agora. Tente novamente.');
         return;
       }
       onSalvarConexoes({ ...conexoes, whatsapp: confirmarWhatsApp(whats, 'business') });
       setDesafioCodigo(null);
       setCodigoDigitado('');
-      setAviso('WhatsApp confirmado por código e gravado no banco! ✓');
+      setAviso('WhatsApp confirmado por código e gravado! ✓');
       void falar('WhatsApp confirmado!', config);
     } catch {
-      setErro('Não foi possível falar com o servidor para conferir o código.');
+      setErro('Não foi possível falar com o ParaLelo para conferir o código.');
     }
   };
 
-  // Login oficial Facebook/Instagram: mesmo OAuth Meta pelo banco
+  // Login oficial Facebook/Instagram: mesmo OAuth Meta pelo ParaLelo
   // do ParaLelo já provado na tela de login. A volta cai no
   // Metaverso; sem convite/perfil, o aviso aparece na tela (nunca
   // volta calado). X de lado: não chama provedor não configurado.
@@ -247,7 +247,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
             <div className="lista-item-titulo">WhatsApp</div>
             <div className="lista-item-sub">
               {estadoWhats === 'confirmado'
-                ? `✓ Confirmado no banco · ${whats!.numeroMascarado} (por código)`
+                ? `✓ Confirmado no ParaLelo · ${whats!.numeroMascarado} (por código)`
                 : estadoWhats === 'salvo'
                   ? `Salvo · ${whats!.numeroMascarado} — falta confirmar`
                   : 'Não conectado'}
@@ -281,7 +281,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
             <h3>Confirmar o WhatsApp</h3>
             <p>
               O número está salvo, mas ainda não está verificado. A confirmação de verdade é
-              pelo código verificado no servidor e gravado no banco.
+              pelo código verificado no ParaLelo e gravado.
             </p>
             {!whats.numero && (
               <>
@@ -310,7 +310,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
                 </div>
                 <p className="nota-honesta">
                   Abrir o WhatsApp à mão NÃO confirma o número. Confirmado só pelo código
-                  verificado no servidor e gravado no banco, abaixo.
+                  verificado no ParaLelo e gravado, abaixo.
                 </p>
               </>
             )}
@@ -319,7 +319,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
             {businessConfigurado === null && <p style={{ color: 'var(--muted)' }}>Verificando se a verificação por código está ligada…</p>}
             {businessConfigurado === false && (
               <p className="nota-honesta">
-                A configurar — a verificação por código ainda não está ligada no servidor.
+                A configurar — a verificação por código ainda não está ligada no ParaLelo.
                 Enquanto isso, o número fica salvo e NÃO confirmado.
               </p>
             )}
@@ -404,7 +404,7 @@ export default function Redes({ conexoes, externos, config, onSalvarConexoes, on
 
               {!oauthConectado && r.chave !== 'x' && (
                 <p className="nota-honesta">
-                  Login oficial pelo banco do ParaLelo{r.chave === 'instagram' ? ' — Instagram entra pela conta Meta/Facebook' : ''}. Depois de autorizar, você volta para o Metaverso já conectado.
+                  Login oficial pelo ParaLelo do ParaLelo{r.chave === 'instagram' ? ' — Instagram entra pela conta Meta/Facebook' : ''}. Depois de autorizar, você volta para o Metaverso já conectado.
                 </p>
               )}
               {!oauthConectado && (

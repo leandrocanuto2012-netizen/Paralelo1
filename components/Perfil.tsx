@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, Carimbo, DescricaoAcessibilidade, Laudo, Perfil, Post, Privacidade, Topico, Visibilidade } from '../lib/types';
-import type { StatusSupabase } from '../lib/supabase';
 import type { ConsentimentoLGPD } from '../lib/lgpd';
 import { TERMO_LGPD_SECOES, formatarConsentimento } from '../lib/lgpd';
 import { nivelRecompensa, temLaudoAprovado, validarFoto, validarLaudo } from '../lib/store';
@@ -11,7 +10,6 @@ import ConfigurarPermissoes from './ConfigurarPermissoes';
 import { CHAVES, gravarJson } from '../lib/store';
 import { registroPermissoes } from '../lib/permissoes';
 import ContaBanco from './ContaBanco';
-import { salvarVisibilidadeRedeBanco } from '../lib/banco';
 import { statusValidacaoEmpresa, validarCadastroEmpresarial } from '../lib/cadastro';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
@@ -30,9 +28,7 @@ interface Props {
   onChangeConfig: (c: Acessibilidade) => void;
   onSalvarPerfil: (p: Perfil) => void;
   onSair: () => void;
-  statusSupabase: StatusSupabase;
-  onTestarSupabase: () => void;
-  testandoSupabase: boolean;
+  onAlterarCadastro: () => void;
   consentimento: ConsentimentoLGPD | null;
   onApagarDados: () => void;
   // Privacidade e Segurança.
@@ -61,9 +57,7 @@ export default function Perfil({
   onChangeConfig,
   onSalvarPerfil,
   onSair,
-  statusSupabase,
-  onTestarSupabase,
-  testandoSupabase,
+  onAlterarCadastro,
   consentimento,
   onApagarDados,
   privacidade,
@@ -570,57 +564,8 @@ export default function Perfil({
       </div>
 
       <div className="card">
-        <h2>Banco do ParaLelo</h2>
-        {!statusSupabase.configurado && (
-          <p className="card-sub">
-            O Supabase não está configurado neste ambiente. Os dados ficam só no seu navegador — o app funciona
-            inteiro assim. Para ligar o espelho, configure NEXT_PUBLIC_SUPABASE_URL e
-            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY no Render.
-          </p>
-        )}
-        {statusSupabase.configurado && statusSupabase.acessivel === true && (
-          <p className="card-sub">Banco conectado com a sua conta. Os dados também são espelhados (fotos nunca saem do app).</p>
-        )}
-        {statusSupabase.configurado && statusSupabase.estado === 'sem-sessao' && (
-          <p className="card-sub">
-            Entre na conta do banco aqui embaixo para ver e gravar o conteúdo gravado nele. Os dados deste
-            aparelho continuam aqui e nada se perde.
-          </p>
-        )}
-        {statusSupabase.configurado && statusSupabase.estado === 'sessao-vencida' && (
-          <div className="aviso">{statusSupabase.erro || 'Sua sessão do banco venceu. Entre de novo na conta do banco.'}</div>
-        )}
-        {statusSupabase.configurado && statusSupabase.acessivel === false && statusSupabase.estado === 'erro' && (
-          <div className="aviso">
-            {statusSupabase.erro || 'O banco recusou a leitura.'} Os dados deste aparelho continuam aqui e nada se perde.
-          </div>
-        )}
-        {statusSupabase.configurado && (
-          <>
-            <button
-              type="button"
-              className="btn secundario"
-              onClick={onTestarSupabase}
-              disabled={testandoSupabase}
-            >
-              {testandoSupabase ? 'Testando…' : 'Testar conexão Supabase'}
-            </button>
-            {statusSupabase.testadoEm ? (
-              <p role="status" className="card-sub">
-                Último teste às {new Date(statusSupabase.testadoEm).toLocaleTimeString('pt-BR')} —{' '}
-                {statusSupabase.acessivel === true
-                  ? 'conectado ✓'
-                  : statusSupabase.estado === 'sem-sessao'
-                    ? 'entre na conta do banco'
-                    : statusSupabase.estado === 'sessao-vencida'
-                      ? 'sessão vencida, entre de novo'
-                      : statusSupabase.acessivel === false
-                        ? 'erro no banco'
-                        : 'não testado'}
-              </p>
-            ) : null}
-          </>
-        )}
+        <h2>Conta ParaLelo</h2>
+        <p className="card-sub">Entre com e-mail e senha para usar a mesma conta em outro aparelho.</p>
         <ContaBanco perfil={perfil} />
       </div>
 
@@ -786,27 +731,17 @@ export default function Perfil({
 
       <div className="card">
         <h2>Ficar visível na rede</h2>
-        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 44 }}>
-          <input
-            type="checkbox"
-            checked={perfil.visivelNaRede === true}
-            onChange={async (e) => {
-              const visivel = e.target.checked;
-              const r = await salvarVisibilidadeRedeBanco(visivel);
-              if (r.ok) onSalvarPerfil({ ...perfil, visivelNaRede: visivel });
-              void falar(r.mensagem, config);
-              window.alert(r.mensagem);
-            }}
-            style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }}
-          />
-          <span>
-            <strong>Ficar visível na rede</strong> — marcando, você aparece nas buscas do
-            ParaLelo (pessoas, comunidades e áreas, conforme o tipo da sua conta).
-            Sem marcar, seu perfil não aparece em busca pública.
-            {perfil.visivelNaRede === undefined &&
-              ' Você ainda não escolheu (conta antiga): marque aqui para ser encontrado nas buscas.'}
-          </span>
-        </label>
+        <p className="card-sub" role="status">
+          {perfil.visivelNaRede === true
+            ? 'Você está visível na rede e aparece nas buscas.'
+            : perfil.visivelNaRede === false
+              ? 'Você não está visível na rede e não aparece em busca pública.'
+              : 'Você ainda não escolheu. Confirme no cadastro para ser encontrado nas buscas.'}
+        </p>
+        <p className="card-sub">A escolha é uma só, no início do cadastro. Aqui você só vê o estado atual.</p>
+        <button type="button" className="btn secundario" onClick={onAlterarCadastro}>
+          Alterar no cadastro
+        </button>
       </div>
 
       <div className="card">

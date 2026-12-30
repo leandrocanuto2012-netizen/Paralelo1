@@ -18,7 +18,7 @@ import { lerSessaoBanco, sessaoBancoValida } from './banco';
 
 export interface StatusSupabase {
   configurado: boolean;
-  acessivel: boolean | null; // null = ainda não testado ou sem sessão do banco
+  acessivel: boolean | null; // null = ainda não testado ou sem sessão da conta
   // SQL v2 (2026-12-29): leitura de conteúdo é só para authenticated.
   // Sem sessão não é erro de configuração nem pede SQL: é entrar.
   estado?: 'sem-sessao' | 'sessao-vencida' | 'conectado' | 'erro';
@@ -39,11 +39,11 @@ function base(): { url: string; chave: string } | null {
   return { url, chave };
 }
 
-// Testa leitura na tabela profiles (1 linha) COM a sessão do banco.
+// Testa leitura na tabela profiles (1 linha) COM a sessão da conta.
 // O SQL v2 tirou a leitura do papel anon de propósito: conteúdo só
-// para quem entrou na conta do banco. Sem sessão, não chamamos leitura
+// para quem entrou na conta ParaLelo. Sem sessão, não chamamos leitura
 // anon nenhuma (o 401 era o desenho funcionando, não erro) e o estado
-// é honesto: entrar para ver o conteúdo do banco, dado local intacto.
+// é honesto: entrar para ver o conteúdo do ParaLelo, dado local intacto.
 export async function testarSupabase(): Promise<StatusSupabase> {
   const resultado = await testarSupabaseInterno();
   return { ...resultado, testadoEm: Date.now() };
@@ -60,7 +60,7 @@ async function testarSupabaseInterno(): Promise<StatusSupabase> {
           configurado: true,
           acessivel: null,
           estado: 'sessao-vencida',
-          erro: 'Sua sessão do banco venceu. Entre de novo na conta do banco para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
+          erro: 'Sua sessão da conta venceu. Entre de novo na conta ParaLelo para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
         }
       : { configurado: true, acessivel: null, estado: 'sem-sessao' };
   }
@@ -78,21 +78,21 @@ async function testarSupabaseInterno(): Promise<StatusSupabase> {
         configurado: true,
         acessivel: false,
         estado: 'sessao-vencida',
-        erro: 'Sua sessão do banco não foi aceita. Entre de novo na conta do banco para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
+        erro: 'Sua sessão da conta não foi aceita. Entre de novo na conta ParaLelo para ver o conteúdo gravado nele. Os dados deste aparelho continuam aqui e nada se perde.',
       };
     }
     return {
       configurado: true,
       acessivel: false,
       estado: 'erro',
-      erro: `O banco recusou a leitura (HTTP ${resp.status}). Tente de novo; os dados deste aparelho continuam aqui.`,
+      erro: `Não foi possível concluir agora a leitura (HTTP ${resp.status}). Tente de novo; os dados deste aparelho continuam aqui.`,
     };
   } catch (e) {
     return {
       configurado: true,
       acessivel: false,
       estado: 'erro',
-      erro: e instanceof Error ? e.message : 'Sem conexão com o banco.',
+      erro: e instanceof Error ? e.message : 'Sem conexão agora.',
     };
   }
 }
@@ -124,7 +124,7 @@ export async function espelharRegistro(
   }
 }
 
-// Espelha e devolve a linha criada (com o id gerado pelo banco), ou null.
+// Espelha e devolve a linha criada (com o id gerado pelo ParaLelo), ou null.
 // O id devolvido fica no mapa local (paralelo-supabase-map-v1) para ligar
 // os registros locais aos remotos (author_id, post_id, etc.).
 export async function espelharERetornar(
@@ -295,45 +295,45 @@ export interface DescricaoStatusSupabase {
 export function descricaoStatus(status: StatusSupabase): DescricaoStatusSupabase {
   if (!status.configurado) {
     return {
-      titulo: 'Sem configuração',
+      titulo: 'Não foi possível carregar agora',
       detalhe:
-        'O banco não está configurado neste ambiente. Os dados ficam só no seu navegador — o app funciona inteiro assim.',
+        'Não foi possível carregar agora. Os dados deste aparelho continuam aqui.',
       orientacao:
-        'Para ligar o banco, configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY no painel do Render (nunca coloque os valores no repositório).',
+        'Não foi possível concluir agora. Tente novamente.',
     };
   }
   if (status.estado === 'sem-sessao') {
     return {
-      titulo: 'Entre para ver o banco',
+      titulo: 'Entre na sua conta ParaLelo',
       detalhe:
-        'O conteúdo gravado no banco só aparece para quem entrou na conta do banco. Os dados deste aparelho continuam aqui e nada se perde.',
-      orientacao: 'Entre na conta do banco aqui no Perfil para ver e gravar o conteúdo do banco.',
+        'O conteúdo gravado só aparece para quem entrou na conta ParaLelo. Os dados deste aparelho continuam aqui e nada se perde.',
+      orientacao: 'Entre na conta ParaLelo aqui no Perfil para ver e gravar o conteúdo do ParaLelo.',
     };
   }
   if (status.estado === 'sessao-vencida') {
     return {
       titulo: 'Sessão vencida',
-      detalhe: status.erro || 'Sua sessão do banco venceu. Entre de novo na conta do banco.',
-      orientacao: 'Entre de novo na conta do banco aqui no Perfil.',
+      detalhe: status.erro || 'Sua sessão da conta venceu. Entre de novo na conta ParaLelo.',
+      orientacao: 'Entre de novo na conta ParaLelo aqui no Perfil.',
     };
   }
   if (status.acessivel === true) {
     return {
       titulo: 'Conectado',
-      detalhe: 'Você entrou no banco e a leitura autenticada funcionou. Os dados também são espelhados quando a escrita permite.',
+      detalhe: 'Você entrou no ParaLelo e a leitura autenticada funcionou. Os dados também são espelhados quando a escrita permite.',
       orientacao: null,
     };
   }
   if (status.acessivel === false) {
     return {
-      titulo: 'Erro no banco',
-      detalhe: status.erro || 'O banco recusou a leitura.',
+      titulo: 'Não foi possível carregar agora',
+      detalhe: 'Não foi possível carregar agora. Tente novamente.',
       orientacao: 'Tente de novo. Os dados deste aparelho continuam aqui e nada se perde.',
     };
   }
   return {
     titulo: 'Não testado',
     detalhe: 'A conexão ainda não foi testada neste aparelho.',
-    orientacao: 'Toque em “Testar conexão”.',
+    orientacao: null,
   };
 }

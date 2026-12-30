@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         erro: 'nao-configurado',
-        mensagem: 'A revogação no servidor precisa do Supabase configurado.',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       },
       { status: 501 },
     );
@@ -39,10 +39,10 @@ export async function POST(req: Request) {
         erro: 'falha-gravacao',
         detalheBanco: gravou.codigo || (gravou.status ? `HTTP ${gravou.status}` : 'sem-resposta'),
         mensagem: tabelaFaltando
-          ? 'Não consegui gravar o cancelamento no banco: a tabela de convites ainda não existe no Supabase do ParaLelo. Rode o SQL dos convites (paralelo-convites.sql) uma vez e tente de novo.'
+          ? 'Não foi possível concluir agora. Tente novamente.'
           : semPermissao
-            ? 'Não consegui gravar o cancelamento no banco: o banco recusou por permissão nas tabelas de convite. Rode a versão atualizada do SQL dos convites (paralelo-convites.sql, com os grants) uma vez no Supabase do ParaLelo e tente de novo.'
-            : 'Não consegui gravar o cancelamento no banco agora. Tente de novo em instantes.',
+            ? 'Não foi possível concluir agora. Tente novamente.'
+            : 'Não consegui gravar o cancelamento no ParaLelo agora. Tente de novo em instantes.',
       },
       { status: 502 },
     );

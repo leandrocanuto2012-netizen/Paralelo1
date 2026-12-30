@@ -1,9 +1,9 @@
 // Verificação de WhatsApp por código — conferência NO SERVIDOR.
 // POST { acao:'enviar', numero }  → envia o código pela API Business
 //   e devolve só um desafio assinado (o código NUNCA vai ao cliente).
-// POST { acao:'conferir', numero, codigo, desafio } → o servidor
-//   confere; só então o app pode gravar a confirmação no banco.
-// Exige sessão real da conta do banco. Sem credenciais Business ou
+// POST { acao:'conferir', numero, codigo, desafio } → o ParaLelo
+//   confere; só então o app pode gravar a confirmação no ParaLelo.
+// Exige sessão real da conta ParaLelo. Sem credenciais Business ou
 // sem segredo do desafio, 501 'nao-configurado' e nada é confirmado.
 // Abrir o wa.me à mão NÃO confirma número (manual declarado na tela).
 
@@ -18,7 +18,7 @@ import {
 } from '../../../lib/whatsapp-business';
 
 // Tentativas por desafio (memória do processo; o desafio expira em
-// 10 min). Reiniciar o servidor zera o contador, mas não o prazo.
+// 10 min). Reiniciar o ParaLelo zera o contador, mas não o prazo.
 const tentativas = new Map<string, number>();
 const MAX_TENTATIVAS = 5;
 
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         erro: 'nao-configurado',
-        mensagem: 'A verificação por código ainda não está configurada no servidor. O número continua NÃO confirmado.',
+        mensagem: 'A verificação por código ainda não está disponível no ParaLelo. O número continua NÃO confirmado.',
       },
       { status: 501 },
     );
@@ -59,7 +59,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         erro: auth.erro === 'nao-configurado' ? 'nao-configurado' : 'sem-sessao-banco',
-        mensagem: 'Para verificar o WhatsApp, entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) e tente de novo.',
+        mensagem: 'Para verificar o WhatsApp, entre na sua conta ParaLelo (Perfil → Conta ParaLelo) e tente de novo.',
       },
       { status: auth.erro === 'nao-configurado' ? 501 : 401 },
     );

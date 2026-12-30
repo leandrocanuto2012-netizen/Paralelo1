@@ -62,7 +62,7 @@ interface Props {
   // Validação de conta empresarial/clínica: a conta abre aguardando
   // o administrador conferir a veracidade; só aprovada usa a rede.
   // perfilEmpresarial = conta empresarial deste aparelho (se houver);
-  // empresasBanco = fila gravada no banco (outros aparelhos).
+  // empresasBanco = fila gravada (outros aparelhos).
   perfilEmpresarial: Perfil | null;
   onResolverValidacaoEmpresa: (decisao: 'aprovar' | 'rejeitar', motivo: string) => string | null;
   empresasBanco: EmpresaBanco[];
@@ -115,7 +115,7 @@ export default function Admin(props: Props) {
     laudo,
   } = props;
 
-  // Login do admin no banco: e-mail + senha da conta do Supabase.
+  // Login do admin no ParaLelo: e-mail + senha da conta do Supabase.
   const [usuario, setUsuario] = useState(adminEmail ?? '');
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [senha, setSenha] = useState('');
@@ -137,8 +137,8 @@ export default function Admin(props: Props) {
 
   const carregarUsuariosRede = async () => {
     const [u, c] = await Promise.all([
-      listarUsuariosAdminBanco().catch(() => ({ estado: 'erro' as const, usuarios: [], mensagem: 'Sem conexão com o banco.' })),
-      listarConvitesAdminBanco().catch(() => ({ estado: 'erro' as const, convites: [], mensagem: 'Sem conexão com o banco.' })),
+      listarUsuariosAdminBanco().catch(() => ({ estado: 'erro' as const, usuarios: [], mensagem: 'Sem conexão agora.' })),
+      listarConvitesAdminBanco().catch(() => ({ estado: 'erro' as const, convites: [], mensagem: 'Sem conexão agora.' })),
     ]);
     setUsuariosRede(u.usuarios);
     setConvitesRede(c.convites);
@@ -246,17 +246,17 @@ export default function Admin(props: Props) {
         <div className="card">
           <h2>Área Admin — login</h2>
           <p className="card-sub">
-            Só o Leandro entra aqui, com o <strong>e-mail e a senha da conta do banco</strong> (Supabase).
+            Só o Leandro entra aqui, com o <strong>e-mail e a senha da conta ParaLelo</strong>.
             Quem libera é o banco: só abre para o usuário incluído na tabela de administradores —
             não existe mais conta de admin guardada neste aparelho.
           </p>
           {erro && <div className="erro" role="alert">{erro}</div>}
           <div className="campo">
-            <label htmlFor="admin-login-usuario">E-mail do administrador (conta do banco)</label>
-            <input id="admin-login-usuario" name="paralelo-admin-email" type="email" placeholder="seu e-mail da conta do banco" value={usuario} onChange={(e) => setUsuario(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') void entrar(); }} />
+            <label htmlFor="admin-login-usuario">E-mail do administrador (conta ParaLelo)</label>
+            <input id="admin-login-usuario" name="paralelo-admin-email" type="email" placeholder="seu e-mail da conta ParaLelo" value={usuario} onChange={(e) => setUsuario(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') void entrar(); }} />
           </div>
           <div className="campo">
-            <label htmlFor="admin-login-senha">Senha da conta do banco</label>
+            <label htmlFor="admin-login-senha">Senha da conta ParaLelo</label>
             <input
               id="admin-login-senha"
               name="paralelo-admin-senha"
@@ -276,8 +276,8 @@ export default function Admin(props: Props) {
           <div className="divisor">ou entre como administrador com a sua conta</div>
           <p className="card-sub">
             Google, Facebook, Instagram (Meta), X ou link no e-mail: depois de autorizar, você volta
-            para cá e o banco confere se esse usuário é o administrador. Conta nova sem estar na
-            tabela de administradores não abre o Admin.
+            para cá e o ParaLelo confere se esse usuário é o administrador. Conta nova sem ser
+            administrador confirmado não abre o Admin.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" className="btn secundario" onClick={() => { const e = entrarComProvedorBanco('google'); if (e) setErro(e); }}>Google</button>
@@ -307,7 +307,7 @@ export default function Admin(props: Props) {
       <div className="card">
         <h2>Área Admin {naoLidos > 0 && <span className="chip" style={{ background: '#c0392b', color: '#fff' }}>{naoLidos} alertas</span>}</h2>
         <p className="card-sub">
-          Painel de administração da rede (administrador validado no banco) — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {amigos.length + familiares.length} pessoas, {bloqueados.length} bloqueados.
+          Painel de administração da rede (administrador confirmado) — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {amigos.length + familiares.length} pessoas, {bloqueados.length} bloqueados.
         </p>
         {erro && <div className="erro" role="alert">{erro}</div>}
         {aviso && <div className="sucesso" role="status">{aviso}</div>}
@@ -437,9 +437,9 @@ export default function Admin(props: Props) {
 
 
       <div className="card">
-        <h2>Usuários da rede no banco ({usuariosRede.length})</h2>
+        <h2>Usuários da rede ({usuariosRede.length})</h2>
         <p className="card-sub">
-          Todos os perfis gravados no banco, inclusive invisíveis e legados — só o Admin vê esta lista,
+          Todos os perfis gravados no ParaLelo, inclusive invisíveis e legados — só o Admin vê esta lista,
           sem contato privado. Busca pública continua só para quem marcou "Ficar visível na rede".
           Administrador canônico: somente {EMAIL_ADMIN_CANONICO} (public.admins); outra conta não abre Admin.
         </p>
@@ -454,13 +454,13 @@ export default function Admin(props: Props) {
           />
         </div>
         <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => void carregarUsuariosRede()}>
-          Atualizar usuários do banco
+          Atualizar usuários da rede
         </button>
         {erroUsuariosRede && <div className="aviso" role="status">{erroUsuariosRede}</div>}
         {filtrarUsuariosAdmin(usuariosRede, buscaUsuarioRede).length === 0 && (
           <p style={{ color: 'var(--muted)' }}>
-            Nenhum usuário com esse nome/@ no banco. Se a pessoa só entrou pelo Google e nunca completou
-            o cadastro, ela pode estar sem perfil no banco — peça para reabrir o link de convite e concluir.
+            Nenhum usuário com esse nome/@ no ParaLelo. Se a pessoa só entrou pelo Google e nunca completou
+            o cadastro, ela pode estar sem perfil no ParaLelo — peça para reabrir o link de convite e concluir.
           </p>
         )}
         {filtrarUsuariosAdmin(usuariosRede, buscaUsuarioRede).map((u) => (
@@ -478,7 +478,7 @@ export default function Admin(props: Props) {
           </div>
         ))}
         <h3 style={{ margin: '18px 0 6px' }}>Convites e aceites recentes (de qual identidade saiu)</h3>
-        {convitesRede.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum convite registrado no banco ainda.</p>}
+        {convitesRede.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum convite registrado ainda.</p>}
         {convitesRede.slice(0, 30).map((c, i) => (
           <div key={i} className="lista-item" style={{ flexWrap: 'wrap' }}>
             <div className="lista-item-corpo">
@@ -503,7 +503,7 @@ export default function Admin(props: Props) {
           confere a veracidade dos dados e aprova. Rejeitar exige motivo, para a empresa corrigir e reenviar.
         </p>
         <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={props.onAtualizarEmpresasBanco}>
-          Atualizar fila do banco
+          Atualizar fila de validação
         </button>
         {props.erroEmpresasBanco && <div className="aviso" role="status">{props.erroEmpresasBanco}</div>}
         {!props.perfilEmpresarial && props.empresasBanco.length === 0 && !props.erroEmpresasBanco && (
@@ -547,7 +547,7 @@ export default function Admin(props: Props) {
           <div key={e.id} className="lista-item" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div className="lista-item-corpo">
               <div className="lista-item-titulo">
-                🏥 {e.nome}{e.usuario ? ` (${e.usuario})` : ''} — no banco
+                🏥 {e.nome}{e.usuario ? ` (${e.usuario})` : ''} — no ParaLelo
                 {e.validacao.status === 'pendente' && ' · ⏳ Aguardando sua validação'}
                 {e.validacao.status === 'aprovada' && ' · ✓ Aprovada — uso liberado'}
                 {e.validacao.status === 'rejeitada' && ' · ✗ Rejeitada'}

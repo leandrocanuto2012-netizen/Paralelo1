@@ -3,7 +3,7 @@
 // obrigatórios marcados com *, validação exigente por campo com erro
 // claro e acessível — não salva incompleto nem finge que salvou.
 // Botões grandes, alto contraste e leitura da tela pela voz.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade, Perfil } from '../lib/types';
 import { validarFoto } from '../lib/store';
 import type { DadosEmpresa, ErrosCadastro, TipoConta } from '../lib/cadastro';
@@ -21,6 +21,8 @@ import {
   validarCadastroPessoal,
 } from '../lib/cadastro';
 import { falar, textoCriarPerfil } from '../lib/voz';
+import { buscarPerfilBanco } from '../lib/banco';
+import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import { useAnuncioAutomatico } from './useAnuncio';
 
 interface Props {
@@ -74,6 +76,36 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
   const [modalidadeSessao, setModalidadeSessao] = useState(emp?.modalidadeSessao || '');
   const [declaracao, setDeclaracao] = useState(Boolean(emp?.declaracaoResponsabilidade));
   const [visivelNaRede, setVisivelNaRede] = useState(Boolean(perfilInicial.visivelNaRede));
+  // F5/reabrir: relê a escolha já gravada antes de liberar o check.
+  // Enquanto confere, fica desabilitado (sem piscar desmarcado) e
+  // nada é salvo por montar a tela; erro mantém o último estado.
+  const [conferindoVisibilidade, setConferindoVisibilidade] = useState(true);
+  const [avisoVisibilidade, setAvisoVisibilidade] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    // Rede lenta/timeout: para de conferir, mantém o último estado
+    // conhecido e libera o check — sem desmarcar, sem recarregar e
+    // sem gravar nada por efeito de montagem.
+    const limite = new Promise<never>((_, rejeitar) =>
+      setTimeout(() => rejeitar(new Error('timeout')), 8000),
+    );
+    Promise.race([buscarPerfilBanco(), limite])
+      .then((r) => {
+        if (!vivo) return;
+        if (r.perfil) {
+          const reconciliado = reconciliarVisivelNaRede(perfilInicial.visivelNaRede, r.perfil.visivelNaRede);
+          if (reconciliado !== undefined) setVisivelNaRede(reconciliado);
+        } else if (r.erro) {
+          setAvisoVisibilidade('Não foi possível conferir agora. Sua escolha anterior foi mantida.');
+        }
+      })
+      .catch(() => {
+        if (vivo) setAvisoVisibilidade('Não foi possível conferir agora. Sua escolha anterior foi mantida.');
+      })
+      .finally(() => { if (vivo) setConferindoVisibilidade(false); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [erros, setErros] = useState<ErrosCadastro>({});
   const [ouvindo, setOuvindo] = useState(false);
   const inputFoto = useRef<HTMLInputElement>(null);
@@ -286,6 +318,8 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
               id="cadastro-visivel-na-rede"
               type="checkbox"
               checked={visivelNaRede}
+              disabled={conferindoVisibilidade}
+              aria-describedby={conferindoVisibilidade || avisoVisibilidade ? 'cadastro-visivel-estado' : undefined}
               onChange={(e) => setVisivelNaRede(e.target.checked)}
               style={{ width: 24, height: 24, flex: '0 0 auto', marginTop: 2 }}
             />
@@ -293,9 +327,14 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
               <strong>Ficar visível na rede</strong> — marcando, você aparece nas buscas do
               ParaLelo (pessoas, comunidades e áreas, conforme o tipo da sua conta) para
               quem já está na rede te encontrar. Sem marcar, seu perfil não aparece em
-              busca pública. Você pode mudar isso depois no Perfil.
+              busca pública. Para mudar depois, volte ao cadastro — é o mesmo check, sem outro controle.
             </span>
           </label>
+          {(conferindoVisibilidade || avisoVisibilidade) && (
+            <p id="cadastro-visivel-estado" className="ajuda" role="status">
+              {conferindoVisibilidade ? 'Conferindo sua escolha…' : avisoVisibilidade}
+            </p>
+          )}
         </div>
 
         {tipoConta === 'empresarial' && (

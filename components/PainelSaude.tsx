@@ -86,7 +86,7 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    const acesso = await meuAcessoSaudeBanco().catch(() => ({ estado: 'erro' as const, dados: null, mensagem: 'Sem conexão com o banco.' }));
+    const acesso = await meuAcessoSaudeBanco().catch(() => ({ estado: 'erro' as const, dados: null, mensagem: 'Sem conexão agora.' }));
     if (acesso.estado === 'sem-sessao') {
       setSemSessao(true);
       setCarregando(false);
@@ -124,7 +124,7 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
       <div className="card">
         <h3 style={{ margin: '8px 0 6px' }}>Minha saúde no ParaLelo</h3>
         <p className="ajuda" role="status">
-          Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para ver agendamentos,
+          Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para ver agendamentos,
           vínculos e receituários gravados. Sem entrar, nada é fingido.
         </p>
       </div>
@@ -145,7 +145,7 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
   const buscarPessoa = async () => {
     const r = await buscarAmigosBanco(termoPessoa).catch(() => ({ estado: 'erro' as const, pessoas: [], mensagem: 'Sem conexão.' }));
     setPessoas(r.pessoas);
-    if (r.estado !== 'ok') setMsg(r.mensagem || 'Entre na conta do banco para buscar.');
+    if (r.estado !== 'ok') setMsg(r.mensagem || 'Entre na conta ParaLelo para buscar.');
     else if (!r.pessoas.length) setMsg('Nenhuma pessoa visível na rede encontrada com essa busca. Só aparece quem marcou "Ficar visível na rede" e consentiu contato.');
   };
 
@@ -154,11 +154,11 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
       <h3 style={{ margin: '8px 0 6px' }}>
         {profissional ? 'Meu painel profissional de saúde' : 'Minha saúde: agendamentos, vínculos e receituários'}
       </h3>
-      {carregando && <p className="ajuda">Carregando do banco…</p>}
+      {carregando && <p className="ajuda">Carregando do ParaLelo…</p>}
       {erro && <div className="erro" role="alert">{erro}</div>}
       {msg && <p className="ajuda" role="status">{msg}</p>}
       <button type="button" className="btn secundario pequeno" style={{ minHeight: 48 }} onClick={() => void carregar()}>
-        Atualizar do banco
+        Atualizar do ParaLelo
       </button>
 
       {pendenteSaude && (
@@ -320,7 +320,7 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
               inicio: inicio.toISOString(), fim: new Date(inicio.getTime() + 50 * 60000).toISOString(), motivo: motivoAgenda,
             }));
           }}>
-            Agendar consulta gravando no banco
+            Agendar consulta salvando
           </button>
         </div>
       )}
@@ -431,7 +431,7 @@ export default function PainelSaude({ config, area, onConversarDirect }: Props) 
               if (!medicoReceita) { setMsg('Escolha o médico com vínculo ativo. Sem vínculo, primeiro solicite o vínculo medicinal.'); return; }
               avisar(await solicitarReceitaBanco({ medicoId: medicoReceita, medicamento, uso, motivo: motivoReceita, anexoAnteriorUrl: anexoAnterior }));
             }}>
-              Solicitar receita gravando no banco
+              Solicitar receita salvando
             </button>
           </div>
         )}

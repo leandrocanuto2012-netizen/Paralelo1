@@ -114,7 +114,7 @@ export function redesDoMetaverso(conexoes: Conexoes): PlanetaRede[] {
   ];
 }
 
-// Sessão real do banco (Supabase Auth): o provedor que autenticou a
+// Sessão real do ParaLelo (Supabase Auth): a entrada que autenticou a
 // pessoa comprova a conexão. Facebook e Instagram entram pela mesma
 // conta Meta/Facebook — não existe provedor Instagram separado aqui,
 // e a tela declara isso. Salvo à mão continua NÃO conectado; sem
@@ -167,7 +167,7 @@ export function conexoesComSessaoBanco(conexoes: Conexoes, sessao: SessaoRedesBa
 }
 
 // ---------- Buscar comunidades (ordem do Leandro, 2026-12-30) ----------
-// Só comunidade pública real do banco aparece; privada nunca entra
+// Só comunidade pública real do ParaLelo aparece; privada nunca entra
 // na busca. Membros = contagem real de memberships ativas, nunca
 // inventada. Entrar em pública grava membership; privada é por
 // convite/solicitação fora da busca.

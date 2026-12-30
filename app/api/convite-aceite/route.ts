@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   const supabase = supabasePublicoDeEnv(process.env);
   if (!supabase) {
     return Response.json(
-      { ok: false, erro: 'nao-configurado', mensagem: 'O registro do aceite precisa do Supabase configurado.' },
+      { ok: false, erro: 'nao-configurado', mensagem: 'Não foi possível concluir agora. Tente novamente.' },
       { status: 501 },
     );
   }

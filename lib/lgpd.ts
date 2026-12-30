@@ -51,9 +51,9 @@ export const TERMO_LGPD_SECOES: { titulo: string; texto: string }[] = [
   {
     titulo: 'Onde os dados ficam',
     texto:
-      'Os dados ficam guardados no seu próprio aparelho (no navegador). Se o Supabase estiver configurado, ' +
+      'Não foi possível concluir agora. Tente novamente.' +
       'uma cópia simples também vai para lá, só para espelhar: as fotos nunca saem do aparelho e o número ' +
-      'do WhatsApp nunca vai inteiro, só mascarado. Sem o Supabase, o app funciona inteiro mesmo assim.',
+      'Não foi possível concluir agora. Tente novamente.',
   },
   {
     titulo: 'Nada é vendido a terceiros',

@@ -1,7 +1,7 @@
 // Procurar nas áreas (Farmácias, Clínicas, Médicos, Mentores) —
-// mesmo padrão de Amigos: só cadastro real do banco, nada de
+// mesmo padrão de Amigos: só cadastro real do ParaLelo, nada de
 // cadastrar por nome, nada inventado. Empresa pendente/rejeitada
-// não aparece; mentor só quem se declarou mentor no banco.
+// não aparece; mentor só quem se declarou mentor no ParaLelo.
 import { useEffect, useRef, useState } from 'react';
 import type { Acessibilidade } from '../lib/types';
 import {
@@ -24,31 +24,31 @@ const TEXTOS: Record<AreaBuscaEmpresa | 'mentores', { titulo: string; rotulo: st
     titulo: 'Procurar farmácia / Localizar farmácia',
     rotulo: 'Nome, @, especialidade ou cidade',
     exemplo: 'Ex.: @far, farmácia, manipulacao, São José',
-    vazio: 'Nenhuma farmácia aprovada e cadastrada no banco encontrada com essa busca.',
+    vazio: 'Nenhuma farmácia aprovada e cadastrada encontrada com essa busca.',
   },
   clinicas: {
     titulo: 'Procurar clínica / Localizar clínica',
     rotulo: 'Nome, @, especialidade ou cidade',
     exemplo: 'Ex.: @cli, fisioterapia, São José',
-    vazio: 'Nenhuma clínica aprovada e cadastrada no banco encontrada com essa busca.',
+    vazio: 'Nenhuma clínica aprovada e cadastrada encontrada com essa busca.',
   },
   medicos: {
     titulo: 'Procurar médico / Localizar médico',
     rotulo: 'Nome, @, especialidade ou cidade',
     exemplo: 'Ex.: @dra, cardiologia, São José',
-    vazio: 'Nenhum médico ou clínica com registro profissional aprovado no banco encontrado com essa busca.',
+    vazio: 'Nenhum médico ou clínica com registro profissional aprovado encontrado com essa busca.',
   },
   terapias: {
     titulo: 'Procurar clínica de terapias / Localizar terapias',
     rotulo: 'Nome, @, tipo de terapia ou cidade',
     exemplo: 'Ex.: @ter, fisioterapia, psicologia, São José',
-    vazio: 'Nenhuma clínica de terapias aprovada e visível no banco encontrada com essa busca.',
+    vazio: 'Nenhuma clínica de terapias aprovada e visível na rede encontrada com essa busca.',
   },
   mentores: {
     titulo: 'Procurar mentor / Localizar mentor',
     rotulo: 'Nome, @ ou área',
     exemplo: 'Ex.: @car, negócios, estudos',
-    vazio: 'Nenhum mentor declarado e cadastrado no banco encontrado com essa busca.',
+    vazio: 'Nenhum mentor declarado e cadastrado encontrado com essa busca.',
   },
 };
 
@@ -84,7 +84,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
   const avisarAcao = (m: string) => { setAcaoMsg(m); void falar(m, config); };
 
   const solicitarAgendamento = async (e: EmpresaBusca) => {
-    if (!meuId) { avisarAcao('Entre na conta do banco para solicitar. Nada foi fingido.'); return; }
+    if (!meuId) { avisarAcao('Entre na conta ParaLelo para solicitar. Nada foi fingido.'); return; }
     const inicio = new Date(dataHora);
     if (!dataHora || Number.isNaN(inicio.getTime())) { avisarAcao('Escolha data e horário do atendimento.'); return; }
     const fim = new Date(inicio.getTime() + Math.max(10, Number(duracaoMin) || 50) * 60000);
@@ -96,7 +96,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
     const r = await criarAgendamentoBanco({
       profissionalId: e.id, solicitanteId: meuId, tipo, modalidade,
       inicio: inicio.toISOString(), fim: fim.toISOString(), motivo: motivoAgendamento,
-    }).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+    }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
     avisarAcao(r.mensagem);
     if (r.ok) { setAgendandoId(null); setMotivoAgendamento(''); }
   };
@@ -105,15 +105,15 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
     const minhaSeq = ++seq.current;
     setEstado('buscando');
     if (area === 'mentores') {
-      const r = await buscarMentoresBanco(busca).catch(() => ({ estado: 'erro' as const, mentores: [], mensagem: 'Sem conexão com o banco para buscar agora.' }));
+      const r = await buscarMentoresBanco(busca).catch(() => ({ estado: 'erro' as const, mentores: [], mensagem: 'Sem conexão agora para buscar.' }));
       if (minhaSeq !== seq.current) return;
       setMentores(r.mentores);
       if (r.estado === 'sem-sessao') {
         setEstado('sem-sessao');
-        setMsg('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para procurar mentores cadastrados. Sem entrar, nenhuma busca é fingida.');
+        setMsg('Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para procurar mentores cadastrados. Sem entrar, nenhuma busca é fingida.');
       } else if (r.estado === 'erro') {
         setEstado('erro');
-        setMsg(r.mensagem || 'O banco recusou a busca agora. Tente de novo.');
+        setMsg(r.mensagem || 'Não foi possível concluir agora a busca agora. Tente de novo.');
       } else if (!r.mentores.length) {
         setEstado('vazio');
         setMsg(textos.vazio);
@@ -123,15 +123,15 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
       }
       return;
     }
-    const r = await buscarEmpresasBanco(area, busca).catch(() => ({ estado: 'erro' as const, empresas: [], mensagem: 'Sem conexão com o banco para buscar agora.' }));
+    const r = await buscarEmpresasBanco(area, busca).catch(() => ({ estado: 'erro' as const, empresas: [], mensagem: 'Sem conexão agora para buscar.' }));
     if (minhaSeq !== seq.current) return;
     setEmpresas(r.empresas);
     if (r.estado === 'sem-sessao') {
       setEstado('sem-sessao');
-      setMsg('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para procurar cadastros reais. Sem entrar, nenhuma busca é fingida.');
+      setMsg('Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para procurar cadastros reais. Sem entrar, nenhuma busca é fingida.');
     } else if (r.estado === 'erro') {
       setEstado('erro');
-      setMsg(r.mensagem || 'O banco recusou a busca agora. Tente de novo.');
+      setMsg(r.mensagem || 'Não foi possível concluir agora a busca agora. Tente de novo.');
     } else if (!r.empresas.length) {
       setEstado('vazio');
       setMsg(textos.vazio);
@@ -150,7 +150,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
   const salvarDeclaracao = async () => {
     const r = await salvarDeclaracaoMentorBanco({ mentor: souMentor, area: minhaArea }).catch(() => ({
       ok: false,
-      mensagem: 'Sem conexão com o banco. Nada foi fingido.',
+      mensagem: 'Sem conexão agora. Nada foi fingido.',
     }));
     setMsg(r.mensagem);
     setEstado(r.ok ? 'ok' : 'erro');
@@ -161,7 +161,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
     <div className="card">
       <h3 style={{ margin: '8px 0 6px' }}>{textos.titulo}</h3>
       <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
-        Só aparece quem está realmente cadastrado e aprovado no banco do ParaLelo. Nada aqui é
+        Só aparece quem está realmente cadastrado e aprovado do ParaLelo. Nada aqui é
         inventado e não dá para cadastrar digitando nome.
       </p>
       <div className="campo">
@@ -235,13 +235,13 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
           {area === 'medicos' && meuId && meuId !== e.id && (
             <>
               <button type="button" className="btn secundario pequeno" style={{ minHeight: 48 }} onClick={async () => {
-                const r = await solicitarVinculoBanco({ medicoId: e.id, pacienteId: meuId }).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                const r = await solicitarVinculoBanco({ medicoId: e.id, pacienteId: meuId }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
                 avisarAcao(r.mensagem);
               }}>
                 Solicitar vínculo medicinal (ser paciente)
               </button>
               <button type="button" className="btn secundario pequeno" style={{ minHeight: 48 }} onClick={async () => {
-                const r = await adicionarAmigoBanco(e.id).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                const r = await adicionarAmigoBanco(e.id).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
                 avisarAcao(r.mensagem);
               }}>
                 Solicitar amizade
@@ -273,7 +273,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
                 <input id={`agendar-motivo-${e.id}`} type="text" value={motivoAgendamento} onChange={(ev) => setMotivoAgendamento(ev.target.value)} placeholder="Escreva de forma simples, sem detalhes íntimos" />
               </div>
               <button type="button" className="btn" style={{ minHeight: 52 }} onClick={() => void solicitarAgendamento(e)}>
-                Enviar solicitação gravando no banco
+                Enviar solicitação salvando
               </button>
             </div>
           )}
@@ -318,7 +318,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
         <div style={{ marginTop: 18 }}>
           <h4 style={{ margin: '0 0 6px' }}>Você pode mentorar alguém?</h4>
           <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 10 }}>
-            Só aparece na busca de mentores quem se declarar mentor aqui, gravando no banco.
+            Só aparece na busca de mentores quem se declarar mentor aqui, salvando.
             Quem não se declarar não é listado.
           </p>
           <label style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
@@ -338,7 +338,7 @@ export default function BuscaAreas({ area, config, onConversarDirect, onEscolher
             </div>
           )}
           <button type="button" className="btn secundario" onClick={() => void salvarDeclaracao()}>
-            Gravar minha declaração no banco
+            Gravar minha declaração no ParaLelo
           </button>
         </div>
       )}

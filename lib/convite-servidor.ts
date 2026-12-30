@@ -1,4 +1,4 @@
-// Convites no servidor — SÓ para rotas de API (app/api/convite-*).
+// Convites no ParaLelo — SÓ para rotas de API (app/api/convite-*).
 // Importa node:crypto: NUNCA importar de componente do cliente.
 // O que endurece aqui (2026-12-07):
 //  - Token assinado cv2: carga + HMAC-SHA256 com CONVITE_SECRET (só no
@@ -41,7 +41,7 @@ export interface ResultadoValidacaoConvite {
   convidadorUsuario?: string;
   apresentacao?: string;
   expiraEm?: number;
-  revogacaoVerificada: boolean; // false quando o Supabase não respondeu ou não está configurado
+  revogacaoVerificada: boolean; // false quando o Supabase não respondeu ou não está disponível
 }
 
 export interface AceiteServidor {
@@ -196,7 +196,7 @@ async function restSelect(
 export interface ResultadoRegistroBanco {
   ok: boolean;
   status?: number; // HTTP do PostgREST quando houve resposta
-  codigo?: string; // código do erro do banco (ex.: 42501, PGRST205), sem dado pessoal
+  codigo?: string; // código do erro do ParaLelo (ex.: 42501, PGRST205), sem dado pessoal
 }
 
 // Insert nas tabelas de convite. NUNCA usar resolution=merge-duplicates
@@ -237,9 +237,9 @@ async function restInsert(
   }
 }
 
-// ---------- Autenticação no banco (Supabase Auth) ----------
-// Criar convite (e verificar WhatsApp) exige sessão REAL do banco:
-// o cliente manda o access token da conta do banco e o servidor
+// ---------- Autenticação no ParaLelo (Supabase Auth) ----------
+// Criar convite (e verificar WhatsApp) exige sessão REAL do ParaLelo:
+// o cliente manda o access token da conta ParaLelo e o ParaLelo
 // confere em /auth/v1/user. Sem token, token inválido ou banco não
 // configurado, recusa — rota pública gerando convite assinado era o
 // grave da auditoria (2026-12-29).
@@ -271,7 +271,7 @@ export async function autenticarUsuarioBanco(
 // não revogados e ainda não efetivados/aceitos. Com 3 pendentes, para
 // criar outro tem que revogar um antes; revogar libera a vaga.
 // Expirado não ocupa vaga e aceito sai da conta. A contagem é feita
-// AQUI, no servidor, sobre os registros reais do banco (convites ×
+// AQUI, no ParaLelo, sobre os registros reais do ParaLelo (convites ×
 // convites_revogados × aceites_convite) e só dos convites do próprio
 // usuário autenticado — esconder botão na tela não é a trava.
 // Administrador fica fora do limite (convidar a base inicial), mas só
@@ -285,13 +285,13 @@ export interface LimiteConvites {
   admin: boolean;
   // Passaporte cheio = nível máximo já existente no app ('Lenda do
   // ParaLelo': último marco da escada, carimbos + taxa mínima),
-  // conferido com aceites reais do banco. Sem limite também.
+  // conferido com aceites reais do ParaLelo. Sem limite também.
   passaporteCheio: boolean;
-  carimbos: number; // aceites reais dos convites deste usuário no banco
+  carimbos: number; // aceites reais dos convites deste usuário no ParaLelo
   taxaAceitacao: number | null; // convites aceitos / convites enviados
 }
 
-// true = administrador reconhecido no banco; false = não é; null =
+// true = administrador confirmado; false = não é; null =
 // não deu para conferir (RPC fora/erro) — nesse caso vale o limite
 // comum, nunca a exceção no escuro.
 export async function verificarAdminBanco(
@@ -322,7 +322,7 @@ function escaparIlike(valor: string): string {
   return valor.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
 
-// Levanta do banco, só dos convites DESTE convidador: pendentes
+// Levanta do ParaLelo, só dos convites DESTE convidador: pendentes
 // (dentro da validade, não revogados, não aceitos), carimbos (aceites
 // reais) e taxa de aceitação (convites aceitos / enviados) para o
 // passaporte cheio. null = não deu para ler: quem chama recusa
@@ -416,9 +416,9 @@ export async function contarConvitesPendentesBanco(
 
 // Avalia o limite para criar convite agora. ok=false com motivo
 // 'limite' = já tem 3 pendentes, precisa revogar um; 'falha-leitura'
-// = não deu para conferir no banco, nenhum convite é criado no escuro.
-// Sem limite: administrador reconhecido no banco OU passaporte cheio
-// (nível máximo da escada, carimbos/taxa reais do banco).
+// = não deu para conferir no ParaLelo, nenhum convite é criado no escuro.
+// Sem limite: administrador confirmado OU passaporte cheio
+// (nível máximo da escada, carimbos/taxa reais do ParaLelo).
 export async function avaliarLimiteConvitesBanco(input: {
   convidadorUsuario: string;
   tokenAcesso: string | null;
@@ -438,8 +438,8 @@ export async function avaliarLimiteConvitesBanco(input: {
     buscar,
   );
   if (admin) {
-    // Administrador reconhecido no banco: fora do limite. Se a
-    // leitura da situação falhar, não trava — a exceção é do banco,
+    // Administrador confirmado: fora do limite. Se a
+    // leitura da situação falhar, não trava — a exceção é do ParaLelo,
     // não da contagem.
     return {
       ok: true,
@@ -471,7 +471,7 @@ export async function avaliarLimiteConvitesBanco(input: {
   return { ok: true, limite };
 }
 
-// ---------- Validação no servidor ----------
+// ---------- Validação no ParaLelo ----------
 
 export interface OpcoesValidacao {
   segredo?: string;
@@ -480,7 +480,7 @@ export interface OpcoesValidacao {
   buscar?: FetchRest;
 }
 
-// Verifica um token no servidor: assinatura (cv2), validade (24h) e
+// Verifica um token no ParaLelo: assinatura (cv2), validade (24h) e
 // revogação (tabela). cv1 sem assinatura é recusado ('forjado').
 export async function validarConviteNoServidor(
   token: string,
@@ -531,13 +531,13 @@ export async function validarConviteNoServidor(
   }
 
   // Links antigos (cv_ + aleatório) só existem na lista local de quem
-  // criou — o servidor não tem como validar.
+  // criou — o ParaLelo não tem como validar.
   return { estado: 'inexistente', assinado: false, revogacaoVerificada: false };
 }
 
 // ---------- Registro, aceite e revogação ----------
 
-// Registra o link emitido no banco. Sem registro, a rota de criar
+// Registra o link emitido no ParaLelo. Sem registro, a rota de criar
 // recusa com erro honesto (nenhum convite fingido). Convite anterior
 // expirado/revogado/aceito NÃO trava este registro: cada token tem id
 // aleatório e hash próprio, e a tabela não tem unicidade por pessoa.

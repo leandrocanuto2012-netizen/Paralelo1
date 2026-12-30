@@ -110,13 +110,13 @@ export async function trocarSenha(
   return existentes.map((c) => (c.usuario === usuario ? { ...c, senhaHash, sal } : c));
 }
 
-// ---------- Administrador (só o Leandro, validado no banco) ----------
+// ---------- Administrador (só o Leandro, confirmado) ----------
 
 // A aba/botão Admin só aparece para o administrador validado NO
 // BANCO (Supabase + tabela admins/is_admin). Usuário comum,
 // visitante e empresarial sem admin nunca veem entrada Admin em
 // navegação, Metaverso ou Perfil (pedido do Leandro, 2026-12-30).
-// Enquanto a conferência no banco não confirma, não mostra.
+// Enquanto a conferência no ParaLelo não confirma, não mostra.
 export function abaAdminVisivel(input: { autenticado: boolean }): boolean {
   return input.autenticado;
 }

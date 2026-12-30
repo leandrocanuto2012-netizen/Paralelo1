@@ -1,4 +1,4 @@
-// Valida um link de convite no servidor.
+// Valida um link de convite no ParaLelo.
 // cv2: confere a assinatura HMAC (CONVITE_SECRET), a validade (24h) e
 // a revogação (tabela convites_revogados). Token forjado → 'forjado'.
 // cv1 (sem assinatura): recusado como 'forjado' — não abre conta.
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         erro: 'nao-configurado',
-        mensagem: 'A validação assinada ainda não está configurada neste app (falta CONVITE_SECRET no Render).',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       },
       { status: 501 },
     );

@@ -360,7 +360,7 @@ export function alternarSalvar(posts: Post[], postId: string): Post[] {
 
 export function excluirPost(posts: Post[], postId: string, meuAutorId?: string | null): Post[] {
   const post = posts.find((p) => p.id === postId);
-  // Post do banco de outro autor não se exclui daqui: sem conferir o
+  // Post do ParaLelo de outro autor não se exclui daqui: sem conferir o
   // dono, o botão Excluir apagava (localmente) post de outra pessoa.
   if (post?.bancoId && post.autorId && meuAutorId !== post.autorId) {
     throw new Error('Esse post é de outra pessoa — só o autor pode excluir.');
@@ -368,7 +368,7 @@ export function excluirPost(posts: Post[], postId: string, meuAutorId?: string |
   return posts.filter((p) => p.id !== postId);
 }
 
-// Junta o feed do banco com o local sem duplicar o próprio post:
+// Junta o feed do ParaLelo com o local sem duplicar o próprio post:
 // casa por bancoId e, para posts antigos ainda sem bancoId gravado,
 // por autor+texto+descrição em janela de 10 minutos. O local fica
 // (reações/salvo deste aparelho); o remoto repetido não entra.
@@ -1873,9 +1873,9 @@ export const DURACAO_CONVITE_MS = 24 * 60 * 60 * 1000;
 // outro nome e outra data. Ele é um convite, não uma prova de identidade.
 // O token ASSINADO é o cv2 (lib/convite-servidor.ts + rotas
 // /api/convite-*): carga + HMAC-SHA256 com CONVITE_SECRET, emitido só
-// pelo servidor. Links antigos (cv_ + aleatório) continuam valendo SÓ
+// pelo ParaLelo. Links antigos (cv_ + aleatório) continuam valendo SÓ
 // na lista local de quem criou; links novos já nascem assinados quando
-// o servidor está configurado, e caem para cv1 quando não está.
+// o ParaLelo está disponível, e caem para cv1 quando não está.
 function paraB64url(texto: string): string {
   const bytes = new TextEncoder().encode(texto);
   let bin = '';
@@ -2030,7 +2030,7 @@ export function estadoConviteLink(
     return 'valido';
   }
   // Fora da lista local, token sem assinatura nunca é válido aqui;
-  // cv2 de outro aparelho só vale com o veredicto do servidor.
+  // cv2 de outro aparelho só vale com o veredicto do ParaLelo.
   const dados = decodificarTokenConvite(token);
   if (dados && agora >= dados.expiraEm) return 'expirado';
   return 'inexistente';
@@ -2063,7 +2063,7 @@ export function revogarConviteLink(convites: ConviteLink[], id: string): Convite
   return convites.map((c) => (c.id === id ? { ...c, revogado: true } : c));
 }
 
-// Registra um link ASSINADO emitido pelo servidor (cv2): o token e a
+// Registra um link ASSINADO emitido pelo ParaLelo (cv2): o token e a
 // validade vêm da rota /api/convite-criar. A apresentação segue as
 // mesmas regras do link local (3 a 200 caracteres).
 export function registrarConviteLinkAssinado(
@@ -2100,7 +2100,7 @@ export function registrarConviteLinkAssinado(
   return [convite, ...convites];
 }
 
-// Aceites vindos do servidor (tabela aceites_convite): sobe os usos de
+// Aceites vindos do ParaLelo (tabela aceites_convite): sobe os usos de
 // cada link e acrescenta os carimbos que faltam — é isto que faz o
 // carimbo chegar ao passaporte de quem convidou. Um aceite por
 // (link, convidado): repetir a sincronização não duplica carimbo nem
@@ -2211,7 +2211,7 @@ export const ROTULO_STATUS_CONVITE_LINK: Record<StatusConviteLink, string> = {
 
 // Convite anterior expirado não trava nada: não bloqueia gerar convite
 // novo, não compartilha/copia e pode ser cancelado de verdade (grava a
-// revogação no banco) para sair da frente no Passaporte. Relato do
+// revogação no ParaLelo) para sair da frente no Passaporte. Relato do
 // Leandro 2026-12-29 noite: expirado ficava preso, sem liberar nem
 // cancelar (o botão só aparecia para convite ainda válido).
 export function conviteLinkExpirado(convite: ConviteLink, agora: number = Date.now()): boolean {
@@ -2235,8 +2235,8 @@ export function podeCancelarConviteLink(convite: ConviteLink): boolean {
 // não revogado e ainda não efetivado/aceito (usos = 0). Para criar
 // outro com 3 pendentes, tem que revogar um antes — revogar libera a
 // vaga. Expirado e aceito não ocupam vaga. Quem vale de verdade é a
-// contagem no servidor/banco (lib/convite-servidor.ts); aqui é a mesma
-// regra para a tela mostrar a lista local sem inventar número do banco.
+// contagem no ParaLelo/banco (lib/convite-servidor.ts); aqui é a mesma
+// regra para a tela mostrar a lista local sem inventar número do ParaLelo.
 export const LIMITE_CONVITES_PENDENTES = 3;
 
 export function conviteLinkPendente(convite: ConviteLink, agora: number = Date.now()): boolean {
@@ -2252,8 +2252,8 @@ export function contarConvitesPendentes(convites: ConviteLink[], agora: number =
 // de carimbos e a taxa mínima que o marco exige. Não é critério novo:
 // é o topo da escada que a tela já mostra como 'nível máximo'. Quem
 // tem passaporte cheio fica sem limite de convites pendentes (ordem
-// do Leandro, 2026-12-30), conferido no servidor com carimbos e taxa
-// reais do banco — nunca por declaração da tela.
+// do Leandro, 2026-12-30), conferido no ParaLelo com carimbos e taxa
+// reais do ParaLelo — nunca por declaração da tela.
 export function passaporteCheio(totalCarimbos: number, taxaAceitacao: number | null): boolean {
   return nivelRecompensa(totalCarimbos, taxaAceitacao).nivel >= MARCOS_RECOMPENSA.length;
 }
@@ -2382,7 +2382,7 @@ export function registrarUsoConvite(
   // como "remoto", com quem convidou, e NÃO conta para a pontuação de
   // quem recebeu (o carimbo é do convidador, não de quem entrou). O
   // carimbo só chega ao passaporte de quem convidou quando houver o
-  // espelho no servidor — hoje ele fica registrado aqui e a entrada
+  // espelho no ParaLelo — hoje ele fica registrado aqui e a entrada
   // do convidado não é bloqueada por causa disso.
   if (convite.id.startsWith('remoto-')) {
     if (jaCarimbado) return { convites, carimbos };

@@ -17,13 +17,13 @@ export async function POST(req: Request) {
   if (!supabase) {
     if (hashes.length === 0) return Response.json({ ok: true, aceites: [], limite: null });
     return Response.json(
-      { ok: false, erro: 'nao-configurado', mensagem: 'A sincronização dos aceites precisa do Supabase configurado.' },
+      { ok: false, erro: 'nao-configurado', mensagem: 'Não foi possível concluir agora. Tente novamente.' },
       { status: 501 },
     );
   }
   // Situação do limite de convites pendentes do usuário autenticado
   // (pendentes/restam, ou sem limite por Admin/passaporte cheio),
-  // contada no banco — a tela mostra isto, não número local fingido.
+  // contada no ParaLelo — a tela mostra isto, não número local fingido.
   let limite = null;
   const auth = await autenticarUsuarioBanco(req.headers.get('authorization'), supabase);
   if (auth.usuario) {

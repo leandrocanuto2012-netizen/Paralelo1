@@ -24,8 +24,8 @@ interface Props {
   onIrPerfil: () => void;
 }
 
-// Área de Direct: mensagens diretas gravadas no banco. Sem login na
-// conta do banco, avisa e não finge conversa. Enviar só mostra como
+// Área de Direct: mensagens diretas gravadas no ParaLelo. Sem login na
+// conta ParaLelo, avisa e não finge conversa. Enviar só mostra como
 // enviada depois que o banco confirma; erro mantém o texto na tela.
 export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil }: Props) {
   const [cliente, setCliente] = useState<ClienteDirect | null>(null);
@@ -93,7 +93,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     setResultados(achados);
     setBuscando(false);
     if (!achados.length) {
-      setAviso('Nenhuma pessoa com conta no banco encontrada com esse nome ou @. Amigo só neste aparelho, sem conta no banco, não abre Direct.');
+      setAviso('Nenhuma pessoa com conta ParaLelo encontrada com esse nome ou @. Amigo só neste aparelho, sem conta ParaLelo, não abre Direct.');
     } else {
       setAviso(null);
     }
@@ -144,7 +144,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     }
     setMensagens((atuais) => [...atuais, r.mensagem]);
     setTexto('');
-    setAviso('Mensagem enviada e gravada no banco. ✓');
+    setAviso('Mensagem enviada e gravada. ✓');
     void recarregar(cliente);
   };
 
@@ -156,7 +156,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
       ? await cliente.desbloquear(outroId).catch(() => false)
       : await cliente.bloquear(outroId).catch(() => false);
     if (!ok) {
-      setErro('Não consegui gravar o bloqueio no banco. Nada foi fingido — tente de novo.');
+      setErro('Não consegui gravar o bloqueio no ParaLelo. Nada foi fingido — tente de novo.');
       return;
     }
     setBloqueados((atuais) =>
@@ -164,8 +164,8 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     );
     setAviso(
       jaBloqueado
-        ? `${aberta.outraPessoa.nome} desbloqueado(a) no banco.`
-        : `${aberta.outraPessoa.nome} bloqueado(a) no banco: não manda nem recebe Direct de você.`,
+        ? `${aberta.outraPessoa.nome} desbloqueado(a) no ParaLelo.`
+        : `${aberta.outraPessoa.nome} bloqueado(a) no ParaLelo: não manda nem recebe Direct de você.`,
     );
   };
 
@@ -185,7 +185,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     return (
       <div className="card">
         <h2>Direct</h2>
-        <p className="card-sub">Buscando suas conversas no banco…</p>
+        <p className="card-sub">Buscando suas conversas no ParaLelo…</p>
       </div>
     );
   }
@@ -195,11 +195,11 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
       <div className="card">
         <h2>Direct</h2>
         <p className="aviso" role="alert">
-          O Direct grava no banco de verdade, então precisa entrar na sua conta do banco
+          O Direct salva de verdade, então precisa entrar na sua conta ParaLelo
           primeiro. Sem isso, nenhuma conversa é fingida neste aparelho.
         </p>
         <button type="button" className="btn" style={{ minHeight: 56, width: '100%' }} onClick={onIrPerfil}>
-          Entrar na conta do banco (Perfil)
+          Entrar na conta ParaLelo (Perfil)
         </button>
       </div>
     );
@@ -227,7 +227,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
 
         {outroBloqueado && (
           <p className="aviso" role="alert">
-            Você bloqueou essa pessoa no banco: ela não manda nem recebe Direct de você.
+            Você bloqueou essa pessoa no ParaLelo: ela não manda nem recebe Direct de você.
             Desbloqueie para voltar a conversar.
           </p>
         )}
@@ -236,7 +236,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
 
         <div style={{ display: 'grid', gap: 10, margin: '16px 0', maxWidth: '100%' }} aria-live="polite">
           {mensagens.length === 0 && (
-            <p className="card-sub">Nenhuma mensagem ainda nesta conversa. Escreva a primeira abaixo — ela grava no banco.</p>
+            <p className="card-sub">Nenhuma mensagem ainda nesta conversa. Escreva a primeira abaixo — ela salva.</p>
           )}
           {mensagens.map((m) => {
             const minha = m.autorId === cliente.meuId;
@@ -300,7 +300,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
           onClick={() => void enviar()}
           disabled={enviando || outroBloqueado}
         >
-          {enviando ? 'Enviando e gravando no banco…' : 'Enviar mensagem'}
+          {enviando ? 'Enviando e salvando…' : 'Enviar mensagem'}
         </button>
         <p style={{ color: 'var(--muted)', fontSize: '0.9rem', marginTop: 10 }}>
           Por enquanto o Direct é texto. Foto/anexo vem em lote seguinte — sem fingir envio.
@@ -312,13 +312,13 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
   return (
     <div className="card">
       <h2>Direct</h2>
-      <p className="card-sub">Mensagens diretas gravadas no banco, só entre você e a outra pessoa.</p>
+      <p className="card-sub">Mensagens diretas gravadas no ParaLelo, só entre você e a outra pessoa.</p>
       {erro && <p className="erro" role="alert">{erro}</p>}
       {aviso && <p className="aviso" role="status">{aviso}</p>}
 
       <div style={{ display: 'grid', gap: 10, margin: '16px 0' }}>
         <label htmlFor="direct-busca" style={{ fontWeight: 700 }}>
-          Nova conversa — buscar pessoa com conta no banco
+          Nova conversa — buscar pessoa com conta ParaLelo
         </label>
         <input
           id="direct-busca"
@@ -337,7 +337,7 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
           onClick={() => void buscar()}
           disabled={buscando || busca.trim().length < 2}
         >
-          {buscando ? 'Buscando no banco…' : 'Buscar pessoa'}
+          {buscando ? 'Buscando no ParaLelo…' : 'Buscar pessoa'}
         </button>
         {resultados.map((pessoa) => (
           <div

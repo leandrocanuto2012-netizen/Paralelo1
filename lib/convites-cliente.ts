@@ -1,8 +1,8 @@
-// Cliente do convite no servidor — chamadas às rotas /api/convite-*.
+// Cliente do convite no ParaLelo — chamadas às rotas /api/convite-*.
 // Regra (2026-12-29): convite pessoal só vale assinado e validado no
-// servidor; sem validação do servidor, NÃO libera conta pessoal
+// servidor; sem validação do ParaLelo, NÃO libera conta pessoal
 // (nada de cair para validação local de token sem assinatura).
-// Criar convite manda a sessão da conta do banco (Authorization).
+// Criar convite manda a sessão da conta ParaLelo (Authorization).
 
 import type { AceiteServidor, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
 import type { ConviteLink } from './types';
@@ -57,7 +57,7 @@ async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promis
   }
 }
 
-// Validação no servidor: válido/expirado/revogado/forjado/inexistente.
+// Validação no ParaLelo: válido/expirado/revogado/forjado/inexistente.
 // null = a rota não respondeu (sem rede ou deploy antigo) — o chamador
 // usa a validação local.
 export async function validarConviteServidor(token: string): Promise<ResultadoValidacaoConvite | null> {
@@ -69,8 +69,8 @@ export async function validarConviteServidor(token: string): Promise<ResultadoVa
   return dados as ResultadoValidacaoConvite;
 }
 
-// Pede ao servidor um link assinado (cv2), com a sessão do banco.
-// Erro volta com a mensagem honesta do servidor — sem link simples.
+// Pede ao ParaLelo um link assinado (cv2), com a sessão da conta.
+// Erro volta com a mensagem honesta do ParaLelo — sem link simples.
 export async function criarConviteAssinado(input: {
   apresentacao: string;
   convidadorNome: string;
@@ -85,16 +85,16 @@ export async function criarConviteAssinado(input: {
   return { token: dados.token, expiraEm: dados.expiraEm, limite: dados.limite };
 }
 
-// Revoga/cancela no servidor gravando no banco (inclusive link
-// expirado). Só é cancelado de verdade quando o servidor confirma;
+// Revoga/cancela no ParaLelo salvando (inclusive link
+// expirado). Só é cancelado de verdade quando o ParaLelo confirma;
 // falha volta com a mensagem honesta e nada é marcado como cancelado.
 export async function revogarConviteServidor(token: string): Promise<{ ok: boolean; mensagem?: string }> {
   const dados = await postJson<{ ok: boolean; mensagem?: string }>('/api/convite-revogar', { token });
-  if (!dados) return { ok: false, mensagem: 'Não consegui falar com o servidor para gravar o cancelamento no banco. Tente de novo.' };
+  if (!dados) return { ok: false, mensagem: 'Não consegui falar com o ParaLelo para gravar o cancelamento no ParaLelo. Tente de novo.' };
   return { ok: Boolean(dados.ok), mensagem: dados.mensagem };
 }
 
-// Registra o aceite no servidor, para o carimbo chegar a quem convidou.
+// Registra o aceite no ParaLelo, para o carimbo chegar a quem convidou.
 // false = não gravou — o carimbo local (remoto) continua valendo.
 export async function registrarAceiteServidor(
   token: string,
@@ -109,7 +109,7 @@ export async function registrarAceiteServidor(
 }
 
 // Aceites dos meus links (pelos hashes — nenhum token viaja).
-// null = o servidor não respondeu ou não está configurado.
+// null = o ParaLelo não respondeu ou não está disponível.
 export async function sincronizarAceitesServidor(hashes: string[]): Promise<AceiteServidor[] | null> {
   const dados = await postJson<{ ok: boolean; aceites?: AceiteServidor[] }>('/api/convite-meus', {
     hashes,
@@ -118,7 +118,7 @@ export async function sincronizarAceitesServidor(hashes: string[]): Promise<Acei
   return dados.aceites;
 }
 
-// Situação do limite de convites pendentes contada no banco pelo
+// Situação do limite de convites pendentes contada no ParaLelo pelo
 // servidor (máximo 3; sem limite para Admin ou passaporte cheio).
 // null = não deu para conferir agora — a tela diz isso, sem inventar.
 export async function buscarLimiteConvitesServidor(): Promise<LimiteConvites | null> {

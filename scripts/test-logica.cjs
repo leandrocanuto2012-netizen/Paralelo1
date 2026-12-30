@@ -41,6 +41,8 @@ const permissoes = require('/tmp/paralelo-test/permissoes.js');
 const direct = require('/tmp/paralelo-test/direct.js');
 const voltaLogin = require('/tmp/paralelo-test/volta-login.js');
 const saude = require('/tmp/paralelo-test/saude.js');
+const mensagensUsuario = require('/tmp/paralelo-test/mensagens-usuario.js');
+const visibilidadeRede = require('/tmp/paralelo-test/visibilidade-rede.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -837,16 +839,16 @@ test('supabase: payload do post e do momento não levam foto/vídeo', () => {
 });
 test('supabase: status descreve conectado / sem sessão / vencida / erro, sem pedir SQL', () => {
   const semConf = supabase.descricaoStatus({ configurado: false, acessivel: null });
-  eq(semConf.titulo, 'Sem configuração');
-  ok(semConf.orientacao && semConf.orientacao.includes('NEXT_PUBLIC_SUPABASE_URL'), 'orienta a configurar no Render');
+  eq(semConf.titulo, 'Não foi possível carregar agora');
+  ok(!JSON.stringify(semConf).match(/supabase|render|next_public|sql/i), 'sem bastidor tecnico para usuario');
   const semSessao = supabase.descricaoStatus({ configurado: true, acessivel: null, estado: 'sem-sessao' });
-  eq(semSessao.titulo, 'Entre para ver o banco');
+  eq(semSessao.titulo, 'Entre na sua conta ParaLelo');
   ok(!JSON.stringify(semSessao).includes('SQL'), 'sem sessão não pede SQL de liberação');
   const vencida = supabase.descricaoStatus({ configurado: true, acessivel: null, estado: 'sessao-vencida', erro: 'venceu' });
   eq(vencida.titulo, 'Sessão vencida');
   const erro = supabase.descricaoStatus({ configurado: true, acessivel: false, estado: 'erro', erro: 'HTTP 500' });
-  eq(erro.titulo, 'Erro no banco');
-  ok(erro.detalhe.includes('HTTP 500'), 'erro real aparece resumido');
+  eq(erro.titulo, 'Não foi possível carregar agora');
+  ok(!erro.detalhe.includes('HTTP'), 'erro tecnico nao aparece para usuario');
   ok(!JSON.stringify(erro).includes('leitura_publica'), 'erro não manda liberar anon');
   const okStatus = supabase.descricaoStatus({ configurado: true, acessivel: true, estado: 'conectado' });
   eq(okStatus.titulo, 'Conectado');
@@ -1807,7 +1809,7 @@ test('direct: SQL com RLS de participante/bloqueio e entrada na navegação', ()
   const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
   ok(page.includes("id: 'direct'") && page.includes("case 'direct':"), 'Direct visível na navegação');
   const comp = fs.readFileSync(path.join(__dirname, '..', 'components', 'Direct.tsx'), 'utf8');
-  ok(comp.includes('conta do banco') && comp.includes('Denunciar mensagem'), 'sem banco avisa; denúncia na mensagem');
+  ok(comp.includes('conta ParaLelo') && comp.includes('Denunciar mensagem'), 'sem conta avisa simples; denúncia na mensagem');
 });
 
 
@@ -1862,7 +1864,7 @@ test('volta social: admin, existente, nova sem convite, empresarial e erro (sequ
   let volta = voltarComToken(banco, 'admin');
   eq(volta.entrou, true);
   let r = await banco.resolverVoltaLoginBanco(volta, contextoVolta);
-  eq(r.destino, 'admin'); ok(r.aviso.includes('Administrador validado'), 'aviso de admin');
+  eq(r.destino, 'admin'); ok(r.aviso.includes('Administrador confirmado'), 'aviso de admin');
   eq(r.sessao.email, 'admin@exemplo.com');
 
   // volta social: conta existente no banco entra sem convite de novo
@@ -1899,7 +1901,7 @@ test('volta social: admin, existente, nova sem convite, empresarial e erro (sequ
   global.window.location.hash = '';
   global.window.location.search = '?error=unsupported_provider&error_description=Provider+is+not+enabled';
   const voltaQuery = banco.capturarSessaoBancoDaUrl();
-  ok(voltaQuery.erro && voltaQuery.erro.includes('não está ligado'), 'erro na query não é silêncio');
+  ok(voltaQuery.erro && voltaQuery.erro.includes('ainda não está disponível'), 'erro na query não é silêncio');
   const invalida = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'token-invalido'), contextoVolta);
   eq(invalida.destino, 'login');
   ok(invalida.aviso.includes('não foi confirmada'), 'sessão não confirmada avisa');
@@ -2238,7 +2240,7 @@ test('limite convites: 3 pendentes barra, revogar libera, expirado/aceito fora, 
   const rota = fs.readFileSync(path.join(__dirname, '..', 'app', 'api', 'convite-criar', 'route.ts'), 'utf8');
   ok(rota.includes('limite-convites') && rota.includes('revogue um convite pendente'), 'rota recusa nomeando revogar');
   const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
-  ok(amigos.includes('Convites pendentes no banco') && amigos.includes('passaporte cheio') && amigos.includes('ocupa 1 das 3 vagas'), 'tela mostra pendentes/restam/sem limite');
+  ok(amigos.includes('Convites pendentes') && amigos.includes('passaporte cheio') && amigos.includes('ocupa 1 das 3 vagas'), 'tela mostra pendentes/restam/sem limite');
 });
 
 
@@ -2577,7 +2579,7 @@ test('tanko: Admin lista todos com selo, busca pública só visível, legado exp
   eq(voltaLogin.seloVisibilidade(null), 'legado-sem-escolha');
   ok(voltaLogin.ROTULO_SELO_VISIBILIDADE['legado-sem-escolha'].includes('ainda não escolheu'), 'legado explícito com caminho');
   const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
-  ok(admin.includes('Usuários da rede no banco') && admin.includes('Convites e aceites recentes'), 'Admin lista usuários e convites por identidade');
+  ok(admin.includes('Usuários da rede') && admin.includes('Convites e aceites recentes'), 'Admin lista usuários e convites por identidade');
   ok(admin.includes('EMAIL_ADMIN_CANONICO'), 'identidade ADM canônica na tela');
 });
 
@@ -2625,6 +2627,44 @@ test('tanko: aceite idempotente, expirado/revogado recusam, sem duplicar carimbo
   ok(sql.includes("lower(email) = 'leandrocanuto2012@gmail.com'"), 'SQL só 2012 ADM');
   ok(sql.indexOf('insert into public.admins') < sql.indexOf('delete from public.admins'), 'garante 2012 antes de remover demais');
   ok(sql.includes('uq_aceites_convite_token_convidado') && sql.includes('convidador_id'), 'SQL aceite único e dono por id');
+});
+
+
+test('mensagens usuario: bastidor tecnico nunca aparece para comum/visitante/profissional', () => {
+  const tecnicas = [
+    'Rode o SQL no Supabase do ParaLelo (tabela profiles, RLS).',
+    'Falta CONVITE_SECRET no Render.',
+    'O banco recusou a leitura (HTTP 401).',
+    'A configurar — falta a chave do app Meta.',
+    'Entre na conta do banco (Perfil → Banco do ParaLelo).',
+  ];
+  for (const t of tecnicas) {
+    const m = mensagensUsuario.mensagemUsuario(t);
+    ok(!/supabase|render|sql|rls|tabela|banco|chave|configurar/i.test(m), 'mensagem simples: ' + m);
+  }
+  eq(mensagensUsuario.mensagemUsuario('Seu cadastro está aguardando validação.'), 'Seu cadastro está aguardando validação.');
+  eq(mensagensUsuario.mensagemUsuario(''), 'Não foi possível concluir agora. Tente novamente.');
+  const perfil = fs.readFileSync(path.join(__dirname, '..', 'components', 'Perfil.tsx'), 'utf8');
+  ok(!perfil.includes('Testar conexão Supabase') && !perfil.includes('NEXT_PUBLIC_SUPABASE'), 'Perfil sem card tecnico');
+});
+
+test('visibilidade: um so tique no cadastro, F5/timeout preserva, legado nao some', () => {
+  const criar = fs.readFileSync(path.join(__dirname, '..', 'components', 'CriarPerfil.tsx'), 'utf8');
+  const perfil = fs.readFileSync(path.join(__dirname, '..', 'components', 'Perfil.tsx'), 'utf8');
+  eq((criar.match(/id="cadastro-visivel-na-rede"/g) || []).length, 1, 'um check no cadastro');
+  ok(!perfil.includes('salvarVisibilidadeRedeBanco') && !perfil.includes('type="checkbox"') || perfil.indexOf('Ficar visível na rede') < perfil.indexOf('Conta e sessão'), 'Perfil sem segundo tique de visibilidade');
+  ok(perfil.includes('Alterar no cadastro'), 'Perfil so mostra estado e caminho');
+  ok(criar.includes('conferindoVisibilidade') && criar.includes('disabled={conferindoVisibilidade}'), 'check desabilitado conferindo no F5');
+  ok(criar.includes("setTimeout(() => rejeitar(new Error('timeout')), 8000)"), 'timeout nao trava nem desmarca');
+  // Marcado + F5 com local antigo/sem escolha: gravado vence.
+  eq(visibilidadeRede.reconciliarVisivelNaRede(undefined, true), true, 'F5 mantem visivel');
+  eq(visibilidadeRede.reconciliarVisivelNaRede(false, true), true, 'local desatualizado nao desmarca');
+  // Desmarcado + F5: continua invisivel publico.
+  eq(visibilidadeRede.reconciliarVisivelNaRede(true, false), false, 'F5 mantem invisivel');
+  eq(visibilidadeRede.reconciliarVisivelNaRede(undefined, null), undefined, 'legado sem escolha explicito');
+  eq(visibilidadeRede.visivelParaGravar(undefined, true), true, 'sync sem escolha preserva gravado');
+  eq(visibilidadeRede.visivelParaGravar(undefined, null), undefined, 'sync legado omite em vez de gravar invisivel');
+  eq(visibilidadeRede.estadoVisibilidadeRede(null), 'legado-sem-escolha');
 });
 
 

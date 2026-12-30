@@ -37,21 +37,21 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
     case 'canais':
       return `Você está em Canais. Tem ${d.meusCanais} canais criados por você. Canal é transmissão: só o dono e os admins publicam. Botões: criar canal, convidar assinantes e admins, excluir assinante, publicar mensagem, vídeo e podcast, e iniciar live dentro do canal com chat online.`;
     case 'foruns':
-      return `Você está em Fóruns. Tem ${d.topicos} tópicos neste aparelho. Botões: procurar fórum existente no banco, mural de avisos gravado no banco, criar tópico, responder e ouvir a audiodescrição.`;
+      return `Você está em Fóruns. Tem ${d.topicos} tópicos neste aparelho. Botões: procurar fórum existente no ParaLelo, mural de avisos gravado, criar tópico, responder e ouvir a audiodescrição.`;
     case 'redes':
       return `Você está em Redes. Aqui ficam o WhatsApp, com broadcast e conexão, e os links do Facebook, Instagram, YouTube, TikTok, LinkedIn, X e Telegram. Tem ${d.redesConectadas} redes conectadas.`;
     case 'amigos':
       return `Você está em Amigos. Tem ${d.amigos} amigos na lista. Botões: adicionar amigo pelo nome e remover.`;
     case 'direct':
-      return 'Você está no Direct, as mensagens diretas gravadas no banco. Botões: buscar pessoa pelo nome ou @ para conversar, abrir uma conversa, enviar mensagem, ouvir a conversa, bloquear e denunciar mensagem.';
+      return 'Você está no Direct, as mensagens diretas gravadas no ParaLelo. Botões: buscar pessoa pelo nome ou @ para conversar, abrir uma conversa, enviar mensagem, ouvir a conversa, bloquear e denunciar mensagem.';
     case 'familia':
       return `Você está em Família. Tem ${d.familiares} familiares na lista. Botões: adicionar familiar com nome e parentesco e remover.`;
     case 'medicos':
-      return 'Você está em Médicos e Profissionais. Aqui você procura médico ou clínica com registro profissional, cadastrado e aprovado no banco, por nome, arroba, especialidade ou cidade.';
+      return 'Você está em Médicos e Profissionais. Aqui você procura médico ou clínica com registro profissional, cadastrado e aprovado, por nome, arroba, especialidade ou cidade.';
     case 'farmacias':
-      return 'Você está em Farmácias. Aqui você procura farmácia realmente cadastrada e aprovada no banco, por nome, arroba, especialidade ou cidade. Nada inventado e sem cadastrar digitando nome.';
+      return 'Você está em Farmácias. Aqui você procura farmácia realmente cadastrada e aprovada, por nome, arroba, especialidade ou cidade. Nada inventado e sem cadastrar digitando nome.';
     case 'clinicas':
-      return 'Você está em Clínicas. Aqui você procura clínica realmente cadastrada e aprovada no banco, por nome, arroba, especialidade ou cidade. Nada inventado e sem cadastrar digitando nome.';
+      return 'Você está em Clínicas. Aqui você procura clínica realmente cadastrada e aprovada, por nome, arroba, especialidade ou cidade. Nada inventado e sem cadastrar digitando nome.';
     case 'terapias':
       return `Você está em Terapias. Tem ${d.terapias} terapias na lista. Botões: adicionar com nome, tipo de terapia e contato, ouvir e remover.`;
     case 'receituario':
@@ -63,7 +63,7 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
     case 'mentor':
       return d.mentor
         ? `Você está em Mentor. Seu mentor é ${d.mentor}. Botões: guardar orientação, ouvir e remover.`
-        : 'Você está em Mentor. Procure um mentor cadastrado no banco que se declarou mentor, por nome, arroba ou área.';
+        : 'Você está em Mentor. Procure um mentor cadastrado que se declarou mentor, por nome, arroba ou área.';
     case 'metaverso':
       return `Você está no Metaverso. No meio fica você, com o nome ParaLelo. Ao redor giram as suas redes como planetas: ${d.redesConectadas} conectadas. Toque num planeta para abrir aquela rede.`;
     case 'servicos':
@@ -71,7 +71,7 @@ export function descricaoDaAba(aba: AbaId, d: DadosTela): string {
     case 'salvos':
       return `Você está em Salvos. Tem ${d.salvos} posts salvos.`;
     case 'perfil':
-      return 'Você está no Perfil. Aqui ficam os seus dados, a acessibilidade, o Supabase e o termo de uso. Botões: ouvir perfil, editar perfil, testar a voz e sair.';
+      return 'Não foi possível concluir agora. Tente novamente.';
     case 'admin':
       return 'Você está na área Admin. Painel simples, sem voz: alertas, fila de denúncias, acessos, usuários, posts, comentários, bloqueios, convites e histórico.';
   }

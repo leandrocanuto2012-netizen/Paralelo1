@@ -109,8 +109,8 @@ export default function Grupos({
     setBuscandoComunidades(true);
     const r = await buscarComunidadesBanco(termoBuscaComunidade);
     setBuscandoComunidades(false);
-    if (r.estado === 'sem-sessao') { setResultadosComunidades(null); setAvisoBuscaComunidades('Entre na conta do banco para buscar comunidades de verdade.'); return; }
-    if (r.estado === 'erro') { setResultadosComunidades(null); setAvisoBuscaComunidades(r.mensagem || 'O banco recusou a busca agora.'); return; }
+    if (r.estado === 'sem-sessao') { setResultadosComunidades(null); setAvisoBuscaComunidades('Entre na conta ParaLelo para buscar comunidades de verdade.'); return; }
+    if (r.estado === 'erro') { setResultadosComunidades(null); setAvisoBuscaComunidades(r.mensagem || 'Não foi possível concluir agora a busca agora.'); return; }
     setResultadosComunidades(r.comunidades);
     setAvisoBuscaComunidades(r.comunidades.length ? null : 'Nenhuma comunidade pública encontrada com esse nome ou tema. A busca não cria comunidade.');
   };
@@ -293,7 +293,7 @@ export default function Grupos({
         {!canal && (
           <div className="card" style={{ marginBottom: 16 }}>
             <h3 style={{ margin: '4px 0 10px' }}>🔎 Buscar comunidades</h3>
-            <p className="card-sub">Comunidades públicas reais do banco, por nome, tema ou descrição. Comunidade privada não aparece na busca.</p>
+            <p className="card-sub">Comunidades públicas reais do ParaLelo, por nome, tema ou descrição. Comunidade privada não aparece na busca.</p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input
                 value={termoBuscaComunidade}

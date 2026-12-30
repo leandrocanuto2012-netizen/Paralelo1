@@ -30,16 +30,16 @@ function BuscaForuns({ config }: { config: Acessibilidade }) {
   const procurar = async (busca: string) => {
     const minhaSeq = ++seq.current;
     setEstado('buscando');
-    const r = await buscarForunsBanco(busca).catch(() => ({ estado: 'erro' as const, foruns: [], topicos: [], mensagem: 'Sem conexão com o banco para buscar agora.' }));
+    const r = await buscarForunsBanco(busca).catch(() => ({ estado: 'erro' as const, foruns: [], topicos: [], mensagem: 'Sem conexão agora para buscar.' }));
     if (minhaSeq !== seq.current) return;
     setForuns(r.foruns); setTopicos(r.topicos);
     if (r.estado === 'sem-sessao') {
       setEstado('sem-sessao');
-      setMsg('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para procurar fóruns cadastrados. Sem entrar, nenhuma busca é fingida.');
+      setMsg('Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para procurar fóruns cadastrados. Sem entrar, nenhuma busca é fingida.');
     } else if (r.estado === 'erro') {
-      setEstado('erro'); setMsg(r.mensagem || 'O banco recusou a busca agora. Tente de novo.');
+      setEstado('erro'); setMsg(r.mensagem || 'Não foi possível concluir agora a busca agora. Tente de novo.');
     } else if (!r.foruns.length && !r.topicos.length) {
-      setEstado('vazio'); setMsg('Nenhum fórum ou tópico cadastrado no banco encontrado com essa busca.');
+      setEstado('vazio'); setMsg('Nenhum fórum ou tópico cadastrado encontrado com essa busca.');
     } else { setEstado('ok'); setMsg(null); }
   };
   useEffect(() => {
@@ -48,7 +48,7 @@ function BuscaForuns({ config }: { config: Acessibilidade }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [termo]);
   const entrar = async (f: ForumBusca) => {
-    const r = await entrarForumBanco(f.id).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+    const r = await entrarForumBanco(f.id).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
     setMsg(r.mensagem); setEstado(r.ok ? 'ok' : 'erro');
     if (r.ok) void falar(r.mensagem, config);
   };
@@ -56,7 +56,7 @@ function BuscaForuns({ config }: { config: Acessibilidade }) {
     <div className="card">
       <h3 style={{ margin: '8px 0 6px' }}>Procurar fórum / Localizar fórum</h3>
       <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
-        Só aparece fórum e tópico realmente cadastrado no banco do ParaLelo. A busca não cria fórum nenhum.
+        Só aparece fórum e tópico realmente cadastrado do ParaLelo. A busca não cria fórum nenhum.
       </p>
       <div className="campo">
         <label htmlFor="procurar-forum">Nome ou tema do fórum</label>
@@ -110,13 +110,13 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
   const inputFoto = useRef<HTMLInputElement>(null);
 
   const carregar = async () => {
-    const r = await listarMuralBanco().catch(() => ({ estado: 'erro' as const, publicacoes: [], mensagem: 'Sem conexão com o banco para abrir o mural agora.' }));
+    const r = await listarMuralBanco().catch(() => ({ estado: 'erro' as const, publicacoes: [], mensagem: 'Sem conexão agora para abrir o mural.' }));
     setPublicacoes(r.publicacoes);
     if (r.estado === 'sem-sessao') {
       setEstado('sem-sessao');
-      setMsg('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para ver e publicar no mural. Sem entrar, nenhum mural é fingido.');
+      setMsg('Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para ver e publicar no mural. Sem entrar, nenhum mural é fingido.');
     } else if (r.estado === 'erro') {
-      setEstado('erro'); setMsg(r.mensagem || 'O banco recusou abrir o mural agora.');
+      setEstado('erro'); setMsg(r.mensagem || 'Não foi possível concluir agora abrir o mural agora.');
     } else if (!r.publicacoes.length) {
       setEstado('vazio'); setMsg('Nenhum aviso no mural ainda. Publique o primeiro aviso abaixo.');
     } else { setEstado('ok'); setMsg(null); }
@@ -132,7 +132,7 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
   const publicar = async () => {
     setPublicando(true);
     try {
-      const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+      const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
       setMsg(r.mensagem); setEstado(r.ok ? 'ok' : 'erro');
       if (r.ok) {
         setTitulo(''); setTexto(''); setFoto(undefined); setFotoDescricao('');
@@ -145,10 +145,10 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
     const okApagar = await excluirMuralBanco(pub.id).catch(() => false);
     if (!okApagar) {
       setEstado('erro');
-      setMsg('O banco não apagou esta publicação do mural (só o dono ou o admin apaga). Nada foi fingido.');
+      setMsg('Esta publicação não foi apagada (só o dono ou o administrador apaga).');
       return;
     }
-    setMsg('Publicação apagada do mural no banco.');
+    setMsg('Publicação apagada do mural no ParaLelo.');
     await carregar();
   };
 
@@ -156,11 +156,11 @@ function MuralForuns({ config, onDenunciar }: { config: Acessibilidade; onDenunc
     <div className="card">
       <h3 style={{ margin: '8px 0 6px' }}>Mural de avisos dos Fóruns</h3>
       <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
-        Avisos e publicações gravados no banco do ParaLelo, com autor real. Publicar só aparece
+        Avisos e publicações gravados no ParaLelo, com autor real. Publicar só aparece
         como publicado depois que o banco confirma.
       </p>
       {msg && <p className="ajuda" role="status" style={{ marginBottom: 12 }}>{msg}</p>}
-      {estado === 'carregando' && <p className="ajuda">Carregando o mural do banco…</p>}
+      {estado === 'carregando' && <p className="ajuda">Carregando o mural do ParaLelo…</p>}
       {publicacoes.map((pub) => (
         <article key={pub.id} className="lista-item" style={{ flexWrap: 'wrap', marginTop: 10 }}>
           <div className="lista-item-corpo">

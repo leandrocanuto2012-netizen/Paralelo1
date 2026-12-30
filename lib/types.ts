@@ -118,7 +118,7 @@ export interface Post {
   cor: CorPost;
   comunidade: string | null;
   autor?: string; // quem postou (nome real). Sem autor = o dono do perfil.
-  autorId?: string; // id do autor no banco (auth.users/profiles)
+  autorId?: string; // id do autor no ParaLelo (auth.users/profiles)
   autorUsuario?: string; // @ do autor real, quando o banco traz
   bancoId?: string; // id na tabela posts; sem ele, o post é só local
   foto?: string; // data URL (fica só no navegador; nunca vai ao Supabase)
@@ -451,7 +451,7 @@ export interface Perfil {
   tipoConta?: 'pessoal' | 'empresarial';
   // "Ficar visível na rede" (check no início do cadastro, ordem do
   // Leandro 2026-12-30): só quem marca aparece em busca pública da
-  // rede. Nasce desmarcado; alterar no Perfil grava no banco.
+  // rede. Nasce desmarcado; alterar no Perfil salva.
   visivelNaRede?: boolean;
   email?: string;
   whatsapp?: string;
@@ -537,8 +537,8 @@ export interface ConviteLink {
   expiraEm: number; // criadoEm + 24h
   revogado: boolean;
   usos: number; // quantas pessoas já se cadastraram com este link
-  assinado?: boolean; // true quando o link foi emitido pelo servidor (cv2, HMAC)
-  tokenHash?: string; // SHA-256 do token — casa o link com os aceites do servidor
+  assinado?: boolean; // true quando o link foi emitido pelo ParaLelo (cv2, HMAC)
+  tokenHash?: string; // SHA-256 do token — casa o link com os aceites do ParaLelo
 }
 
 // Carimbo no passaporte do convidador: um por cadastro feito com o
@@ -549,7 +549,7 @@ export interface ConviteLink {
 // OUTRO aparelho: fica guardado aqui como registro, com quem convidou,
 // mas NÃO conta para a pontuação de quem recebeu (o carimbo é do
 // convidador, não de quem entrou) e só chega ao passaporte de quem
-// convidou quando houver o espelho no servidor.
+// convidou quando houver o espelho no ParaLelo.
 export interface Carimbo {
   id: string;
   conviteId: string;

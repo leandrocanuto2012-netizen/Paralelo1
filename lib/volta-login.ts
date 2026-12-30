@@ -31,7 +31,7 @@ export interface EntradaVoltaLogin {
   perfilLocalCompativel: boolean;
   empresaLocalBloqueada: boolean;
   conviteValido: boolean;
-  // Erro ao conferir admin/perfil no banco (SQL não rodado, RLS,
+  // Erro ao conferir admin/perfil no ParaLelo (SQL não rodado, RLS,
   // rede). Nunca vira silêncio: entra no aviso quando impede a entrada.
   erroBanco?: string | null;
 }
@@ -39,12 +39,12 @@ export interface EntradaVoltaLogin {
 export interface DecisaoVoltaLogin {
   destino: DestinoVoltaLogin;
   aviso: string;
-  // Conta nova sem convite: a sessão do banco não fica aberta
+  // Conta nova sem convite: a sessão da conta não fica aberta
   // fingindo entrada; a pessoa volta pelo link de convite.
   limparSessao: boolean;
 }
 
-// Erro do provedor/Supabase resumido e sem token/código na tela.
+// Erro da entrada/Supabase resumido e sem token/código na tela.
 export function sanitizarErroProvedor(erro: string): string {
   const limpo = erro
     .replace(/\+/g, ' ')
@@ -54,12 +54,12 @@ export function sanitizarErroProvedor(erro: string): string {
     .slice(0, 180);
   if (/^O login não foi concluído:/i.test(limpo)) return limpo;
   if (/access_denied|cancel/i.test(limpo))
-    return 'O login não foi concluído: a entrada foi cancelada no provedor. Toque no botão de novo para tentar.';
+    return 'O login não foi concluído: a entrada foi cancelada. Toque no botão de novo para tentar.';
   if (/unsupported provider|provider is not enabled|not enabled/i.test(limpo))
-    return 'O login não foi concluído: esse provedor ainda não está ligado no banco do ParaLelo. Entre com e-mail e senha ou pelo link no e-mail.';
+    return 'O login não foi concluído: esta forma de entrar ainda não está disponível. Entre com e-mail e senha ou pelo link no e-mail.';
   if (/redirect/i.test(limpo))
-    return 'O login não foi concluído: o endereço de volta não está liberado no banco do ParaLelo. Avise o administrador.';
-  return `O login não foi concluído: ${limpo || 'o provedor recusou a entrada'}. Tente de novo ou entre com e-mail e senha.`;
+    return 'O login não foi concluído: o endereço de volta não está liberado no ParaLelo. Avise o administrador.';
+  return `O login não foi concluído: ${limpo || 'não foi possível entrar'}. Tente de novo ou entre com e-mail e senha.`;
 }
 
 export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
@@ -70,7 +70,7 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
     return {
       destino: 'login',
       aviso:
-        'O login voltou do provedor, mas a sessão não foi confirmada no banco do ParaLelo. ' +
+        'O login voltou da entrada, mas a sessão não foi confirmada no ParaLelo. ' +
         'Toque no botão de novo ou entre com e-mail e senha.',
       limparSessao: true,
     };
@@ -78,7 +78,7 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
   if (e.ehAdmin) {
     return {
       destino: 'admin',
-      aviso: 'Administrador validado no banco. Área Admin aberta. ✓',
+      aviso: 'Administrador confirmado. Área Admin aberta. ✓',
       limparSessao: false,
     };
   }
@@ -96,7 +96,7 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
     };
   }
   if (e.perfilBanco) {
-    return { destino: 'app', aviso: 'Você entrou no ParaLelo com a sua conta do banco. ✓', limparSessao: false };
+    return { destino: 'app', aviso: 'Você entrou no ParaLelo com a sua conta ParaLelo. ✓', limparSessao: false };
   }
   if (e.perfilLocalCompativel) {
     if (e.empresaLocalBloqueada) {
@@ -106,16 +106,16 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
         limparSessao: false,
       };
     }
-    return { destino: 'app', aviso: 'Você entrou no ParaLelo com a sua conta do banco. ✓', limparSessao: false };
+    return { destino: 'app', aviso: 'Você entrou no ParaLelo com a sua conta ParaLelo. ✓', limparSessao: false };
   }
   if (e.conviteValido) {
     return {
       destino: 'criar-perfil',
-      aviso: 'Convite válido e conta do banco reconhecida. Complete o seu cadastro para entrar no ParaLelo.',
+      aviso: 'Convite válido e conta ParaLelo reconhecida. Complete o seu cadastro para entrar no ParaLelo.',
       limparSessao: false,
     };
   }
-  const quem = e.email ? `O e-mail ${e.email} entrou no banco` : 'Esse e-mail entrou no banco';
+  const quem = e.email ? `O e-mail ${e.email} entrou no ParaLelo` : 'Esse e-mail entrou no ParaLelo';
   return {
     destino: 'login',
     aviso:
@@ -130,7 +130,7 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
 
 // ---------- Convite preservado no login social (caso Tanko) ----------
 // Defeito provado 30/12: quem abria o link de convite e entrava com
-// Gmail/Google perdia o ?convite= no redirect do provedor (destino
+// Gmail/Google perdia o ?convite= no redirect da entrada (destino
 // era só origem+caminho), voltava sem convite, não criava/vinculava
 // perfil pelo convite e o aceite nunca era registrado — passaporte
 // e limite de quem convidou não contabilizavam. O destino de volta
@@ -162,7 +162,7 @@ export function seloVisibilidade(visivelNaRede: boolean | null | undefined): Sel
 export const ROTULO_SELO_VISIBILIDADE: Record<SeloVisibilidade, string> = {
   visivel: 'Visível na rede',
   invisivel: 'Invisível na rede (não aparece em busca pública)',
-  'legado-sem-escolha': 'Legado: ainda não escolheu visibilidade (marcar em Perfil → Ficar visível na rede)',
+  'legado-sem-escolha': 'Legado: ainda não escolheu visibilidade (confirmar no cadastro, no check Ficar visível na rede)',
 };
 
 export interface UsuarioRedeAdmin {

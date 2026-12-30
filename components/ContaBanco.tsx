@@ -1,9 +1,9 @@
 'use client';
 
-// Conta no banco (semana 1): e-mail + senha reais no Supabase Auth.
+// Conta no ParaLelo (semana 1): e-mail + senha reais no Supabase Auth.
 // É isto que faz o mesmo perfil/post aparecer em outro aparelho.
 // O login local (usuário + senha deste aparelho) continua existindo;
-// esta conta é a do banco, separada e opcional até o piloto.
+// esta conta é a do ParaLelo, separada e opcional até o piloto.
 
 import { useEffect, useState } from 'react';
 import type { Perfil } from '../lib/types';
@@ -41,7 +41,7 @@ export default function ContaBanco({ perfil }: { perfil: Perfil }) {
     }
     if (senha.length < 6) {
       setOk(false);
-      setMsg('A senha do banco precisa ter pelo menos 6 caracteres.');
+      setMsg('A senha da conta precisa ter pelo menos 6 caracteres.');
       return;
     }
     setOcupado(true);
@@ -60,26 +60,26 @@ export default function ContaBanco({ perfil }: { perfil: Perfil }) {
     await sairBanco();
     setSessao(null);
     setOk(true);
-    setMsg('Você saiu da conta do banco neste aparelho. Seus posts salvos continuam no banco.');
+    setMsg('Você saiu da conta ParaLelo neste aparelho. Seus posts salvos continuam no ParaLelo.');
   }
 
   return (
     <div style={{ marginTop: 16, borderTop: '1px solid var(--borda)', paddingTop: 16 }}>
-      <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Conta no banco (e-mail)</h3>
+      <h3 style={{ fontSize: '1.05rem', marginBottom: 4 }}>Conta ParaLelo (e-mail)</h3>
       {sessao ? (
         <>
           <p className="card-sub" role="status">
-            Dentro do banco como <strong>{sessao.email}</strong>. Posts e momentos novos ficam salvos no banco e
+            Dentro do ParaLelo como <strong>{sessao.email}</strong>. Posts e momentos novos ficam salvos no ParaLelo e
             aparecem em outro aparelho com a mesma conta.
           </p>
           <button type="button" className="btn secundario" onClick={sair}>
-            Sair da conta do banco
+            Sair da conta ParaLelo
           </button>
         </>
       ) : (
         <>
           <p className="card-sub">
-            Crie a conta do banco com e-mail e senha (6 ou mais caracteres) para o seu perfil e seus posts
+            Crie a conta ParaLelo com e-mail e senha (6 ou mais caracteres) para o seu perfil e seus posts
             existirem de verdade, em qualquer aparelho. Depois de criar, confirme pelo link no e-mail e entre.
           </p>
           <div className="campo">
@@ -94,7 +94,7 @@ export default function ContaBanco({ perfil }: { perfil: Perfil }) {
             />
           </div>
           <div className="campo">
-            <label htmlFor="banco-senha">Senha do banco</label>
+            <label htmlFor="banco-senha">Senha da conta</label>
             <input
               id="banco-senha"
               type="password"
@@ -105,10 +105,10 @@ export default function ContaBanco({ perfil }: { perfil: Perfil }) {
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" className="btn" disabled={ocupado} onClick={() => agir('criar')}>
-              Criar conta no banco
+              Criar conta ParaLelo
             </button>
             <button type="button" className="btn secundario" disabled={ocupado} onClick={() => agir('entrar')}>
-              Entrar no banco
+              Entrar na conta ParaLelo
             </button>
           </div>
         </>

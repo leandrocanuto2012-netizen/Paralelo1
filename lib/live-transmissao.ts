@@ -11,7 +11,7 @@
 //   assinante digita em "Assistir live com código" em outro aparelho,
 //   mesmo sem ter o canal guardado naquele aparelho.
 // - Sem a configuração do Supabase, a tela avisa honestamente que a
-//   transmissão não está configurada — nenhum sucesso é fingido.
+//   transmissão não está disponível — nenhum sucesso é fingido.
 //
 // Limite honesto: como o vídeo sai direto do aparelho de quem
 // transmite, cada espectador consome a internet de quem transmite.
@@ -137,7 +137,7 @@ export class SinalizacaoLive {
     if (!cfg) {
       return Promise.reject(
         new Error(
-          'A transmissão ao vivo ainda não está configurada neste ambiente (falta a configuração do Supabase no Render).',
+          'Não foi possível concluir agora. Tente novamente.',
         ),
       );
     }

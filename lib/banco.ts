@@ -1,14 +1,15 @@
 // Banco de verdade do ParaLelo (semana 1, janeiro): login real no
-// Supabase Auth (e-mail + senha) e feed persistindo no banco.
+// Supabase Auth (e-mail + senha) e feed persistindo no ParaLelo.
 // Sem SDK novo: REST direto, igual ao espelho em lib/supabase.ts.
-// A sessão do banco fica no aparelho; a senha nunca é guardada.
-// Sem configuração ou sem login no banco, o app local continua igual —
+// A sessão da conta fica no aparelho; a senha nunca é guardada.
+// Sem configuração ou sem login no ParaLelo, o app local continua igual —
 // nada aqui quebra o uso local-first, e nenhum sucesso é fingido:
-// toda função devolve o erro real do servidor para a tela mostrar.
+// toda função devolve o erro real do ParaLelo para a tela mostrar.
 
 import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, UsuarioBloqueado } from './types';
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
+import { visivelParaGravar } from './visibilidade-rede';
 import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, sanitizarErroProvedor, type UsuarioRedeAdmin } from './volta-login';
 import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
@@ -66,6 +67,19 @@ export function bancoConfigurado(): boolean {
   return base() !== null;
 }
 
+// Timeout nunca vira invisível/sem perfil/sem aceite: quem chama
+// preserva o último estado conhecido e avisa simples. Sem retry
+// automático em loop e sem reload da página.
+export async function fetchComTimeout(url: string, init: RequestInit = {}, ms = 10000): Promise<Response> {
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: controle.signal });
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
 function cabecalhos(chave: string, token?: string): Record<string, string> {
   return {
     apikey: chave,
@@ -85,8 +99,8 @@ async function erroDe(resp: Response): Promise<string> {
   if (/already registered|already exists/i.test(texto))
     return 'Esse e-mail já tem conta. Toque em Entrar.';
   if (/password/i.test(texto) && /least|short|6/i.test(texto))
-    return 'A senha do banco precisa ter pelo menos 6 caracteres.';
-  return texto || `O banco recusou (HTTP ${resp.status}). Tente de novo.`;
+    return 'A senha da conta precisa ter pelo menos 6 caracteres.';
+  return texto || `Não foi possível concluir agora (HTTP ${resp.status}). Tente de novo.`;
 }
 
 export function lerSessaoBanco(): SessaoBanco | null {
@@ -138,11 +152,11 @@ export interface ResultadoBanco {
   sessao?: SessaoBanco;
 }
 
-// Cria a conta no banco. Com confirmação de e-mail ligada no Supabase,
+// Cria a conta ParaLelo. Com confirmação de e-mail ligada no Supabase,
 // a conta nasce sem sessão: a mensagem diz para confirmar pelo link.
 export async function criarContaBanco(email: string, senha: string): Promise<ResultadoBanco> {
   const cfg = base();
-  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  if (!cfg) return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   try {
     const resp = await fetch(`${cfg.url}/auth/v1/signup`, {
       method: 'POST',
@@ -154,7 +168,7 @@ export async function criarContaBanco(email: string, senha: string): Promise<Res
     const sessao = sessaoDe(dados);
     if (sessao) {
       gravarSessaoBanco(sessao);
-      return { ok: true, mensagem: 'Conta criada e você já está dentro do banco.', sessao };
+      return { ok: true, mensagem: 'Conta criada e você já está dentro do ParaLelo.', sessao };
     }
     return {
       ok: true,
@@ -162,13 +176,13 @@ export async function criarContaBanco(email: string, senha: string): Promise<Res
         'Conta criada. Abra o seu e-mail, toque no link de confirmação do ParaLelo e depois volte aqui para entrar.',
     };
   } catch {
-    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+    return { ok: false, mensagem: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
 }
 
 export async function entrarBanco(email: string, senha: string): Promise<ResultadoBanco> {
   const cfg = base();
-  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  if (!cfg) return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   try {
     const resp = await fetch(`${cfg.url}/auth/v1/token?grant_type=password`, {
       method: 'POST',
@@ -178,11 +192,11 @@ export async function entrarBanco(email: string, senha: string): Promise<Resulta
     if (!resp.ok) return { ok: false, mensagem: await erroDe(resp) };
     const dados = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
     const sessao = sessaoDe(dados);
-    if (!sessao) return { ok: false, mensagem: 'O banco não devolveu a sessão. Tente de novo.' };
+    if (!sessao) return { ok: false, mensagem: 'Não foi possível entrar agora. Tente de novo.' };
     gravarSessaoBanco(sessao);
-    return { ok: true, mensagem: 'Você entrou no banco. Seus posts agora ficam salvos para outros aparelhos.', sessao };
+    return { ok: true, mensagem: 'Você entrou no ParaLelo. Seus posts agora ficam salvos para outros aparelhos.', sessao };
   } catch {
-    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+    return { ok: false, mensagem: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
 }
 
@@ -207,7 +221,7 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
   const sessao = lerSessaoBanco();
   if (!cfg || !sessao) return null;
   if (sessao.expiraEm > Date.now() + 60_000) {
-    // Sessão antiga (antes de guardar o provedor) é completada no
+    // Sessão antiga (antes de guardar a entrada) é completada no
     // banco para o Metaverso reconhecer Facebook/Instagram reais.
     if (!sessao.usuarioId || sessao.provedores === undefined) return completarSessaoBanco();
     return sessao;
@@ -217,7 +231,7 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
     return null;
   }
   try {
-    const resp = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+    const resp = await fetchComTimeout(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave),
       body: JSON.stringify({ refresh_token: sessao.refreshToken }),
@@ -235,7 +249,7 @@ export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
   }
 }
 
-// Linha empresarial no banco, para a fila de validação do Admin.
+// Linha empresarial no ParaLelo, para a fila de validação do Admin.
 export interface EmpresaBanco {
   id: string;
   nome: string;
@@ -262,23 +276,23 @@ async function lerPropriaLinha(
   sessao: SessaoBanco,
 ): Promise<{ linha: Record<string, unknown> | null; erro: string | null }> {
   try {
-    const resp = await fetch(
+    const resp = await fetchComTimeout(
       `${cfg.url}/rest/v1/profiles?id=eq.${sessao.usuarioId}&select=*`,
       { headers: cabecalhos(cfg.chave, sessao.accessToken) },
     );
     if (!resp.ok)
       return {
         linha: null,
-        erro: `O banco recusou a leitura do seu perfil (HTTP ${resp.status}). Confira se o SQL v2 foi rodado no Supabase do ParaLelo.`,
+        erro: 'Não foi possível carregar agora. Tente novamente.',
       };
     const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
     return { linha: Array.isArray(linhas) && linhas.length ? linhas[0] : null, erro: null };
   } catch {
-    return { linha: null, erro: 'Sem conexão com o banco para conferir o seu perfil. Confira a internet e tente de novo.' };
+    return { linha: null, erro: 'Não foi possível conferir agora. Sua escolha anterior foi mantida.' };
   }
 }
 
-// Perfil da própria conta no banco, para a volta do login social:
+// Perfil da própria conta ParaLelo, para a volta do login social:
 // conta existente entra sem convite de novo; empresarial pendente
 // vai para a tela de aguardando; sem linha = conta nova.
 export interface PerfilBanco {
@@ -289,7 +303,7 @@ export interface PerfilBanco {
   statusEmpresa: StatusValidacaoEmpresa | null;
   validacao: ValidacaoEmpresa | null;
   empresa: DadosEmpresa | null;
-  visivelNaRede: boolean;
+  visivelNaRede: boolean | null;
 }
 
 export async function buscarPerfilBanco(): Promise<{
@@ -298,7 +312,7 @@ export async function buscarPerfilBanco(): Promise<{
   sessao: SessaoBanco | null;
 }> {
   const cfg = base();
-  if (!cfg) return { perfil: null, erro: 'Banco não configurado neste ambiente.', sessao: null };
+  if (!cfg) return { perfil: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null };
   const sessao = await sessaoBancoValida();
   if (!sessao) return { perfil: null, erro: null, sessao: null };
   const { linha, erro } = await lerPropriaLinha(cfg, sessao);
@@ -314,14 +328,14 @@ export async function buscarPerfilBanco(): Promise<{
       statusEmpresa: validacao?.status || null,
       validacao,
       empresa: (linha.business_data as DadosEmpresa) || null,
-      visivelNaRede: linha.visivel_na_rede === true,
+      visivelNaRede: linha.visivel_na_rede === true ? true : linha.visivel_na_rede === false ? false : null,
     },
     erro: null,
     sessao,
   };
 }
 
-// Status de validação da própria conta empresarial no banco: é assim
+// Status de validação da própria conta empresarial no ParaLelo: é assim
 // que a aprovação do administrador (em outro aparelho) chega aqui.
 export async function buscarValidacaoEmpresaBanco(): Promise<ValidacaoEmpresa | null> {
   const cfg = base();
@@ -332,7 +346,7 @@ export async function buscarValidacaoEmpresaBanco(): Promise<ValidacaoEmpresa | 
   return validacaoDeLinha(linha);
 }
 
-// Garante a linha do perfil no banco com id = usuário do Auth.
+// Garante a linha do perfil no ParaLelo com id = usuário do Auth.
 // É esse id que liga posts/momentos ao dono (RLS por dono).
 export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   const cfg = base();
@@ -344,11 +358,23 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     handle: perfil.usuario || null,
     bio: perfil.bio || null,
   };
-  // Decisão do administrador já gravada no banco nunca é rebaixada
+  // Decisão do administrador já gravada nunca é rebaixada
   // por uma sincronização antiga deste aparelho.
   let validacao = perfil.validacaoEmpresa;
+  // F5/reabrir e perfil local antigo nunca desmarcam a visibilidade:
+  // sem escolha local explícita, vale a já gravada; só o check único
+  // do cadastro altera.
+  const { linha: linhaAtual } = await lerPropriaLinha(cfg, sessao);
+  const visivelGravado = linhaAtual
+    ? linhaAtual.visivel_na_rede === true
+      ? true
+      : linhaAtual.visivel_na_rede === false
+        ? false
+        : null
+    : null;
+  const visivelFinal = visivelParaGravar(perfil.visivelNaRede, visivelGravado);
   if (perfil.tipoConta === 'empresarial') {
-    const { linha } = await lerPropriaLinha(cfg, sessao);
+    const linha = linhaAtual;
     if (linha && linha.account_type === 'empresarial') {
       const doBanco = validacaoDeLinha(linha);
       if (doBanco.status !== 'pendente' && (!validacao || validacao.status === 'pendente')) validacao = doBanco;
@@ -357,8 +383,8 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   }
   // Dados empresariais públicos da conta (contato comercial, endereço,
   // horários, acessibilidade). A declaração de responsabilidade fica só
-  // no aparelho: não é dado público nem precisa ir para o banco.
-  // CPF do médico pessoa física NUNCA vai para o banco público: só a
+  // no aparelho: não é dado público nem precisa ir para o ParaLelo.
+  // CPF do médico pessoa física NUNCA vai para o ParaLelo público: só a
   // declaração de que foi informado (o Admin confere com o médico).
   const empresaPublica = perfil.empresa
     ? {
@@ -371,7 +397,7 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     : null;
   const completo = {
     ...basico,
-    visivel_na_rede: perfil.visivelNaRede === true,
+    ...(visivelFinal === undefined ? {} : { visivel_na_rede: visivelFinal }),
     account_type: perfil.tipoConta || 'pessoal',
     business_data: empresaPublica,
     business_status: perfil.tipoConta === 'empresarial' ? validacao?.status || 'pendente' : 'pendente',
@@ -395,13 +421,13 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
     const resp = await enviar(completo);
     if (resp.ok) return true;
     const texto = await resp.text().catch(() => '');
-    // Só o administrador muda o status no banco (trigger da v2): se a
+    // Só o administrador muda o status no ParaLelo (trigger da v2): se a
     // gravação do status foi recusada, grava o resto sem o status —
-    // a decisão que vale é a que já está no banco.
+    // a decisão que vale é a que já está no ParaLelo.
     if (/visivel_na_rede/i.test(texto)) {
       // SQL de visibilidade ainda não rodado: grava o perfil SEM a
       // coluna (legado explícito) em vez de perder o perfil inteiro
-      // no banco — caso Tanko, que entrou pelo Google e sumiu.
+      // no ParaLelo — caso Tanko, que entrou pelo Google e sumiu.
       const { visivel_na_rede: _semVisivel, ...semVisivel } = completo;
       const respSemVisivel = await enviar(semVisivel);
       if (respSemVisivel.ok) return true;
@@ -428,15 +454,15 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   }
 }
 
-// Fila do administrador: contas empresariais gravadas no banco.
-// Exige login no banco; sem as colunas da v2, lê o status de dentro
+// Fila do administrador: contas empresariais gravadas no ParaLelo.
+// Exige login no ParaLelo; sem as colunas da v2, lê o status de dentro
 // de business_data. Erro real volta na mensagem — nada fingido.
 export async function listarEmpresasBanco(): Promise<{ empresas: EmpresaBanco[]; erro: string | null }> {
   const cfg = base();
-  if (!cfg) return { empresas: [], erro: 'Banco não configurado neste ambiente.' };
+  if (!cfg) return { empresas: [], erro: 'Não foi possível concluir agora. Tente novamente.' };
   const sessao = await sessaoBancoValida();
   if (!sessao)
-    return { empresas: [], erro: 'Entre na conta do banco (Perfil → Banco do ParaLelo) para ver as empresas que aguardam validação.' };
+    return { empresas: [], erro: 'Entre na conta ParaLelo (Perfil → Conta ParaLelo) para ver as empresas que aguardam validação.' };
   const buscar = (select: string) =>
     fetch(`${cfg.url}/rest/v1/profiles?account_type=eq.empresarial&select=${select}&order=created_at.asc`, {
       headers: cabecalhos(cfg.chave, sessao.accessToken),
@@ -448,13 +474,13 @@ export async function listarEmpresasBanco(): Promise<{ empresas: EmpresaBanco[];
       if (/business_status|business_validation|account_type|PGRST204|schema cache/i.test(texto)) {
         resp = await buscar('id,name,handle,business_data,created_at');
         if (!resp.ok)
-          return { empresas: [], erro: 'O banco ainda não tem as colunas da conta empresarial. Rode o SQL v2 no Supabase do ParaLelo.' };
+          return { empresas: [], erro: 'Não foi possível concluir agora. Tente novamente.' };
       } else {
-        return { empresas: [], erro: `O banco recusou a leitura das empresas (HTTP ${resp.status}).` };
+        return { empresas: [], erro: `Não foi possível concluir agora a leitura das empresas (HTTP ${resp.status}).` };
       }
     }
     const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
-    if (!Array.isArray(linhas)) return { empresas: [], erro: 'O banco devolveu uma resposta inesperada.' };
+    if (!Array.isArray(linhas)) return { empresas: [], erro: 'Não foi possível carregar agora. Tente novamente.' };
     return {
       erro: null,
       empresas: linhas.map((l) => ({
@@ -467,11 +493,11 @@ export async function listarEmpresasBanco(): Promise<{ empresas: EmpresaBanco[];
       })),
     };
   } catch {
-    return { empresas: [], erro: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+    return { empresas: [], erro: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
 }
 
-// Decisão do administrador gravada no banco. Só grava de verdade se
+// Decisão do administrador gravada. Só grava de verdade se
 // a RLS reconhecer este usuário como administrador (tabela admins do
 // SQL v2); se recusar, a mensagem diz isso — sem sucesso fingido.
 export async function resolverValidacaoEmpresaBanco(
@@ -480,9 +506,9 @@ export async function resolverValidacaoEmpresaBanco(
   motivo = '',
 ): Promise<{ ok: boolean; mensagem: string }> {
   const cfg = base();
-  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  if (!cfg) return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para validar empresas de outros aparelhos.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para validar empresas de outros aparelhos.' };
   if (empresa.validacao.status !== 'pendente')
     return { ok: false, mensagem: 'Essa conta empresarial já foi resolvida.' };
   if (decisao === 'rejeitar' && motivo.trim().length < 5)
@@ -510,26 +536,26 @@ export async function resolverValidacaoEmpresaBanco(
     if (!resp.ok) {
       const texto = await resp.text().catch(() => '');
       if (/business_status|business_validation|PGRST204|schema cache/i.test(texto))
-        return { ok: false, mensagem: 'O banco ainda não tem as colunas de validação. Rode o SQL v2 atualizado no Supabase do ParaLelo.' };
-      return { ok: false, mensagem: `O banco recusou a decisão (HTTP ${resp.status}). Confira se o seu usuário está na tabela admins do SQL v2.` };
+        return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
+      return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
     }
     const linhas = (await resp.json().catch(() => [])) as unknown[];
     if (!Array.isArray(linhas) || linhas.length === 0)
       return {
         ok: false,
         mensagem:
-          'O banco não gravou a decisão: este usuário não é reconhecido como administrador no banco. ' +
-          'Rode o SQL v2 e inclua o seu usuário na tabela admins (instrução no próprio SQL).',
+          'Não foi gravado a decisão: este usuário não é reconhecido como administrador. ' +
+          'Não foi possível concluir agora. Tente novamente.',
       };
     return {
       ok: true,
       mensagem:
         decisao === 'aprovar'
-          ? `Empresa ${empresa.nome} aprovada no banco. O uso da rede está liberado para ela.`
-          : `Empresa ${empresa.nome} rejeitada no banco, com o motivo registrado.`,
+          ? `Empresa ${empresa.nome} aprovada. O uso da rede está liberado para ela.`
+          : `Empresa ${empresa.nome} rejeitada no ParaLelo, com o motivo registrado.`,
     };
   } catch {
-    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+    return { ok: false, mensagem: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
 }
 
@@ -542,7 +568,7 @@ interface PostBanco {
   profiles?: { name?: string; handle?: string } | null;
 }
 
-// Lê o feed do banco (mais novos primeiro) com AUTOR REAL, reações e
+// Lê o feed do ParaLelo (mais novos primeiro) com AUTOR REAL, reações e
 // comentários gravados — nada de autor trocado pelo perfil logado nem
 // contagem zerada fingindo que ninguém reagiu.
 export async function buscarPostsBanco(limite = 50): Promise<Post[]> {
@@ -601,9 +627,9 @@ export async function buscarPostsBanco(limite = 50): Promise<Post[]> {
   }
 }
 
-// Grava o post no banco como o dono logado e devolve o id gravado —
+// Grava o post no ParaLelo como o dono logado e devolve o id gravado —
 // é ele que liga a cópia local ao registro real (sem duplicar ao
-// reabrir, excluir/reagir/comentar mexem no banco). Sem login no
+// reabrir, excluir/reagir/comentar mexem no ParaLelo). Sem login no
 // banco ou sem confirmação, devolve null e a tela avisa que o post
 // ficou só neste aparelho.
 export async function publicarPostBanco(post: Post, perfil: Perfil): Promise<{ bancoId: string; autorId: string } | null> {
@@ -649,8 +675,8 @@ export async function excluirPostBanco(bancoId: string): Promise<boolean> {
   }
 }
 
-// Reação no banco: grava/troca (upsert) ou tira (delete). true só
-// com confirmação do banco.
+// Reação no ParaLelo: grava/troca (upsert) ou tira (delete). true só
+// com confirmação do ParaLelo.
 export async function reagirPostBanco(bancoId: string, reacao: string | null): Promise<boolean> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
@@ -673,7 +699,7 @@ export async function reagirPostBanco(bancoId: string, reacao: string | null): P
   }
 }
 
-// Comentário no banco, como o autor logado. Devolve o id gravado.
+// Comentário no ParaLelo, como o autor logado. Devolve o id gravado.
 export async function comentarPostBanco(bancoId: string, texto: string): Promise<{ bancoId: string; autorId: string } | null> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
@@ -731,7 +757,7 @@ export async function publicarMomentoBanco(momento: Momento, perfil: Perfil): Pr
   }
 }
 
-// ---------- Administrador no banco (nada local) ----------
+// ---------- Administrador no ParaLelo (nada local) ----------
 // O ADM não é conta local do aparelho: é a conta do Supabase Auth
 // (e-mail + senha) reconhecida na tabela public.admins pelo SQL v2.
 // is_admin() é quem decide — sem linha em admins, não abre, mesmo com
@@ -748,7 +774,7 @@ export async function verificarAdminBanco(): Promise<{
   ehAdmin: boolean;
 }> {
   const cfg = base();
-  if (!cfg) return { admin: null, erro: 'Banco não configurado neste ambiente.', sessao: null, ehAdmin: false };
+  if (!cfg) return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null, ehAdmin: false };
   const sessao = await sessaoBancoValida();
   if (!sessao) return { admin: null, erro: null, sessao: null, ehAdmin: false };
   try {
@@ -760,40 +786,40 @@ export async function verificarAdminBanco(): Promise<{
     if (!resp.ok) {
       const texto = await resp.text().catch(() => '');
       if (/is_admin|PGRST202|schema cache|404/i.test(texto) || resp.status === 404)
-        return { admin: null, erro: 'O banco ainda não reconhece administrador: rode o SQL v2 atualizado no Supabase do ParaLelo e inclua o seu usuário na tabela admins (instrução no próprio SQL).', sessao, ehAdmin: false };
-      return { admin: null, erro: `O banco recusou a conferência de administrador (HTTP ${resp.status}).`, sessao, ehAdmin: false };
+        return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao, ehAdmin: false };
+      return { admin: null, erro: 'Não foi possível carregar agora. Tente novamente.', sessao, ehAdmin: false };
     }
     const ehAdmin = (await resp.json().catch(() => false)) === true;
     if (!ehAdmin)
-      return { admin: null, erro: 'Este e-mail entrou no banco, mas não é administrador. Só abre para o usuário incluído na tabela admins do banco.', sessao, ehAdmin: false };
+      return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao, ehAdmin: false };
     return { admin: { email: sessao.email, usuarioId: sessao.usuarioId }, erro: null, sessao, ehAdmin: true };
   } catch {
-    return { admin: null, erro: 'Sem conexão com o banco. Confira a internet e tente de novo.', sessao, ehAdmin: false };
+    return { admin: null, erro: 'Sem conexão agora. Confira a internet e tente de novo.', sessao, ehAdmin: false };
   }
 }
 
 export async function entrarAdminBanco(email: string, senha: string): Promise<{ admin: AdminBanco | null; erro: string | null }> {
-  if (!email.trim() || !email.includes('@')) return { admin: null, erro: 'Digite o e-mail da conta do banco do administrador.' };
-  if (!senha) return { admin: null, erro: 'Digite a senha da conta do banco.' };
+  if (!email.trim() || !email.includes('@')) return { admin: null, erro: 'Digite o e-mail da conta ParaLelo do administrador.' };
+  if (!senha) return { admin: null, erro: 'Digite a senha da conta ParaLelo.' };
   const entrada = await entrarBanco(email, senha);
   if (!entrada.ok) return { admin: null, erro: entrada.mensagem };
   return verificarAdminBanco();
 }
 
-// Troca a senha do administrador no banco: confere a atual entrando de
+// Troca a senha do administrador: confere a atual entrando de
 // novo e só então grava a nova no Supabase Auth.
 export async function trocarSenhaAdminBanco(input: { senhaAtual: string; novaSenha: string; confirmar: string }): Promise<string | null> {
   const cfg = base();
-  if (!cfg) return 'Banco não configurado neste ambiente.';
+  if (!cfg) return 'Não foi possível concluir agora. Tente novamente.';
   const sessao = await sessaoBancoValida();
-  if (!sessao?.email) return 'Entre na área Admin com o e-mail e a senha do banco primeiro.';
-  if (input.novaSenha.length < 6) return 'A senha nova do banco precisa ter pelo menos 6 caracteres.';
+  if (!sessao?.email) return 'Entre na área Admin com o e-mail e a senha da conta primeiro.';
+  if (input.novaSenha.length < 6) return 'A senha nova do ParaLelo precisa ter pelo menos 6 caracteres.';
   if (input.novaSenha !== input.confirmar) return 'A senha nova e a confirmação não são iguais.';
   if (input.novaSenha === input.senhaAtual) return 'A senha nova precisa ser diferente da atual.';
   const confere = await entrarBanco(sessao.email, input.senhaAtual);
   if (!confere.ok) return 'A senha atual está incorreta.';
   const novaSessao = await sessaoBancoValida();
-  if (!novaSessao) return 'A sessão do banco venceu. Entre de novo.';
+  if (!novaSessao) return 'A sessão da conta venceu. Entre de novo.';
   try {
     const resp = await fetch(`${cfg.url}/auth/v1/user`, {
       method: 'PUT',
@@ -803,11 +829,11 @@ export async function trocarSenhaAdminBanco(input: { senhaAtual: string; novaSen
     if (!resp.ok) return await erroDe(resp);
     return null;
   } catch {
-    return 'Sem conexão com o banco. Confira a internet e tente de novo.';
+    return 'Sem conexão agora. Confira a internet e tente de novo.';
   }
 }
 
-// ---------- Filas do Admin no banco ----------
+// ---------- Filas do Admin no ParaLelo ----------
 // Denúncias, alertas, bloqueios e acessos gravados no Supabase
 // (tabelas do SQL v2). Leitura/gestão só do administrador (RLS);
 // denúncia/alerta qualquer logado cria. Sem tabela (SQL v2 não
@@ -855,7 +881,7 @@ export async function listarFilasAdminBanco(): Promise<{
 }> {
   const vazio = { denuncias: [], alertas: [], acessos: [], bloqueados: [] };
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ...vazio, erro: 'Entre na área Admin com a conta do banco.' };
+  if (!sessao) return { ...vazio, erro: 'Entre na área Admin com a conta ParaLelo.' };
   const ler = async (tabela: string) => {
     const resp = await restBanco(`${tabela}?select=*&order=created_at.desc&limit=200`);
     if (!resp) return null;
@@ -866,7 +892,7 @@ export async function listarFilasAdminBanco(): Promise<{
     const [den, ale, ace, blo] = await Promise.all([
       ler('denuncias'), ler('alertas_admin'), ler('acessos'), ler('bloqueios'),
     ]);
-    if (!den || !ale || !ace || !blo) return { ...vazio, erro: 'Sem conexão com o banco.' };
+    if (!den || !ale || !ace || !blo) return { ...vazio, erro: 'Sem conexão agora.' };
     return {
       erro: null,
       denuncias: den.map((l) => ({
@@ -890,7 +916,7 @@ export async function listarFilasAdminBanco(): Promise<{
       })),
     };
   } catch {
-    return { ...vazio, erro: 'As filas do Admin ainda não existem no banco: rode o SQL v2 atualizado no Supabase do ParaLelo.' };
+    return { ...vazio, erro: 'Não foi possível concluir agora. Tente novamente.' };
   }
 }
 
@@ -938,7 +964,7 @@ export async function registrarAcessoBanco(usuario: string, acao: string): Promi
 }
 
 // ---------- Login social + link por e-mail (banco real) ----------
-// Google, Facebook e X são provedores do Supabase Auth; Instagram
+// Google, Facebook e X sãa entradaes do Supabase Auth; Instagram
 // entra pela conta Meta/Facebook (o Supabase não tem provedor
 // Instagram separado — declarado na tela, sem fingir). Cada provedor
 // precisa estar ligado no painel do Supabase (Authentication →
@@ -949,8 +975,8 @@ export type ProvedorBanco = 'google' | 'facebook' | 'twitter';
 
 export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string): string | null {
   const cfg = base();
-  if (!cfg) return 'Banco não configurado neste ambiente.';
-  // Preserva o convite no redirect do provedor (caso Tanko: Google
+  if (!cfg) return 'Não foi possível concluir agora. Tente novamente.';
+  // Preserva o convite no redirect da entrada (caso Tanko: Google
   // perdia o ?convite= e o aceite nunca era registrado) e guarda o
   // token na sessão do aparelho como reserva para a volta.
   try {
@@ -966,7 +992,7 @@ export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string
 
 export async function enviarLinkEmailBanco(email: string): Promise<ResultadoBanco> {
   const cfg = base();
-  if (!cfg) return { ok: false, mensagem: 'Banco não configurado neste ambiente.' };
+  if (!cfg) return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   if (!email.trim() || !email.includes('@'))
     return { ok: false, mensagem: 'Digite o seu e-mail para receber o link de entrada.' };
   try {
@@ -982,12 +1008,12 @@ export async function enviarLinkEmailBanco(email: string): Promise<ResultadoBanc
     if (!resp.ok) return { ok: false, mensagem: await erroDe(resp) };
     return { ok: true, mensagem: 'Link enviado. Abra o seu e-mail e toque no link para entrar no ParaLelo — sem senha.' };
   } catch {
-    return { ok: false, mensagem: 'Sem conexão com o banco. Confira a internet e tente de novo.' };
+    return { ok: false, mensagem: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
 }
 
 // Volta do login social/link: o Supabase devolve a sessão no
-// fragmento da URL (#access_token=...) ou o erro do provedor no
+// fragmento da URL (#access_token=...) ou o erro da entrada no
 // fragmento/query (?error=...). Captura, limpa a URL (mantendo o
 // ?convite=) e devolve erro resumido sem token/código. Antes, erro
 // na query e código sem sessão eram ignorados em silêncio e a
@@ -1023,7 +1049,7 @@ export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | nu
         limparUrlVolta();
         return {
           entrou: false,
-          erro: 'O login voltou do provedor, mas a sessão não foi confirmada no banco do ParaLelo. Toque no botão de novo ou entre com e-mail e senha.',
+          erro: 'O login voltou da entrada, mas a sessão não foi confirmada no ParaLelo. Toque no botão de novo ou entre com e-mail e senha.',
         };
       }
       return { entrou: false, erro: null };
@@ -1042,19 +1068,19 @@ export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | nu
     if (!gravou)
       return {
         entrou: false,
-        erro: 'O login foi concluído no provedor, mas este aparelho não conseguiu guardar a sessão (armazenamento cheio). Libere espaço e tente de novo.',
+        erro: 'O login foi concluído, mas este aparelho não conseguiu guardar a sessão (armazenamento cheio). Libere espaço e tente de novo.',
       };
     return { entrou: true, erro: null };
   } catch {
     return {
       entrou: false,
-      erro: 'O login voltou do provedor, mas não consegui concluir a entrada neste aparelho. Tente de novo ou entre com e-mail e senha.',
+      erro: 'O login voltou da entrada, mas não consegui concluir a entrada neste aparelho. Tente de novo ou entre com e-mail e senha.',
     };
   }
 }
 
 // Completa a sessão vinda do login social/link: busca id/e-mail do
-// usuário no banco com o token recebido.
+// usuário no ParaLelo com o token recebido.
 export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
   const cfg = base();
   const sessao = lerSessaoBanco();
@@ -1066,7 +1092,7 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
     });
     if (!resp.ok) {
       // Sessão já identificada não é destruída só porque a leitura
-      // do provedor falhou; sem id, não há sessão aproveitável.
+      // da entrada falhou; sem id, não há sessão aproveitável.
       if (sessao.usuarioId) return sessao;
       gravarSessaoBanco(null);
       return null;
@@ -1088,7 +1114,7 @@ export async function completarSessaoBanco(): Promise<SessaoBanco | null> {
 }
 
 // Resolve a volta do login social/link de ponta a ponta: sessão
-// confirmada no banco + is_admin + perfil no banco viram destino e
+// confirmada no ParaLelo + is_admin + perfil no ParaLelo viram destino e
 // aviso (lib/volta-login). Nenhum caminho volta calado ao login:
 // admin abre Admin, conta existente entra, empresarial pendente
 // aguarda, conta nova sem convite ouve o motivo na tela.
@@ -1149,13 +1175,13 @@ export async function resolverVoltaLoginBanco(
     conviteValido: contexto.conviteValido,
     erroBanco,
   });
-  // Leitura do perfil recusada pelo banco não é "conta nova": sem
+  // Leitura do perfil recusada pelo ParaLelo não é "conta nova": sem
   // perfil conferido e sem admin, não entra nem acusa falta de
-  // convite — mostra o erro real do banco.
+  // convite — mostra o erro real do ParaLelo.
   if (perfil.erro && !admin.ehAdmin && d.destino === 'login') {
     return {
       destino: 'login',
-      aviso: `Você entrou no banco, mas não consegui conferir o seu perfil: ${perfil.erro}`,
+      aviso: `Você entrou no ParaLelo, mas não consegui conferir o seu perfil: ${perfil.erro}`,
       limparSessao: false,
       sessao,
       perfilBanco: null,
@@ -1167,7 +1193,7 @@ export async function resolverVoltaLoginBanco(
 
 // Confirmação de WhatsApp gravada NO BANCO (tabela
 // whatsapp_confirmacoes, SQL em paralelo-convites.sql). Só é chamada
-// depois que o servidor conferiu o código; se a gravação falhar
+// depois que o ParaLelo conferiu o código; se a gravação falhar
 // (tabela ainda não criada, sem sessão), devolve false e a tela NÃO
 // marca confirmado — regra do Leandro: sem banco, não valida feito.
 export async function gravarConfirmacaoWhatsAppBanco(numeroMascarado: string): Promise<boolean> {
@@ -1191,9 +1217,9 @@ export async function gravarConfirmacaoWhatsAppBanco(numeroMascarado: string): P
   }
 }
 
-// ---------- Direct (mensagens diretas no banco) ----------
+// ---------- Direct (mensagens diretas no ParaLelo) ----------
 // Tabelas direct_conversas/direct_mensagens/direct_bloqueios do
-// paralelo-direct.sql. Sem sessão do banco ou sem SQL rodado, as
+// paralelo-direct.sql. Sem sessão da conta ou sem SQL rodado, as
 // funções devolvem vazio/null/false e a tela avisa — nada fingido.
 import type { ClienteDirect, MensagemDirect, PessoaDirect } from './direct';
 
@@ -1312,8 +1338,8 @@ export async function clienteDirectBanco(): Promise<ClienteDirect | null> {
   };
 }
 
-// Busca pessoas com conta no banco (para iniciar Direct). Só perfis
-// reais do banco; amigo local sem conta não vira contato inventado.
+// Busca pessoas com conta ParaLelo (para iniciar Direct). Só perfis
+// reais do ParaLelo; amigo local sem conta não vira contato inventado.
 export async function buscarPerfisBanco(termo: string): Promise<PessoaDirect[]> {
   const sessao = await sessaoBancoValida();
   const t = termo.trim().replace(/^@/, '');
@@ -1344,9 +1370,9 @@ export async function excluirMensagemDirectBanco(mensagemId: string): Promise<bo
 }
 
 // ---------- Procurar amigo / localizar pessoa (2026-12-29) ----------
-// Só pessoas realmente cadastradas no banco (profiles). Nome/@ é
+// Só pessoas realmente cadastradas no ParaLelo (profiles). Nome/@ é
 // parcial (L acha quem tem L, LE refina). E-mail/telefone é exato,
-// pela função do banco, só se a pessoa autorizou ser localizada assim
+// pela função do ParaLelo, só se a pessoa autorizou ser localizada assim
 // e o resultado nunca traz e-mail/telefone de ninguém.
 export interface PessoaBuscaAmigo {
   id: string;
@@ -1390,7 +1416,7 @@ export async function buscarAmigosBanco(
         return {
           estado: 'erro',
           pessoas: [],
-          mensagem: 'A busca por e-mail/telefone ainda não está ligada no banco (falta rodar o SQL da busca de amigos). Busca por nome e @ continua funcionando.',
+          mensagem: 'Não foi possível concluir agora. Tente novamente.',
         };
       }
       const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
@@ -1415,14 +1441,14 @@ export async function buscarAmigosBanco(
         `profiles?select=id,name,handle,bio,avatar_url&or=(name.ilike.${padrao},handle.ilike.${padrao})&limit=20`,
       );
       if (legado === null) {
-        return { estado: 'erro', pessoas: [], mensagem: 'A busca ainda não está ligada no banco (falta rodar o SQL de visibilidade na rede). Nada foi fingido.' };
+        return { estado: 'erro', pessoas: [], mensagem: 'Não foi possível concluir agora. Tente novamente.' };
       }
       return {
         estado: 'ok',
         pessoas: legado
           .filter((l) => String(l.id) !== sessao.usuarioId && !bloqueados.has(String(l.id)))
           .map(pessoaBuscaDeLinha),
-        mensagem: 'Estado legado: o SQL de visibilidade ainda não rodou, então quem ainda não escolheu visibilidade aparece nesta busca. Depois de rodar, só aparece quem marcar "Ficar visível na rede" no Perfil.',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       };
     }
     const bloqueados = new Set<string>();
@@ -1436,7 +1462,7 @@ export async function buscarAmigosBanco(
         .map(pessoaBuscaDeLinha),
     };
   } catch {
-    return { estado: 'erro', pessoas: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+    return { estado: 'erro', pessoas: [], mensagem: 'Sem conexão agora para buscar. Tente de novo.' };
   }
 }
 // Consentimento de localização: a pessoa decide se pode ser achada
@@ -1463,7 +1489,7 @@ export async function salvarLocalizacaoContatoBanco(input: {
 
 export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para adicionar amigo. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para adicionar amigo. Nada foi fingido.' };
   if (!pessoaId || pessoaId === sessao.usuarioId) return { ok: false, mensagem: 'Essa pessoa não pode ser adicionada.' };
   // Amizade só ativa com aceite dos dois lados (30/12/2026): nasce
   // solicitação pendente, igual ao vínculo medicinal (estados
@@ -1476,17 +1502,17 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
   if (!resp?.ok) {
     const texto = resp ? await resp.text().catch(() => '') : '';
     if (/status|PGRST204|schema cache/i.test(texto))
-      return { ok: false, mensagem: 'Falta rodar o SQL de saúde (paralelo-saude-completo.sql) para a solicitação de amizade com aceite dos dois lados. Nada foi fingido.' };
+      return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
     if (/duplicate|unique|23505/i.test(texto))
       return { ok: false, mensagem: 'Já existe solicitação ou amizade com essa pessoa. Não duplicamos.' };
-    return { ok: false, mensagem: 'O banco não gravou a solicitação de amizade. Tente de novo — nada foi fingido.' };
+    return { ok: false, mensagem: 'Não foi gravado a solicitação de amizade. Tente de novo — nada foi fingido.' };
   }
-  return { ok: true, mensagem: 'Solicitação de amizade enviada e gravada no banco. Só vira amizade quando a pessoa aceitar. ✓' };
+  return { ok: true, mensagem: 'Solicitação de amizade enviada e gravada. Só vira amizade quando a pessoa aceitar. ✓' };
 }
 
 // ---------- Procurar nas áreas: Farmácias, Clínicas, Médicos,
 // Mentores e Fóruns (ordem do Leandro, 2026-12-29) ----------
-// Mesmo padrão de Amigos: só cadastro real do banco, estado vazio
+// Mesmo padrão de Amigos: só cadastro real do ParaLelo, estado vazio
 // honesto, sem sessão aviso para entrar sem fingir busca. Empresa
 // pendente/rejeitada nunca aparece como ativa. Nada inventado:
 // endereço, convênio, horário e contato só os que a própria empresa
@@ -1540,7 +1566,7 @@ export async function buscarEmpresasBanco(
       idsBloqueadosBanco(sessao.usuarioId),
     ]);
     if (linhas === null) {
-      return { estado: 'erro', empresas: [], mensagem: 'O banco recusou a busca agora. Tente de novo em instantes.' };
+      return { estado: 'erro', empresas: [], mensagem: 'Não foi possível concluir agora a busca agora. Tente de novo em instantes.' };
     }
     const t = normalizarBusca(termo.replace(/^@/, ''));
     const segmentos = SEGMENTOS_POR_AREA[area];
@@ -1591,7 +1617,7 @@ export async function buscarEmpresasBanco(
     }
     return { estado: 'ok', empresas: empresas.slice(0, 30) };
   } catch {
-    return { estado: 'erro', empresas: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+    return { estado: 'erro', empresas: [], mensagem: 'Sem conexão agora para buscar. Tente de novo.' };
   }
 }
 
@@ -1621,7 +1647,7 @@ export async function buscarMentoresBanco(
     if (linhas === null) {
       return {
         estado: 'erro', mentores: [],
-        mensagem: 'A busca de mentores ainda não está ligada no banco (falta rodar o SQL das buscas das áreas). Nada foi fingido.',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       };
     }
     const t = normalizarBusca(termo.replace(/^@/, ''));
@@ -1638,7 +1664,7 @@ export async function buscarMentoresBanco(
       .filter((m) => !t || normalizarBusca([m.nome, m.usuario || '', m.area || '', m.bio || ''].join(' ')).includes(t));
     return { estado: 'ok', mentores: mentores.slice(0, 30) };
   } catch {
-    return { estado: 'erro', mentores: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+    return { estado: 'erro', mentores: [], mensagem: 'Sem conexão agora para buscar. Tente de novo.' };
   }
 }
 export async function salvarDeclaracaoMentorBanco(input: {
@@ -1646,7 +1672,7 @@ export async function salvarDeclaracaoMentorBanco(input: {
   area?: string;
 }): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para se declarar mentor. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para se declarar mentor. Nada foi fingido.' };
   if (input.mentor && !(input.area || '').trim()) {
     return { ok: false, mensagem: 'Escreva a área em que você pode mentorar (ex.: Negócios, Estudos).' };
   }
@@ -1656,17 +1682,17 @@ export async function salvarDeclaracaoMentorBanco(input: {
     body: JSON.stringify({ mentor: input.mentor, mentor_area: input.mentor ? (input.area || '').trim() : null }),
   });
   if (!resp?.ok) {
-    return { ok: false, mensagem: 'O banco não gravou sua declaração de mentor. Confira se o SQL das buscas das áreas já rodou — nada foi fingido.' };
+    return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   }
   return {
     ok: true,
     mensagem: input.mentor
-      ? 'Você se declarou mentor e isso foi gravado no banco. Quem procurar mentor pode te encontrar. ✓'
-      : 'Declaração de mentor retirada e gravada no banco.',
+      ? 'Você se declarou mentor e isso foi gravado. Quem procurar mentor pode te encontrar. ✓'
+      : 'Declaração de mentor retirada e gravada.',
   };
 }
 
-// Fóruns: procurar fórum/tópico existente no banco (communities +
+// Fóruns: procurar fórum/tópico existente no ParaLelo (communities +
 // forum_topics). A busca não cria fórum nenhum.
 export interface ForumBusca {
   id: string;
@@ -1695,7 +1721,7 @@ export async function buscarForunsBanco(
       ),
     ]);
     if (comunidades === null || topicos === null) {
-      return { estado: 'erro', foruns: [], topicos: [], mensagem: 'O banco recusou a busca de fóruns agora. Tente de novo em instantes.' };
+      return { estado: 'erro', foruns: [], topicos: [], mensagem: 'Não foi possível concluir agora a busca de fóruns agora. Tente de novo em instantes.' };
     }
     const t = normalizarBusca(termo);
     const nomeComunidade = new Map(comunidades.map((c) => [String(c.id), String(c.name || '')]));
@@ -1719,19 +1745,19 @@ export async function buscarForunsBanco(
       .filter((x) => !t || normalizarBusca(`${x.titulo} ${x.texto} ${x.comunidade || ''}`).includes(t));
     return { estado: 'ok', foruns: foruns.slice(0, 30), topicos: topicosBusca.slice(0, 30) };
   } catch {
-    return { estado: 'erro', foruns: [], topicos: [], mensagem: 'Sem conexão com o banco para buscar agora. Tente de novo.' };
+    return { estado: 'erro', foruns: [], topicos: [], mensagem: 'Sem conexão agora para buscar. Tente de novo.' };
   }
 }
 export async function entrarForumBanco(comunidadeId: string): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para entrar no fórum. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para entrar no fórum. Nada foi fingido.' };
   const resp = await restBanco('memberships', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({ community_id: comunidadeId, user_id: sessao.usuarioId }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: 'O banco não gravou sua entrada no fórum. Tente de novo — nada foi fingido.' };
-  return { ok: true, mensagem: 'Você entrou no fórum e isso foi gravado no banco. ✓' };
+  if (!resp?.ok) return { ok: false, mensagem: 'Não foi gravado sua entrada no fórum. Tente de novo — nada foi fingido.' };
+  return { ok: true, mensagem: 'Você entrou no fórum e isso foi gravado. ✓' };
 }
 
 // ---------- Mural de avisos dos Fóruns (ordem do Leandro) ----------
@@ -1768,7 +1794,7 @@ export async function listarMuralBanco(): Promise<{
     if (linhas === null) {
       return {
         estado: 'erro', publicacoes: [],
-        mensagem: 'O mural ainda não está ligado no banco (falta rodar o SQL das buscas das áreas). Nada foi fingido.',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       };
     }
     return {
@@ -1791,7 +1817,7 @@ export async function listarMuralBanco(): Promise<{
         })),
     };
   } catch {
-    return { estado: 'erro', publicacoes: [], mensagem: 'Sem conexão com o banco para abrir o mural agora. Tente de novo.' };
+    return { estado: 'erro', publicacoes: [], mensagem: 'Sem conexão agora para abrir o mural. Tente de novo.' };
   }
 }
 export async function publicarMuralBanco(input: {
@@ -1801,7 +1827,7 @@ export async function publicarMuralBanco(input: {
   fotoDescricao?: string;
 }): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para publicar no mural. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para publicar no mural. Nada foi fingido.' };
   if (!input.texto.trim()) return { ok: false, mensagem: 'Escreva o aviso antes de publicar no mural.' };
   if (input.foto && !(input.fotoDescricao || '').trim()) {
     return { ok: false, mensagem: 'Foto no mural precisa de descrição, para quem não pode ver. Descreva a foto e publique de novo.' };
@@ -1818,9 +1844,9 @@ export async function publicarMuralBanco(input: {
     }),
   });
   if (!resp?.ok) {
-    return { ok: false, mensagem: 'O banco não gravou a publicação do mural. Confira se o SQL das buscas das áreas já rodou — nada foi fingido.' };
+    return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   }
-  return { ok: true, mensagem: 'Publicado no mural e gravado no banco. ✓' };
+  return { ok: true, mensagem: 'Publicado no mural e gravado. ✓' };
 }
 export async function excluirMuralBanco(id: string): Promise<boolean> {
   const resp = await restBanco(`forum_mural?id=eq.${encodeURIComponent(id)}`, {
@@ -1834,23 +1860,23 @@ export async function excluirMuralBanco(id: string): Promise<boolean> {
 
 // ---------- Ficar visível na rede + Buscar comunidades ----------
 // Ordem do Leandro (2026-12-30): check no início do cadastro; só
-// visível aparece em busca pública. Alterar depois grava no banco.
+// visível aparece em busca pública. Alterar depois salva.
 export async function salvarVisibilidadeRedeBanco(visivel: boolean): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para mudar sua visibilidade. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para mudar sua visibilidade. Nada foi fingido.' };
   const resp = await restBanco(`profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}`, {
     method: 'PATCH',
     headers: { Prefer: 'return=minimal' },
     body: JSON.stringify({ visivel_na_rede: visivel }),
   });
   if (!resp?.ok) {
-    return { ok: false, mensagem: 'O banco não gravou sua visibilidade. Confira se o SQL de visibilidade na rede já rodou — nada foi fingido.' };
+    return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   }
   return {
     ok: true,
     mensagem: visivel
-      ? 'Você está visível na rede e isso foi gravado no banco. Quem procurar pode te encontrar. ✓'
-      : 'Você saiu das buscas da rede e isso foi gravado no banco.',
+      ? 'Você está visível na rede e isso foi gravado. Quem procurar pode te encontrar. ✓'
+      : 'Você saiu das buscas da rede e isso foi gravado.',
   };
 }
 
@@ -1878,7 +1904,7 @@ export async function buscarComunidadesBanco(
     if (comunidades === null) {
       return {
         estado: 'erro', comunidades: [],
-        mensagem: 'A busca de comunidades ainda não está ligada no banco (falta rodar o SQL de visibilidade/comunidades). Nada foi fingido.',
+        mensagem: 'Não foi possível concluir agora. Tente novamente.',
       };
     }
     const contagem = new Map<string, number>();
@@ -1900,19 +1926,19 @@ export async function buscarComunidadesBanco(
     }));
     return { estado: 'ok', comunidades: filtrarComunidadesBusca(todas, termo).slice(0, 30) };
   } catch {
-    return { estado: 'erro', comunidades: [], mensagem: 'Sem conexão com o banco para buscar comunidades agora. Tente de novo.' };
+    return { estado: 'erro', comunidades: [], mensagem: 'Sem conexão agora para buscar comunidades. Tente de novo.' };
   }
 }
 export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para entrar na comunidade. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para entrar na comunidade. Nada foi fingido.' };
   const resp = await restBanco('memberships', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({ community_id: comunidadeId, user_id: sessao.usuarioId, status: 'ativo' }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: 'O banco não gravou sua entrada na comunidade. Tente de novo — nada foi fingido.' };
-  return { ok: true, mensagem: 'Você entrou na comunidade e isso foi gravado no banco. ✓' };
+  if (!resp?.ok) return { ok: false, mensagem: 'Não foi gravado sua entrada na comunidade. Tente de novo — nada foi fingido.' };
+  return { ok: true, mensagem: 'Você entrou na comunidade e isso foi gravado. ✓' };
 }
 
 // ---------- Saúde completa: Médico / Farmácia / Clínica de Terapias
@@ -1923,22 +1949,22 @@ export async function entrarComunidadeBanco(comunidadeId: string): Promise<{ ok:
 // rodar — nunca finge gravado. RLS: só participantes (e Admin onde
 // cabe moderação); receita só médico+paciente+farmácia autorizada.
 export const MSG_SQL_SAUDE_PENDENTE =
-  'A saúde completa ainda não está ligada no banco: falta rodar o SQL paralelo-saude-completo.sql no Supabase do ParaLelo. Nada foi fingido.';
+  'Não foi possível concluir agora. Tente novamente.';
 
 async function erroSaudeBanco(resp: Response | null, padrao: string): Promise<string> {
-  if (!resp) return 'Sem conexão com o banco agora. Nada foi fingido.';
+  if (!resp) return 'Sem conexão agora. Nada foi fingido.';
   const texto = await resp.text().catch(() => '');
   if (/saude_vinculos|saude_agendamentos|saude_receitas|PGRST205|42P01|schema cache|does not exist/i.test(texto))
     return MSG_SQL_SAUDE_PENDENTE;
   if (/exclusion|23P01|conflito/i.test(texto))
     return 'Horário em conflito com outro atendimento já gravado. Escolha outro horário — nada foi duplicado.';
   if (/duplicate|unique|23505/i.test(texto))
-    return 'Isso já existe no banco (duplicado recusado). Nada foi duplicado.';
+    return 'Isso já existe no ParaLelo (duplicado recusado). Nada foi duplicado.';
   if (/bloqueio/i.test(texto)) return 'Não é possível: há bloqueio entre vocês.';
   if (/aprovad|visivel|vinculo|validacao/i.test(texto))
-    return 'O banco recusou: profissional não aprovado/visível ou vínculo medicinal não ativo.';
+    return 'Não foi possível concluir agora: profissional não aprovado/visível ou vínculo medicinal não ativo.';
   if (/receita|assinatura|documento|avaliacao/i.test(texto))
-    return 'O banco recusou a receita: só fica pronta com avaliação registrada, documento real anexado e assinatura válida do médico.';
+    return 'Não foi possível concluir agora a receita: só fica pronta com avaliação registrada, documento real anexado e assinatura válida do médico.';
   return padrao;
 }
 
@@ -1959,7 +1985,7 @@ export async function meuAcessoSaudeBanco(): Promise<{ estado: 'sem-sessao' | 'o
     `profiles?select=id,name,account_type,business_data,business_status,visivel_na_rede&id=eq.${encodeURIComponent(sessao.usuarioId)}`,
   );
   if (!linhas || !linhas.length)
-    return { estado: 'erro', dados: null, mensagem: 'Não achei seu perfil no banco. Entre na conta do banco (Perfil → Banco do ParaLelo).' };
+    return { estado: 'erro', dados: null, mensagem: 'Não achei seu perfil no ParaLelo. Entre na conta ParaLelo (Perfil → Conta ParaLelo).' };
   const l = linhas[0];
   const dados = (l.business_data || {}) as Record<string, unknown>;
   const segmento = l.account_type === 'empresarial' && typeof dados.segmento === 'string' ? dados.segmento : null;
@@ -2015,7 +2041,7 @@ export async function listarVinculosBanco(): Promise<{ estado: 'sem-sessao' | 'o
   const sessao = await sessaoBancoValida();
   if (!sessao) return { estado: 'sem-sessao', vinculos: [] };
   const resp = await restBanco('saude_vinculos?select=*&order=criado_em.desc&limit=200');
-  if (!resp?.ok) return { estado: 'erro', vinculos: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura dos vínculos.') };
+  if (!resp?.ok) return { estado: 'erro', vinculos: [], mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora a leitura dos vínculos.') };
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
   const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.medico_id), String(l.paciente_id)]));
   return {
@@ -2040,7 +2066,7 @@ export async function listarVinculosBanco(): Promise<{ estado: 'sem-sessao' | 'o
 
 export async function solicitarVinculoBanco(input: { medicoId: string; pacienteId: string }): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para solicitar o vínculo. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para solicitar o vínculo. Nada foi fingido.' };
   if (sessao.usuarioId !== input.medicoId && sessao.usuarioId !== input.pacienteId)
     return { ok: false, mensagem: 'Você só solicita vínculo em que você é o médico ou o paciente.' };
   if (input.medicoId === input.pacienteId) return { ok: false, mensagem: 'Vínculo consigo mesmo não existe.' };
@@ -2054,8 +2080,8 @@ export async function solicitarVinculoBanco(input: { medicoId: string; pacienteI
       status: 'pendente',
     }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou a solicitação de vínculo.') };
-  return { ok: true, mensagem: 'Solicitação de vínculo medicinal gravada no banco. Só ativa com o aceite do outro lado. ✓' };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi gravado a solicitação de vínculo.') };
+  return { ok: true, mensagem: 'Solicitação de vínculo medicinal gravada. Só ativa com o aceite do outro lado. ✓' };
 }
 
 export async function responderVinculoBanco(id: string, status: StatusVinculo): Promise<{ ok: boolean; mensagem: string }> {
@@ -2064,11 +2090,11 @@ export async function responderVinculoBanco(id: string, status: StatusVinculo): 
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ status, respondido_em: new Date().toISOString() }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta ao vínculo.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora essa resposta ao vínculo.') };
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   if (!Array.isArray(linhas) || !linhas.length)
-    return { ok: false, mensagem: 'O banco não gravou: essa transição não é permitida para você neste vínculo.' };
-  return { ok: true, mensagem: 'Vínculo atualizado e gravado no banco. ✓' };
+    return { ok: false, mensagem: 'Não foi gravado: essa transição não é permitida para você neste vínculo.' };
+  return { ok: true, mensagem: 'Vínculo atualizado e gravado. ✓' };
 }
 
 // ----- Amizade com aceite (separada do vínculo) -----
@@ -2090,7 +2116,7 @@ export async function listarAmizadesBanco(): Promise<{ estado: 'sem-sessao' | 'o
     return {
       estado: 'erro',
       amizades: [],
-      mensagem: /status|PGRST204|schema cache/i.test(texto) ? MSG_SQL_SAUDE_PENDENTE : 'O banco recusou a leitura das amizades.',
+      mensagem: /status|PGRST204|schema cache/i.test(texto) ? MSG_SQL_SAUDE_PENDENTE : 'Não foi possível concluir agora a leitura das amizades.',
     };
   }
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
@@ -2125,11 +2151,11 @@ export async function responderAmizadeBanco(
       body: JSON.stringify({ status, respondido_em: new Date().toISOString() }),
     },
   );
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta à amizade.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora essa resposta à amizade.') };
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   if (!Array.isArray(linhas) || !linhas.length)
-    return { ok: false, mensagem: 'O banco não gravou: quem solicitou não aceita a própria amizade.' };
-  return { ok: true, mensagem: 'Amizade atualizada e gravada no banco. ✓' };
+    return { ok: false, mensagem: 'Não foi gravado: quem solicitou não aceita a própria amizade.' };
+  return { ok: true, mensagem: 'Amizade atualizada e gravada. ✓' };
 }
 
 // ----- Agendamentos / atendimentos -----
@@ -2153,7 +2179,7 @@ export async function listarAgendamentosBanco(): Promise<{ estado: 'sem-sessao' 
   const sessao = await sessaoBancoValida();
   if (!sessao) return { estado: 'sem-sessao', agendamentos: [] };
   const resp = await restBanco('saude_agendamentos?select=*&order=inicio.asc&limit=300');
-  if (!resp?.ok) return { estado: 'erro', agendamentos: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura da agenda.') };
+  if (!resp?.ok) return { estado: 'erro', agendamentos: [], mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora a leitura da agenda.') };
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
   const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.profissional_id), String(l.solicitante_id)]));
   return {
@@ -2190,7 +2216,7 @@ export async function criarAgendamentoBanco(input: {
   motivo: string;
 }): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para agendar. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para agendar. Nada foi fingido.' };
   if (sessao.usuarioId !== input.profissionalId && sessao.usuarioId !== input.solicitanteId)
     return { ok: false, mensagem: 'Você só agenda atendimento em que você participa.' };
   if (input.motivo.trim().length < 3) return { ok: false, mensagem: 'Escreva o motivo do atendimento.' };
@@ -2209,13 +2235,13 @@ export async function criarAgendamentoBanco(input: {
       status: sessao.usuarioId === input.profissionalId ? 'confirmada' : 'solicitada',
     }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou o agendamento.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi gravado o agendamento.') };
   return {
     ok: true,
     mensagem:
       sessao.usuarioId === input.profissionalId
-        ? 'Atendimento agendado e gravado no banco. ✓'
-        : 'Solicitação de agendamento gravada no banco. Aguarde o profissional aceitar. ✓',
+        ? 'Atendimento agendado e gravado. ✓'
+        : 'Solicitação de agendamento gravada. Aguarde o profissional aceitar. ✓',
   };
 }
 
@@ -2233,11 +2259,11 @@ export async function atualizarAgendamentoBanco(
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify(corpo),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa mudança na agenda.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora essa mudança na agenda.') };
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   if (!Array.isArray(linhas) || !linhas.length)
-    return { ok: false, mensagem: 'O banco não gravou: essa mudança não é permitida para você neste agendamento.' };
-  return { ok: true, mensagem: 'Agenda atualizada e gravada no banco. ✓' };
+    return { ok: false, mensagem: 'Não foi gravado: essa mudança não é permitida para você neste agendamento.' };
+  return { ok: true, mensagem: 'Agenda atualizada e gravada. ✓' };
 }
 
 // ----- Receitas -----
@@ -2264,7 +2290,7 @@ export async function listarReceitasBanco(): Promise<{ estado: 'sem-sessao' | 'o
   const sessao = await sessaoBancoValida();
   if (!sessao) return { estado: 'sem-sessao', receitas: [] };
   const resp = await restBanco('saude_receitas?select=*&order=criado_em.desc&limit=300');
-  if (!resp?.ok) return { estado: 'erro', receitas: [], mensagem: await erroSaudeBanco(resp, 'O banco recusou a leitura das receitas.') };
+  if (!resp?.ok) return { estado: 'erro', receitas: [], mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora a leitura das receitas.') };
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
   const nomes = await nomesDePerfis(linhas.flatMap((l) => [String(l.medico_id), String(l.paciente_id)]));
   return {
@@ -2302,7 +2328,7 @@ export async function solicitarReceitaBanco(input: {
   anexoAnteriorUrl?: string;
 }): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
-  if (!sessao) return { ok: false, mensagem: 'Entre na conta do banco para solicitar receita. Nada foi fingido.' };
+  if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para solicitar receita. Nada foi fingido.' };
   if (input.medicamento.trim().length < 3) return { ok: false, mensagem: 'Escreva o medicamento como está na receita anterior.' };
   if (input.motivo.trim().length < 5) return { ok: false, mensagem: 'Escreva o motivo da solicitação/renovação.' };
   const resp = await restBanco('saude_receitas', {
@@ -2318,11 +2344,11 @@ export async function solicitarReceitaBanco(input: {
       status: 'solicitada',
     }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco não gravou a solicitação de receita.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi gravado a solicitação de receita.') };
   return {
     ok: true,
     mensagem:
-      'Solicitação de receita gravada no banco. Nada é automático: o médico avalia e pode pedir consulta, recusar com motivo ou anexar a receita assinada. ✓',
+      'Solicitação de receita gravada. Nada é automático: o médico avalia e pode pedir consulta, recusar com motivo ou anexar a receita assinada. ✓',
   };
 }
 
@@ -2346,11 +2372,11 @@ export async function responderReceitaBanco(
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify(corpo),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou essa resposta à receita.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora essa resposta à receita.') };
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   if (!Array.isArray(linhas) || !linhas.length)
-    return { ok: false, mensagem: 'O banco não gravou: só o médico da solicitação responde a receita.' };
-  return { ok: true, mensagem: 'Receita atualizada e gravada no banco. ✓' };
+    return { ok: false, mensagem: 'Não foi gravado: só o médico da solicitação responde a receita.' };
+  return { ok: true, mensagem: 'Receita atualizada e gravada. ✓' };
 }
 
 // Farmácia só recebe a receita se o paciente enviar/autorizar
@@ -2364,20 +2390,20 @@ export async function autorizarFarmaciaReceitaBanco(
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ farmacia_autorizada_id: farmaciaId, atualizado_em: new Date().toISOString() }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'O banco recusou a autorização para a farmácia.') };
+  if (!resp?.ok) return { ok: false, mensagem: await erroSaudeBanco(resp, 'Não foi possível concluir agora a autorização para a farmácia.') };
   const linhas = (await resp.json().catch(() => [])) as unknown[];
   if (!Array.isArray(linhas) || !linhas.length)
-    return { ok: false, mensagem: 'O banco não gravou: só o paciente dono autoriza a farmácia, e só com receita pronta.' };
+    return { ok: false, mensagem: 'Não foi gravado: só o paciente dono autoriza a farmácia, e só com receita pronta.' };
   return {
     ok: true,
     mensagem: farmaciaId
-      ? 'Receita enviada/autorizada para a farmácia escolhida, gravado no banco. ✓'
-      : 'Autorização da farmácia retirada e gravada no banco.',
+      ? 'Receita enviada/autorizada para a farmácia escolhida, gravado. ✓'
+      : 'Autorização da farmácia retirada e gravada.',
   };
 }
 
 // ---------- Admin: usuários da rede + convites/aceites (caso Tanko)
-// Admin validado (is_admin no banco) lista TODOS os perfis do banco,
+// Admin validado (is_admin no ParaLelo) lista TODOS os perfis do ParaLelo,
 // inclusive invisíveis/legados, com selo — sem contato privado.
 // Identidade ADM canônica do Leandro: só leandrocanuto2012@gmail.com
 // (decisão dele 30/12; SQL garante em public.admins). Quem não está
@@ -2402,7 +2428,7 @@ export async function listarUsuariosAdminBanco(): Promise<{
     );
   }
   if (linhas === null)
-    return { estado: 'erro', usuarios: [], mensagem: 'O banco recusou a leitura dos usuários. Confira sessão Admin e SQL v2.' };
+    return { estado: 'erro', usuarios: [], mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   const aceites = await linhasBanco<{ convidado_usuario: string; convidado_nome: string }>(
     'aceites_convite?select=convidado_usuario,convidado_nome&limit=1000',
   ).catch(() => [] as { convidado_usuario: string; convidado_nome: string }[]);
@@ -2414,7 +2440,7 @@ export async function listarUsuariosAdminBanco(): Promise<{
   return {
     estado: 'ok',
     mensagem: legado
-      ? 'Estado legado: coluna visivel_na_rede ainda não existe (SQL de visibilidade pendente) — todos aparecem como "ainda não escolheu".'
+      ? 'Não foi possível concluir agora. Tente novamente.'
       : undefined,
     usuarios: linhas.map((l) => {
       const handle = typeof l.handle === 'string' ? l.handle.replace(/^@/, '') : '';
@@ -2467,7 +2493,7 @@ export async function listarConvitesAdminBanco(): Promise<{
     ),
   ]);
   if (convites === null && aceites === null)
-    return { estado: 'erro', convites: [], mensagem: 'O banco recusou a leitura de convites/aceites (SQL de convites pendente?).' };
+    return { estado: 'erro', convites: [], mensagem: 'Não foi possível concluir agora. Tente novamente.' };
   const aceitePorHash = new Map<string, Record<string, unknown>>();
   for (const a of aceites || []) if (typeof a.token_hash === 'string') aceitePorHash.set(a.token_hash, a);
   const hashesConvites = new Set((convites || []).map((c) => String(c.token_hash)));

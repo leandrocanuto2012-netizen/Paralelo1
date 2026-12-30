@@ -2,9 +2,9 @@
 // O segredo do app (META_APP_SECRET / X_CLIENT_SECRET) fica SÓ no
 // servidor — nunca vai para o navegador nem para o repositório.
 // Sem as chaves, responde 501 'nao-configurado' (nunca finge que
-// conectou). O app chama esta rota na volta do provedor, com o
+// conectou). O app chama esta rota na volta da entrada, com o
 // ?code=... que o login devolveu, e marca a rede como conectada só
-// com o nome real que o provedor devolveu.
+// com o nome real que a entrada devolveu.
 
 const VERSAO_GRAPH = 'v19.0';
 
@@ -93,7 +93,7 @@ export async function POST(req: Request) {
     const segredo = process.env.META_APP_SECRET || '';
     if (!appId || !segredo) {
       return Response.json(
-        { ok: false, erro: 'nao-configurado', mensagem: 'O login do Meta ainda não está configurado neste app.' },
+        { ok: false, erro: 'nao-configurado', mensagem: 'O login do Meta ainda não está disponível agora.' },
         { status: 501 },
       );
     }
@@ -118,7 +118,7 @@ export async function POST(req: Request) {
     const msg = e instanceof Error ? e.message : 'Falha no login.';
     if (msg === 'nao-configurado') {
       return Response.json(
-        { ok: false, erro: 'nao-configurado', mensagem: 'O login desta rede ainda não está configurado neste app.' },
+        { ok: false, erro: 'nao-configurado', mensagem: 'O login desta rede ainda não está disponível agora.' },
         { status: 501 },
       );
     }

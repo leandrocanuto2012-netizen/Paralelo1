@@ -1,7 +1,7 @@
 // Login de verdade nas redes — OAuth oficial (Meta para Facebook e
 // Instagram, X OAuth 2.0). NENHUM segredo aqui: só os IDs públicos de
 // cliente (NEXT_PUBLIC_*). O segredo do app (META_APP_SECRET /
-// X_CLIENT_SECRET) fica só no servidor, na rota /api/oauth-trocar —
+// X_CLIENT_SECRET) fica só no ParaLelo, na rota /api/oauth-trocar —
 // nunca no código do navegador nem no repositório.
 // Sem as chaves configuradas, os botões mostram "a configurar" —
 // nunca um sucesso falso. As chaves ainda não foram fornecidas pelo
@@ -35,13 +35,13 @@ export function estadoBotaoOAuth(config: ConfigOAuth, rede: RedeOAuth): 'pronto'
   return oauthConfigurado(config, rede) ? 'pronto' : 'a-configurar';
 }
 
-// Redirect URI que o provedor devolve — o app lê ?rede=...&code=...&state=...
+// Redirect URI que a entrada devolve — o app lê ?rede=...&code=...&state=...
 export function redirectUriOAuth(config: ConfigOAuth, rede: RedeOAuth): string {
   return `${config.appUrl}/?rede=${rede}`;
 }
 
 // Valor anti-falsificação (state) — guardado em sessionStorage antes de
-// sair para o provedor e conferido na volta.
+// sair para a entrada e conferido na volta.
 export function gerarEstadoOAuth(): string {
   const bytes = new Uint8Array(16);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
@@ -125,7 +125,7 @@ export function urlLoginOAuth(config: ConfigOAuth, rede: RedeOAuth, estado: stri
   return urlLoginX(config, estado, codeChallenge);
 }
 
-// Chaves de sessionStorage usadas na volta do provedor.
+// Chaves de sessionStorage usadas na volta da entrada.
 export const CHAVE_ESTADO_OAUTH = 'paralelo-oauth-estado';
 export const CHAVE_REDE_OAUTH = 'paralelo-oauth-rede';
 export const CHAVE_VERIFIER_OAUTH = 'paralelo-oauth-verificador';

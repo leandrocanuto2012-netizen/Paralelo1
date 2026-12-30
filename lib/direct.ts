@@ -1,12 +1,12 @@
-// Direct do ParaLelo — mensagens diretas entre usuários do banco.
-// Regra do Leandro: sem dado mentiroso, tudo conecta no banco. Aqui
+// Direct do ParaLelo — mensagens diretas entre usuários da rede.
+// Regra do Leandro: sem dado mentiroso, tudo conecta no ParaLelo. Aqui
 // não existe conversa local fingindo rede: identidade é o usuário do
 // banco (profiles.id = auth.users.id), enviar só vira "enviada" depois
 // que o banco confirma, e falha aparece como erro sem marcar enviado.
 // Anexo/foto fica para lote seguinte (declarado) — texto primeiro.
 
 export interface PessoaDirect {
-  id: string; // profiles.id (uuid do banco)
+  id: string; // profiles.id (uuid do ParaLelo)
   nome: string;
   usuario?: string; // @handle
 }
@@ -30,7 +30,7 @@ export interface MensagemDirect {
   lidaEm: number | null;
 }
 
-// Cliente do banco injetável: no app é o REST do Supabase
+// Cliente do ParaLelo injetável: no app é o REST do Supabase
 // (lib/banco.ts); no teste, um banco simulado executa a mesma lógica.
 export interface ClienteDirect {
   meuId: string;
@@ -102,13 +102,13 @@ export async function listarConversasDirect(cliente: ClienteDirect): Promise<Con
     .sort((x, y) => (y.ultimaEm ?? y.atualizadaEm) - (x.ultimaEm ?? x.atualizadaEm));
 }
 
-// Iniciar conversa: par único no banco; se já existe, abre a existente
+// Iniciar conversa: par único no ParaLelo; se já existe, abre a existente
 // (duplicada tratada). Bloqueado por mim recusa antes de chamar o banco.
 export async function iniciarConversaDirect(
   cliente: ClienteDirect,
   outraPessoaId: string,
 ): Promise<{ conversaId: string } | { erro: string }> {
-  if (!outraPessoaId) return { erro: 'Escolha uma pessoa com conta no banco para conversar.' };
+  if (!outraPessoaId) return { erro: 'Escolha uma pessoa com conta ParaLelo para conversar.' };
   if (outraPessoaId === cliente.meuId) return { erro: 'Você não pode abrir Direct com você mesmo.' };
   const bloqueados = await cliente.bloqueiosMeus().catch(() => [] as string[]);
   if (bloqueados.includes(outraPessoaId)) {
@@ -123,11 +123,11 @@ export async function iniciarConversaDirect(
   const depois = await cliente.buscarConversaDoPar(a, b).catch(() => null);
   if (depois) return { conversaId: depois };
   return {
-    erro: 'Não consegui abrir a conversa no banco. Pode ser bloqueio da outra pessoa ou falta rodar o SQL do Direct. Nada foi fingido.',
+    erro: 'Não foi possível concluir agora. Tente novamente.',
   };
 }
 
-// Enviar: só devolve mensagem (enviada) com confirmação do banco.
+// Enviar: só devolve mensagem (enviada) com confirmação do ParaLelo.
 // Falha = erro honesto, texto continua na tela para tentar de novo.
 export async function enviarMensagemDirect(
   cliente: ClienteDirect,
@@ -148,12 +148,12 @@ export async function enviarMensagemDirect(
     .catch(() => null);
   if (!gravada) {
     return {
-      erro: 'A mensagem NÃO foi enviada: o banco não confirmou. Pode ser bloqueio, conexão ou falta rodar o SQL do Direct. Seu texto ficou aqui para tentar de novo.',
+      erro: 'A mensagem NÃO foi enviada. Seu texto ficou aqui para tentar de novo.',
     };
   }
   return { mensagem: gravada };
 }
 
 export function textoDirectVazio(): string {
-  return 'Nenhuma conversa ainda. Busque uma pessoa pelo nome ou @ da conta dela no banco e toque em Conversar. Sem conversa inventada: aqui só aparece conversa gravada no banco.';
+  return 'Nenhuma conversa ainda. Busque uma pessoa pelo nome ou @ da conta dela no ParaLelo e toque em Conversar. Sem conversa inventada: aqui só aparece conversa gravada.';
 }

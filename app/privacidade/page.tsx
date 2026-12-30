@@ -47,7 +47,7 @@ export default function PoliticaPrivacidade() {
               </li>
               <li>
                 <strong>Login com Google ou Facebook:</strong> quando você escolhe entrar com uma
-                dessas contas, recebemos apenas nome, e-mail e foto de perfil que o provedor
+                dessas contas, recebemos apenas nome, e-mail e foto de perfil que a entrada
                 compartilha com a sua autorização. Não recebemos sua senha do Google ou do
                 Facebook, nem acessamos suas publicações, amigos ou mensagens nessas plataformas.
               </li>
@@ -106,7 +106,7 @@ export default function PoliticaPrivacidade() {
             <h2 id="privacidade-compartilhamento">3. Com quem compartilhamos</h2>
             <p>
               Apenas com os fornecedores necessários para operar o serviço, que tratam os dados em
-              nosso nome: hospedagem da aplicação e banco de dados/autenticação (provedores de
+              nosso nome: serviços necessários para operar a rede (
               nuvem). Quando você escolhe entrar com Google ou Facebook, abrir o WhatsApp ou usar
               um recurso externo de acessibilidade, esse serviço recebe apenas os dados necessários
               para aquela ação que você pediu. Nenhum dado é vendido ou cedido para marketing.
@@ -119,7 +119,7 @@ export default function PoliticaPrivacidade() {
             <p>
               Mantemos seus dados enquanto sua conta existir. Você pode apagar os dados guardados
               neste aparelho em Perfil, na opção &ldquo;Apagar todos os meus dados&rdquo;, e pode
-              pedir a exclusão da conta e dos dados pessoais do banco pelo e-mail de contato
+              pedir a exclusão da conta e dos dados pessoais do ParaLelo pelo e-mail de contato
               abaixo. Ao excluir a conta, apagamos ou anonimizamos seus dados pessoais, exceto o
               que a lei obrigar a guardar por prazo determinado (por exemplo, registros de acesso).
             </p>
@@ -148,7 +148,7 @@ export default function PoliticaPrivacidade() {
           <section aria-labelledby="privacidade-seguranca">
             <h2 id="privacidade-seguranca">7. Segurança</h2>
             <p>
-              Usamos controle de acesso por usuário no banco de dados, convites assinados e
+              Usamos controle de acesso por usuário, convites assinados e
               registrados, e permissões separadas para administração. Nenhum sistema é 100%
               seguro; se ocorrer incidente relevante, avisaremos os usuários afetados e a ANPD,
               como manda a LGPD.

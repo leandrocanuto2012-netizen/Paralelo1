@@ -163,7 +163,7 @@ export default function ParaLook({ config }: Props) {
       } else {
         setErroApi(
           dados?.erro ||
-            'A descrição automática ainda não está configurada neste app. Escreva a descrição da foto à mão — ela é obrigatória para acessibilidade.',
+            'A descrição automática ainda não está disponível agora. Escreva a descrição da foto à mão — ela é obrigatória para acessibilidade.',
         );
       }
     } catch {

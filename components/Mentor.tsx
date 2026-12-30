@@ -21,7 +21,7 @@ interface Props {
 }
 
 export const TEXTO_DESCRICAO_MENTOR =
-  'Tela Mentor. Aqui você procura mentor realmente cadastrado no banco do ParaLelo, que se declarou mentor. Nada de cadastrar mentor digitando nome. Com o mentor escolhido, você pode guardar as orientações e mensagens dele e ouvir cada uma.';
+  'Tela Mentor. Aqui você procura mentor realmente cadastrado do ParaLelo, que se declarou mentor. Nada de cadastrar mentor digitando nome. Com o mentor escolhido, você pode guardar as orientações e mensagens dele e ouvir cada uma.';
 
 export default function MentorAba({ mentor, orientacoes, config, onDefinirMentor, onRemoverMentor, onAdicionarOrientacao, onRemoverOrientacao, onConversarDirect }: Props) {
   const [orientacao, setOrientacao] = useState('');
@@ -72,7 +72,7 @@ export default function MentorAba({ mentor, orientacoes, config, onDefinirMentor
             <div className="vazio">
               <div className="vazio-icone">🧭</div>
               <p><strong>Você ainda não escolheu um mentor.</strong></p>
-              <p>Procure acima um mentor cadastrado no banco e toque em escolher como meu mentor.</p>
+              <p>Procure acima um mentor cadastrado e toque em escolher como meu mentor.</p>
             </div>
           </>
         )}

@@ -189,7 +189,7 @@ export default function LiveTransmissao({ codigo, podeTransmitir, nome, tituloLi
     }
     if (!transmissaoConfigurada()) {
       setErro(
-        'A transmissão ao vivo ainda não está configurada neste ambiente (falta a configuração do Supabase no Render). A live, o chat e as reações funcionam; o vídeo ainda não sai deste aparelho.',
+        'Não foi possível concluir agora. Tente novamente.',
       );
       mudarEstado('erro');
       return;
@@ -310,7 +310,7 @@ export default function LiveTransmissao({ codigo, podeTransmitir, nome, tituloLi
     }
     if (!transmissaoConfigurada()) {
       setErro(
-        'A transmissão ao vivo ainda não está configurada neste ambiente (falta a configuração do Supabase no Render).',
+        'Não foi possível concluir agora. Tente novamente.',
       );
       mudarEstado('erro');
       return;

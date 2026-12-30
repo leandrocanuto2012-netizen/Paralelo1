@@ -90,7 +90,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
       setCarregando(false);
       if (r.ok) {
         setErro(null);
-        setAvisoLink(`${r.mensagem} Depois de tocar no link, você volta para cá e, se o banco reconhecer o administrador, a área Admin abre direto.`);
+        setAvisoLink(`${r.mensagem} Depois de tocar no link, você volta para cá e, se você for o administrador confirmado, a área Admin abre direto.`);
       } else {
         setAvisoLink(null);
         setErro(r.mensagem);
@@ -181,7 +181,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
-            {conviteEstado === 'verificando' && ' Conferindo o seu link de convite no servidor — um instante, ele não foi recusado.'}
+            {conviteEstado === 'verificando' && ' Conferindo o seu link de convite no ParaLelo — um instante, ele não foi recusado.'}
             {conviteEstado === 'nao-validado' && ' Não consegui conferir o seu link agora. Ele não foi recusado — tente de novo pelo mesmo link em instantes.'}
             {' '}Quem já tem conta entra normalmente na aba Entrar.
             {onCriarEmpresarial && (
@@ -217,7 +217,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
           {modo === 'entrar' && (
             <p className="ajuda">
               Administrador: digite o seu e-mail e toque em Entrar <strong>sem senha</strong> para
-              receber o link de entrada, ou digite e-mail + senha da conta do banco para abrir a área Admin.
+              receber o link de entrada, ou digite e-mail + senha da conta ParaLelo para abrir a área Admin.
             </p>
           )}
         </div>
@@ -268,7 +268,7 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
         <div className="whats-box">
           <h3>Entrar com Google, Facebook, Instagram ou X</h3>
           <p style={{ color: 'var(--muted)', marginBottom: 12 }}>
-            Login de verdade pelo banco do ParaLelo. Instagram entra pela conta Meta/Facebook.
+            Login de verdade pelo ParaLelo do ParaLelo. Instagram entra pela conta Meta/Facebook.
             Depois de autorizar, você volta para cá já dentro.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

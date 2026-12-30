@@ -123,10 +123,10 @@ export const NOVIDADES: Novidade[] = [
   {
     id: 'login-feed-banco-2026-12-28',
     data: '28 de dezembro de 2026',
-    titulo: 'Login de verdade e feed no banco',
+    titulo: 'Login de verdade e feed no ParaLelo',
     texto:
-      'Agora o login é de verdade, guardado no banco de dados. ' +
-      'E o feed também: o que você publica fica salvo no banco, ' +
+      'Agora o login é de verdade, guardado na sua conta. ' +
+      'E o feed também: o que você publica fica salvo no ParaLelo, ' +
       'não só no seu aparelho.',
     planeta: 'Conta',
   },

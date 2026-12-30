@@ -8,7 +8,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         erro:
-          'A descrição automática ainda não está configurada neste app. ' +
+          'A descrição automática ainda não está disponível agora. ' +
           'Escreva a descrição da foto à mão — ela é obrigatória para acessibilidade.',
       },
       { status: 501 },
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   }
   void req;
   return Response.json(
-    { ok: false, erro: 'Descrição automática configurada, mas o provedor ainda não foi ligado.' },
+    { ok: false, erro: 'A descrição automática ainda não está disponível. Escreva a descrição da foto.' },
     { status: 501 },
   );
 }

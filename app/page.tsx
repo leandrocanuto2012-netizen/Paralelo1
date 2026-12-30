@@ -160,7 +160,7 @@ import {
   TEXTO_TRANSICAO_METAVERSO,
 } from '../lib/lgpd';
 import { ativarLibras, desativarLibras } from '../lib/libras';
-import { espelharRegistro, testarSupabase, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
+import { espelharRegistro, payloadMomento, payloadPost, payloadServico, payloadTopico, payloadWhatsApp } from '../lib/supabase';
 import {
   bloquearUsuarioBanco,
   capturarSessaoBancoDaUrl,
@@ -199,7 +199,6 @@ import {
   statusValidacaoEmpresa,
   validacaoAoSalvarPerfil,
 } from '../lib/cadastro';
-import type { StatusSupabase } from '../lib/supabase';
 import {
   anexarHashesConvite,
   criarConviteAssinado,
@@ -216,6 +215,8 @@ import { deveOferecerPermissoes, registroPermissoes, type ResultadoPermissoes } 
 import Autorizacao from '../components/Autorizacao';
 import Login from '../components/Login';
 import CriarPerfil from '../components/CriarPerfil';
+import { mensagemUsuario } from '../lib/mensagens-usuario';
+import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
 import Novidades from '../components/Novidades';
@@ -463,8 +464,6 @@ function App() {
   const [config, setConfig] = useState<Acessibilidade>(acessibilidadePadrao());
   const [consentimento, setConsentimento] = useState<ConsentimentoLGPD | null>(null);
   const [autorizacao, setAutorizacao] = useState<AutorizacaoGravacao | null>(null);
-  const [statusSupabase, setStatusSupabase] = useState<StatusSupabase>({ configurado: false, acessivel: null });
-  const [testandoSupabase, setTestandoSupabase] = useState(false);
   // Amigos: convites, histórico e pilha de desfazer.
   const [convites, setConvites] = useState<ConviteAmizade[]>([]);
   const [historicoConvites, setHistoricoConvites] = useState<EventoConvite[]>([]);
@@ -493,17 +492,17 @@ function App() {
   // Convites por link (Passaporte ParaLelo) + carimbos + pontuação.
   const [convitesLink, setConvitesLink] = useState<ConviteLink[]>([]);
   const [carimbos, setCarimbos] = useState<Carimbo[]>([]);
-  // Veredicto do servidor sobre o link da URL (?convite=<token>), quando
+  // Veredicto do ParaLelo sobre o link da URL (?convite=<token>), quando
   // a rota /api/convite-validar responde. null = ainda não verificado
   // ou sem resposta (vale a validação local).
   const [veredictoServidor, setVeredictoServidor] = useState<ResultadoValidacaoConvite | null>(null);
-  // Conferência do convite: 'verificando' enquanto o servidor não
+  // Conferência do convite: 'verificando' enquanto o ParaLelo não
   // responde (link válido NÃO pode aparecer barrado nessa espera) e
   // 'falha' quando a rota não respondeu (não é convite inválido).
   const [conferenciaConvite, setConferenciaConvite] = useState<'sem-token' | 'verificando' | 'pronto' | 'falha'>('sem-token');
   const [tentativaConvite, setTentativaConvite] = useState(0);
   const [pessoaDirectInicial, setPessoaDirectInicial] = useState<{ id: string; nome: string; usuario?: string } | null>(null);
-  // Fila de validação empresarial gravada no banco (Admin).
+  // Fila de validação empresarial gravada (Admin).
   const [empresasBanco, setEmpresasBanco] = useState<EmpresaBanco[]>([]);
   const [erroEmpresasBanco, setErroEmpresasBanco] = useState<string | null>(null);
   const [avisoValidacao, setAvisoValidacao] = useState<string | null>(null);
@@ -523,8 +522,8 @@ function App() {
     [],
   );
 
-  // Conexões efetivas: o que está salvo no aparelho + provedor real
-  // da sessão do banco. Facebook/Instagram só aparecem conectados
+  // Conexões efetivas: o que está salvo no aparelho + entrada confirmada
+  // da sessão da conta. Facebook/Instagram só aparecem conectados
   // se a sessão Meta comprovar — nunca pelo nome salvo à mão.
   const conexoesEfetivas = useMemo(
     () => conexoesComSessaoBanco(conexoes, sessaoRedesBanco),
@@ -603,20 +602,20 @@ function App() {
   // ---------- valores derivados (v3) ----------
   // Convite por link: o token autocontido da URL vale em qualquer aparelho
   // (a lista local só serve para os links antigos, cv_ + aleatório).
-  // O veredicto do servidor (quando há) manda sobre o local: revogado,
-  // forjado ou expirado no servidor anula o convite; válido no servidor
-  // confirma. Sem resposta do servidor, vale a validação local.
+  // O veredicto do ParaLelo (quando há) manda sobre o local: revogado,
+  // forjado ou expirado no ParaLelo anula o convite; válido no ParaLelo
+  // confirma. Sem resposta do ParaLelo, vale a validação local.
   const conviteAtivo = useMemo(() => {
     if (!conviteToken) return null;
-    // Só convite ASSINADO e válido no servidor libera conta pessoal.
-    // Token sem assinatura (cv1) ou sem veredicto do servidor não
+    // Só convite ASSINADO e válido no ParaLelo libera conta pessoal.
+    // Token sem assinatura (cv1) ou sem veredicto do ParaLelo não
     // libera — validação local de token forjável era o grave.
     if (!(veredictoServidor?.estado === 'valido' && veredictoServidor.assinado)) {
       return null;
     }
-    // Convite assinado (cv2) válido no servidor: no aparelho do
+    // Convite assinado (cv2) válido no ParaLelo: no aparelho do
     // convidado ele não está na lista local nem decodifica como cv1,
-    // então monta o convite a partir do veredicto do servidor — sem
+    // então monta o convite a partir do veredicto do ParaLelo — sem
     // isto, convite válido de verdade não liberava o cadastro.
     if (veredictoServidor?.estado === 'valido' && veredictoServidor.expiraEm) {
       return {
@@ -640,14 +639,14 @@ function App() {
     if (veredictoServidor) {
       if (veredictoServidor.estado === 'revogado') return 'revogado';
       if (veredictoServidor.estado === 'expirado') return 'expirado';
-      // Forjado no servidor = link inválido (não existe convite de verdade).
+      // Forjado no ParaLelo = link inválido (não existe convite de verdade).
       if (veredictoServidor.estado === 'forjado') return 'inexistente';
       if (veredictoServidor.estado === 'valido') return 'valido';
     }
     return estadoConviteLink(convitesLink, conviteToken || '');
   }, [convitesLink, conviteToken, veredictoServidor, conferenciaConvite]);
 
-  // Quando há link na URL, pergunta ao servidor o veredicto dele.
+  // Quando há link na URL, pergunta ao ParaLelo o veredicto dele.
   useEffect(() => {
     let vivo = true;
     if (!conviteToken) {
@@ -660,7 +659,7 @@ function App() {
       .then((r) => {
         if (!vivo) return;
         setVeredictoServidor(r);
-        // Sem veredicto a rota não respondeu/não está configurada:
+        // Sem veredicto a rota não respondeu/não está disponível:
         // isso NÃO é convite inválido, é conferência que falhou.
         setConferenciaConvite(r ? 'pronto' : 'falha');
       })
@@ -672,7 +671,7 @@ function App() {
     };
   }, [conviteToken, tentativaConvite]);
 
-  // Admin validado no banco: aba/botão só aparecem para quem o
+  // Admin confirmado: aba/botão só aparecem para quem o
   // banco reconheceu como administrador (is_admin).
   const adminVisivel = abaAdminVisivel({ autenticado: adminAutenticado });
   const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
@@ -729,12 +728,8 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Testa o Supabase (espelho opcional) quando o app abre.
-  useEffect(() => {
-    void testarSupabase().then(setStatusSupabase).catch(() => undefined);
-  }, []);
 
-  // Semana 1 (banco de verdade): busca o feed gravado no banco e junta
+  // Semana 1 (banco de verdade): busca o feed gravado e junta
   // com o local, sem duplicar. É isto que faz post de outro aparelho
   // aparecer aqui. Sem banco/sem posts remotos, nada muda.
   useEffect(() => {
@@ -894,9 +889,9 @@ function App() {
         setAlertasAdmin(novosAlertas);
         persistir(CHAVES.alertasAdmin, novosAlertas);
       }
-      // Envia o cadastro para a fila do banco quando já há conta no
-      // banco neste aparelho (sem conta no banco, fica só local e a
-      // tela de aguardando orienta a criar/entrar no banco).
+      // Envia o cadastro para a fila de validação quando já há conta no
+      // banco neste aparelho (sem conta ParaLelo, fica só local e a
+      // tela de aguardando orienta a criar/entrar no ParaLelo).
       void sincronizarPerfilBanco(novo).catch(() => undefined);
       // Aceite do convite também no fluxo social (Google/Facebook):
       // antes só o cadastro usuário+senha registrava, e quem entrava
@@ -934,10 +929,10 @@ function App() {
       const conta = await verificarLogin(contas, usuario, senha);
       if (!conta) {
         // E-mail + senha na tela de login (print 29/12): valida o
-        // ADMINISTRADOR no banco e abre a área Admin direto, sem
+        // ADMINISTRADOR no ParaLelo e abre a área Admin direto, sem
         // precisar entrar na rede e caçar a entrada no Perfil.
         // Sem linha em admins / SQL v2 não rodado, devolve o erro
-        // real do banco — nada de sucesso fingido.
+        // real do ParaLelo — nada de sucesso fingido.
         if (usuario.trim().includes('@')) {
           const r = await entrarAdminBanco(usuario, senha);
           if (!r.admin) return r.erro || 'Usuário ou senha incorretos. Confira e tente de novo.';
@@ -971,9 +966,9 @@ function App() {
       // usuário+senha sem convite.
       // O token é autocontido (quem convidou + validade de 24h na URL),
       // então vale no aparelho do convidado sem a lista local. A validação
-      // no servidor (/api/convite-validar) manda sobre a local quando
-      // responde: revogado, forjado ou expirado no servidor recusa o
-      // cadastro. Sem resposta do servidor, vale a validação local.
+      // no ParaLelo (/api/convite-validar) manda sobre a local quando
+      // responde: revogado, forjado ou expirado no ParaLelo recusa o
+      // cadastro. Sem resposta do ParaLelo, vale a validação local.
       // Sem exceção: nem a primeira conta do aparelho abre sem convite
       // (regra do Leandro, 2026-12-28). Quem já está dentro gera o
       // convite no Passaporte; quem já tem conta entra normalmente.
@@ -1011,7 +1006,7 @@ function App() {
           return 'Este convite não é válido. Peça um convite novo assinado para alguém que já está no ParaLelo.';
         }
         if (conviteToken) {
-          return 'Não consegui conferir o seu convite no servidor agora. Ele não foi recusado — tente de novo em instantes pelo mesmo link.';
+          return 'Não consegui conferir o seu convite no ParaLelo agora. Ele não foi recusado — tente de novo em instantes pelo mesmo link.';
         }
         return 'Conta pessoal só abre com link de convite válido do ParaLelo. Empresa ou clínica pode criar a conta empresarial sem convite.';
       }
@@ -1023,7 +1018,7 @@ function App() {
         // (Num link
         // autocontido — convidado em outro aparelho — o carimbo fica
         // guardado neste aparelho como "remoto" e chega ao passaporte
-        // de quem convidou quando o aceite é registrado no servidor.)
+        // de quem convidou quando o aceite é registrado no ParaLelo.)
         if (conviteToken) {
           try {
             const uso = registrarUsoConvite(convitesLink, carimbos, conviteToken, usuario.trim().toLowerCase());
@@ -1034,7 +1029,7 @@ function App() {
           } catch {
             // O carimbo não impede a entrada; a conta já foi criada.
           }
-          // Aceite no servidor (melhor esforço): é isto que faz o
+          // Aceite no ParaLelo (melhor esforço): é isto que faz o
           // carimbo aparecer no passaporte de quem convidou.
           void registrarAceiteServidor(conviteToken, {
             nome: usuario.trim().toLowerCase(),
@@ -1119,15 +1114,15 @@ function App() {
         const post = novos[0];
         void publicarPostBanco(post, perfil).then((gravado) => {
           if (gravado) {
-            // Liga a cópia local ao registro do banco: ao reabrir não
-            // duplica, e excluir/reagir/comentar mexem no banco.
+            // Liga a cópia local ao registro do ParaLelo: ao reabrir não
+            // duplica, e excluir/reagir/comentar mexem no ParaLelo.
             setPosts((atuais) => {
               const ligados = atuais.map((p) => (p.id === post.id ? { ...p, bancoId: gravado.bancoId, autorId: gravado.autorId } : p));
               gravarJson(CHAVES.posts, ligados);
               return ligados;
             });
           } else {
-            setAvisoErro('Post guardado só neste aparelho — o banco não confirmou (sem login no banco ou sem conexão). Ele ainda não aparece para outras pessoas.');
+            setAvisoErro('Post guardado só neste aparelho — não foi confirmado (sem login no ParaLelo ou sem conexão). Ele ainda não aparece para outras pessoas.');
           }
         }).catch(() => undefined);
         alertarPerseguicao(post.texto);
@@ -1166,7 +1161,7 @@ function App() {
         }
         setMomentos(novos);
         void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
-          if (!gravou) setAvisoErro('Vídeo guardado só neste aparelho — o banco não confirmou o momento.');
+          if (!gravou) setAvisoErro('Vídeo guardado só neste aparelho — não foi confirmado o momento.');
         }).catch(() => undefined);
         return null;
       } catch (e) {
@@ -1183,11 +1178,11 @@ function App() {
       const novos = alternarReacao(posts, postId, reacao);
       const minhaNova = novos.find((p) => p.id === postId)?.minhaReacao ?? null;
       if (post.bancoId) {
-        // Post do banco: reação só vale quando o banco confirma.
+        // Post do ParaLelo: reação só vale quando o banco confirma.
         void reagirPostBanco(post.bancoId, minhaNova).then((ok) => {
           if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
-          else setAvisoErro('A reação NÃO foi gravada no banco (sem login no banco ou sem conexão). Nada mudou.');
-        }).catch(() => setAvisoErro('A reação NÃO foi gravada no banco. Nada mudou.'));
+          else setAvisoErro('A reação NÃO foi gravada (sem login no ParaLelo ou sem conexão). Nada mudou.');
+        }).catch(() => setAvisoErro('A reação NÃO foi gravada. Nada mudou.'));
         return;
       }
       setPosts(novos);
@@ -1203,7 +1198,7 @@ function App() {
       if (post.bancoId) {
         void comentarPostBanco(post.bancoId, texto).then((gravado) => {
           if (!gravado) {
-            setAvisoErro('O comentário NÃO foi gravado no banco (sem login no banco ou sem conexão). Ele não foi publicado.');
+            setAvisoErro('O comentário NÃO foi gravado (sem login no ParaLelo ou sem conexão). Ele não foi publicado.');
             return;
           }
           const novos = posts.map((p) => p.id === postId
@@ -1212,7 +1207,7 @@ function App() {
           setPosts(novos);
           persistir(CHAVES.posts, novos);
           alertarPerseguicao(texto);
-        }).catch(() => setAvisoErro('O comentário NÃO foi gravado no banco. Ele não foi publicado.'));
+        }).catch(() => setAvisoErro('O comentário NÃO foi gravado. Ele não foi publicado.'));
         return;
       }
       const novos = adicionarComentario(posts, postId, texto);
@@ -1249,8 +1244,8 @@ function App() {
         // da tela. Sem confirmação, fica — nada de ressuscitar.
         void excluirPostBanco(post.bancoId).then((ok) => {
           if (ok) { setPosts(novos); persistir(CHAVES.posts, novos); }
-          else setAvisoErro('O post NÃO foi excluído no banco (sem login do dono ou sem conexão). Ele continua publicado.');
-        }).catch(() => setAvisoErro('O post NÃO foi excluído no banco. Ele continua publicado.'));
+          else setAvisoErro('O post NÃO foi excluído no ParaLelo (sem login do dono ou sem conexão). Ele continua publicado.');
+        }).catch(() => setAvisoErro('O post NÃO foi excluído no ParaLelo. Ele continua publicado.'));
         return;
       }
       setPosts(novos);
@@ -1386,7 +1381,7 @@ function App() {
   const salvarConexoes = useCallback(
     (c: Conexoes) => {
       // A conexão derivada da sessão Meta não vira registro local
-      // permanente: se sair da conta do banco, ela some da órbita.
+      // permanente: se sair da conta ParaLelo, ela some da órbita.
       const provedores = new Set((sessaoRedesBanco?.provedores || []).map((p) => p.toLowerCase()));
       const paraSalvar: Conexoes = { ...c };
       if (provedores.has('facebook') || provedores.has('meta') || provedores.has('instagram')) {
@@ -1441,7 +1436,7 @@ function App() {
   );
 
   // ---------- Convites por link (Passaporte ParaLelo) ----------
-  // Tenta o link ASSINADO no servidor (cv2, HMAC). Sem segredo no
+  // Tenta o link ASSINADO no ParaLelo (cv2, HMAC). Sem segredo no
   // Render ou sem resposta, cai para o link simples local (cv1) — o
   // convite continua funcionando, só sem assinatura.
   const criarConviteLinkAcao = useCallback(
@@ -1450,7 +1445,7 @@ function App() {
       if (texto.length < 3) return 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).';
       if (texto.length > 200) return 'A apresentação pode ter no máximo 200 caracteres.';
       if (!perfil.nome.trim()) return 'Não consegui identificar quem está convidando.';
-      // Só convite assinado, com sessão do banco e registro no banco.
+      // Só convite assinado, com sessão da conta e registro no ParaLelo.
       // Sem isso, erro honesto — nenhum link simples é criado.
       const assinado = await criarConviteAssinado({
         apresentacao: texto,
@@ -1461,7 +1456,7 @@ function App() {
         return (
           assinado.mensagem ||
           (assinado.erro === 'sem-sessao-banco'
-            ? 'Para criar convite, entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) e tente de novo.'
+            ? 'Para criar convite, entre na sua conta ParaLelo (Perfil → Conta ParaLelo) e tente de novo.'
             : 'Não consegui criar o convite assinado agora. Nenhum convite foi criado; tente de novo.')
         );
       }
@@ -1485,15 +1480,15 @@ function App() {
       const alvo = convitesLink.find((c) => c.id === id);
       if (!alvo) return 'Convite não encontrado.';
       if (alvo.revogado) return null;
-      // Cancelar/revogar de verdade: grava no banco PRIMEIRO (vale
+      // Cancelar/revogar de verdade: salva PRIMEIRO (vale
       // também para link expirado). Só marca cancelado na tela depois
-      // da confirmação — falha do banco volta honesta, sem sucesso falso.
+      // da confirmação — falha do ParaLelo volta honesta, sem sucesso falso.
       const gravou = await revogarConviteServidor(alvo.token).catch(() => ({
         ok: false,
-        mensagem: 'Não consegui gravar o cancelamento no banco agora. Tente de novo.',
+        mensagem: 'Não consegui gravar o cancelamento no ParaLelo agora. Tente de novo.',
       }));
       if (!gravou.ok) {
-        return gravou.mensagem || 'Não consegui gravar o cancelamento no banco agora. Tente de novo.';
+        return gravou.mensagem || 'Não consegui gravar o cancelamento no ParaLelo agora. Tente de novo.';
       }
       const novos = revogarConviteLink(convitesLink, id);
       setConvitesLink(novos);
@@ -1503,7 +1498,7 @@ function App() {
     [convitesLink, persistir],
   );
 
-  // Sincroniza os aceites do servidor: quem entrou com os meus links
+  // Sincroniza os aceites do ParaLelo: quem entrou com os meus links
   // sobe os usos e vira carimbo no meu passaporte. Roda na abertura do
   // app e quando abro a aba Amigos (no máximo 1 vez por minuto).
   const ultimaSincronizacaoConvites = useRef(0);
@@ -1967,11 +1962,11 @@ function App() {
   }, [tela, empresaBloqueada]);
 
   // Guarda da aba Admin: usuário convencional nunca fica nela — se
-  // cair aqui sem is_admin validado no banco (URL, voz, estado
+  // cair aqui sem is_admin confirmado (URL, voz, estado
   // salvo), sai com aviso honesto e nunca abre o painel.
   useEffect(() => {
     if (tela === 'app' && aba === 'admin' && !adminVisivel) {
-      setAvisoLoginRede('A área do administrador é só para quem o banco reconhece como administrador.');
+      setAvisoLoginRede('A área do administrador é só para quem é confirmado como administrador.');
       irParaAba(ABA_ABERTURA);
     }
   }, [tela, aba, adminVisivel, irParaAba]);
@@ -2054,7 +2049,7 @@ function App() {
         setAlertasAdmin(novosAlertas);
         persistir(CHAVES.alertasAdmin, novosAlertas);
         // Banco real: denúncia e alerta gravam no Supabase (fila do
-        // Admin em qualquer aparelho). Sem login no banco, fica o
+        // Admin em qualquer aparelho). Sem login no ParaLelo, fica o
         // registro deste aparelho e nada é fingido.
         void registrarDenunciaBanco(novas[0]).catch(() => undefined);
         void registrarAlertaBanco(novosAlertas[0]).catch(() => undefined);
@@ -2084,7 +2079,7 @@ function App() {
             persistir(CHAVES.posts, novosPosts);
             if (alvo?.bancoId) {
               void excluirPostBanco(alvo.bancoId).then((ok) => {
-                if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas o post NÃO foi apagado no banco (RLS/login de admin). Ele pode voltar ao reabrir — rode o SQL v2 e entre como admin do banco.');
+                if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
               }).catch(() => undefined);
             }
           } else if (denuncia.alvoTipo === 'comentario') {
@@ -2096,16 +2091,16 @@ function App() {
             persistir(CHAVES.posts, novosPosts);
             if (comentarioAlvo?.bancoId) {
               void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
-                if (!ok) setAvisoErro('Comentário apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+                if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
               }).catch(() => undefined);
             }
           } else if (denuncia.alvoTipo === 'mural') {
             void excluirMuralBanco(denuncia.alvoId).then((ok) => {
-              if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas a publicação do mural NÃO foi apagada no banco (RLS/login de admin ou SQL das buscas das áreas não rodado). Ela pode continuar no mural.');
+              if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
             }).catch(() => undefined);
           } else if (denuncia.alvoTipo === 'direct-mensagem') {
             void excluirMensagemDirectBanco(denuncia.alvoId).then((ok) => {
-              if (!ok) setAvisoErro('Denúncia resolvida neste aparelho, mas a mensagem do Direct NÃO foi apagada no banco (RLS/login de admin ou SQL do Direct não rodado). Ela pode continuar na conversa.');
+              if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
             }).catch(() => undefined);
           } else if (denuncia.alvoTipo === 'usuario') {
             const novosAmigos = amigos.filter((a) => a.id !== denuncia.alvoId);
@@ -2137,7 +2132,7 @@ function App() {
       persistir(CHAVES.posts, novos);
       if (alvo?.bancoId) {
         void excluirPostBanco(alvo.bancoId).then((ok) => {
-          if (!ok) setAvisoErro('Post apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+          if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
         }).catch(() => undefined);
       }
     },
@@ -2152,7 +2147,7 @@ function App() {
       persistir(CHAVES.posts, novos);
       if (comentarioAlvo?.bancoId) {
         void excluirComentarioBanco(comentarioAlvo.bancoId).then((ok) => {
-          if (!ok) setAvisoErro('Comentário apagado neste aparelho, mas NÃO no banco (RLS/login de admin). Ele pode voltar ao reabrir.');
+          if (!ok) setAvisoErro('Não foi possível concluir agora. Tente novamente.');
         }).catch(() => undefined);
       }
     },
@@ -2244,7 +2239,7 @@ function App() {
       if (!adminAutenticado) return 'Entre na área Admin para validar a empresa.';
       const r = await resolverValidacaoEmpresaBanco(empresa, decisao, motivo);
       if (r.ok) {
-        registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${empresa.nome} no banco`);
+        registrarAcessoAcao(adminEmail || 'admin', `${decisao === 'aprovar' ? 'aprovou' : 'rejeitou'} a empresa ${empresa.nome} no ParaLelo`);
         await atualizarEmpresasBancoAcao();
       }
       return r.mensagem;
@@ -2252,7 +2247,7 @@ function App() {
     [adminAutenticado, registrarAcessoAcao, adminEmail, atualizarEmpresasBancoAcao],
   );
 
-  // Tela de aguardando: envia o cadastro para a fila do banco e
+  // Tela de aguardando: envia o cadastro para a fila de validação e
   // busca a decisão do administrador. Aprovada, libera o uso.
   const atualizarValidacaoAcao = useCallback(async () => {
     setAvisoValidacao('Enviando o cadastro e conferindo a decisão do administrador…');
@@ -2260,7 +2255,7 @@ function App() {
     const doBanco = await buscarValidacaoEmpresaBanco().catch(() => null);
     if (!doBanco) {
       setAvisoValidacao(
-        'Ainda não consegui ler a decisão no banco. Crie ou entre na conta do banco abaixo, com o e-mail da empresa, para o cadastro chegar à fila do administrador — depois toque em Atualizar de novo.',
+        'Ainda não consegui ler a decisão no ParaLelo. Crie ou entre na conta ParaLelo abaixo, com o e-mail da empresa, para o cadastro chegar à fila do administrador — depois toque em Atualizar de novo.',
       );
       return;
     }
@@ -2277,7 +2272,7 @@ function App() {
     }
   }, [perfil, persistir]);
 
-  // ---------- Administrador no banco (só o Leandro) ----------
+  // ---------- Administrador no ParaLelo (só o Leandro) ----------
   // Nada local: entra com e-mail+senha do Supabase e só abre se o
   // banco reconhecer o usuário na tabela admins (is_admin).
   const carregarFilasAdminBanco = useCallback(async () => {
@@ -2296,17 +2291,17 @@ function App() {
       if (empresaBloqueada)
         return 'A área do administrador é só do Leandro. Empresa aguardando validação não entra no Admin — aguarde a aprovação.';
       const r = await entrarAdminBanco(email, senha);
-      if (!r.admin) return r.erro || 'Não consegui validar o administrador no banco.';
+      if (!r.admin) return r.erro || 'Não consegui validar o administrador.';
       setAdminEmail(r.admin.email);
       setAdminAutenticado(true);
-      registrarAcessoAcao(r.admin.email, 'entrou na área Admin (validado no banco)');
+      registrarAcessoAcao(r.admin.email, 'entrou na área Admin (confirmado)');
       void carregarFilasAdminBanco().catch(() => undefined);
       return null;
     },
     [empresaBloqueada, registrarAcessoAcao, carregarFilasAdminBanco],
   );
 
-  // Lê o provedor real da sessão do banco (completando sessão antiga
+  // Lê a entrada real da sessão da conta (completando sessão antiga
   // em /auth/v1/user) para Metaverso/Redes mostrarem conectado só
   // com prova da sessão Meta.
   useEffect(() => {
@@ -2329,15 +2324,15 @@ function App() {
   }, [hidratado]);
 
   // Volta do login social/link por e-mail (Google, Facebook/Instagram,
-  // X, magic link) e sessão do banco já aberta: resolve de ponta a
-  // ponta no banco (sessão + is_admin + perfil) e aplica o destino.
+  // X, magic link) e sessão da conta já aberta: resolve de ponta a
+  // ponta no ParaLelo (sessão + is_admin + perfil) e aplica o destino.
   // Antes só administrador era tratado e o aviso só aparecia dentro
   // do app: conta comum/nova voltava calada para o login (teste real
   // do Leandro com Google, 29/12 noite). Agora nenhum caminho é
   // silencioso — ver lib/volta-login.ts.
   useEffect(() => {
     if (!hidratado || adminAutenticado || voltaLoginProcessada.current) return;
-    // Com link de convite na URL, espera o veredicto do servidor
+    // Com link de convite na URL, espera o veredicto do ParaLelo
     // antes de decidir: convite válido não pode ser recusado por
     // pressa da volta social.
     if (conviteToken && !veredictoServidor) return;
@@ -2354,7 +2349,7 @@ function App() {
         if (!vivo) return;
         // Abertura comum, sem volta social: só administrador
         // reconhecido abre direto (comportamento anterior). Sessão
-        // do banco esquecida no aparelho não abre a rede sozinha.
+        // do ParaLelo esquecida no aparelho não abre a rede sozinha.
         if (!volta.entrou && !volta.erro && r.destino !== 'admin') return;
         setAvisoLoginRede(r.aviso);
         if (r.sessao && !r.limparSessao) {
@@ -2368,7 +2363,7 @@ function App() {
           setSessaoRedesBanco(null);
           await sairBanco().catch(() => undefined);
         }
-        // Perfil que veio do banco vira o perfil deste aparelho
+        // Perfil que veio do ParaLelo vira o perfil deste aparelho
         // (conta existente em aparelho novo entra como ela mesma,
         // não como perfil padrão/seed).
         const aplicarPerfilBanco = (pb: PerfilBanco) => {
@@ -2379,7 +2374,7 @@ function App() {
             usuario: pb.usuario || perfil.usuario,
             email: pb.email,
             tipoConta: pb.tipoConta,
-            visivelNaRede: pb.visivelNaRede,
+            visivelNaRede: reconciliarVisivelNaRede(perfil.visivelNaRede, pb.visivelNaRede),
             empresa: pb.empresa || perfil.empresa,
             validacaoEmpresa: pb.validacao || perfil.validacaoEmpresa,
           };
@@ -2428,9 +2423,9 @@ function App() {
           return;
         }
         // Já tem perfil e voltou com convite válido (reabrir o link
-        // logado): registra o aceite uma única vez no servidor, para
+        // logado): registra o aceite uma única vez no ParaLelo, para
         // o passaporte de quem convidou contabilizar — sem inventar
-        // aceite antigo que não esteja no banco.
+        // aceite antigo que não esteja no ParaLelo.
         if (r.destino === 'criar-perfil' && conviteAtivo && r.sessao) {
           const nomeAceite = r.perfilBanco?.nome || r.sessao.nomeProvedor || perfil.nome;
           const usuarioAceite = (r.perfilBanco?.usuario || perfil.usuario || r.sessao.email).replace(/^@/, '');
@@ -2453,7 +2448,7 @@ function App() {
       .catch(() => {
         if (vivo) {
           setAvisoLoginRede(
-            'O login voltou do provedor, mas não consegui concluir a entrada no banco do ParaLelo. Tente de novo ou entre com e-mail e senha.',
+            'O login voltou da entrada, mas não consegui concluir a entrada no ParaLelo. Tente de novo ou entre com e-mail e senha.',
           );
           setTela('login');
         }
@@ -2575,19 +2570,12 @@ function App() {
     [config, irParaAba, descricaoTelaAtual, posts],
   );
 
-  const testarSupabaseAcao = useCallback(() => {
-    setTestandoSupabase(true);
-    void testarSupabase()
-      .then(setStatusSupabase)
-      .catch(() => undefined)
-      .finally(() => setTestandoSupabase(false));
-  }, []);
 
-  // Volta do login oficial (OAuth): o provedor devolve ?rede=...&code=...
+  // Volta do login oficial (OAuth): a entrada devolve ?rede=...&code=...
   // &state=... — confere o estado, troca o código pelo perfil no
   // servidor (/api/oauth-trocar) e marca a rede como conectada de
-  // verdade, com o nome real do provedor. Sem as chaves, a rota avisa
-  // que não está configurado (nunca finge que conectou).
+  // verdade, com o nome real da entrada. Sem as chaves, a rota avisa
+  // que não está disponível (nunca finge que conectou).
   useEffect(() => {
     if (!hidratado || oauthProcessado.current) return;
     const rede = params.get('rede') as 'facebook' | 'instagram' | 'x' | null;
@@ -2850,9 +2838,7 @@ function App() {
             onChangeConfig={setConfig}
             onSalvarPerfil={salvarPerfil}
             onSair={pedirSaida}
-            statusSupabase={statusSupabase}
-            onTestarSupabase={testarSupabaseAcao}
-            testandoSupabase={testandoSupabase}
+            onAlterarCadastro={() => setTela('criar-perfil')}
             consentimento={consentimento}
             onApagarDados={apagarDados}
             privacidade={privacidade}
@@ -2911,11 +2897,11 @@ function App() {
         );
     }
   }, [
-    aba, perfil, posts, momentos, config, memberships, topicos, conexoesEfetivas, externos, servicos, statusSupabase,
+    aba, perfil, posts, momentos, config, memberships, topicos, conexoesEfetivas, externos, servicos,
     consentimento, apagarDados, amigos, familiares, medicos, mentor, orientacoesMentor,
     criarPostAcao, criarMomentoAcao, reagir, comentar, salvar, excluir, alternarMembershipAcao,
     criarTopicoAcao, responderAcao, excluirTopicoAcao, salvarConexoes, adicionarExternoAcao, removerExterno,
-    adicionarServicoAcao, removerServico, salvarPerfil, pedirSaida, testarSupabaseAcao,
+    adicionarServicoAcao, removerServico, salvarPerfil, pedirSaida,
     adicionarAmigoAcao, removerAmigoAcao,
     adicionarFamiliarAcao, removerFamiliarAcao, adicionarMedicoAcao, removerMedicoAcao,
     definirMentorAcao, removerMentorAcao, adicionarOrientacaoAcao, removerOrientacaoAcao,
@@ -2942,7 +2928,7 @@ function App() {
   // então quem caía no login não via motivo nenhum.
   const avisoVoltaLogin = avisoLoginRede ? (
     <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
-      <strong>{avisoLoginRede}</strong>
+      <strong>{mensagemUsuario(avisoLoginRede)}</strong>
       <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoLoginRede(null)}>
         Fechar
       </button>
@@ -2999,7 +2985,7 @@ function App() {
           <div className="tela-centro">
             <div className="tela-card">
               <h1 className="tela-titulo">Conferindo seu convite…</h1>
-              <p className="tela-sub" role="status">Um instante: estamos confirmando o link no servidor do ParaLelo. Seu convite não foi recusado.</p>
+              <p className="tela-sub" role="status">Um instante: estamos confirmando o link no ParaLelo. Seu convite não foi recusado.</p>
             </div>
           </div>
         ) : !perfilExiste && conviteToken && conferenciaConvite === 'falha' && !cadastroEmpresarial ? (
@@ -3148,7 +3134,7 @@ function App() {
             <ContaBanco perfil={perfil} />
             <p className="card-sub" style={{ marginTop: 12 }}>
               Para o seu cadastro chegar à fila do administrador em outro aparelho, crie ou entre
-              na conta do banco acima com o e-mail da empresa e depois toque em Atualizar.
+              na conta ParaLelo acima com o e-mail da empresa e depois toque em Atualizar.
             </p>
             <button
               type="button"
@@ -3218,7 +3204,7 @@ function App() {
 
       {avisoErro && (
         <div className="card" role="alert" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center', borderColor: '#c0392b' }}>
-          <strong>{avisoErro}</strong>
+          <strong>{mensagemUsuario(avisoErro)}</strong>
           <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => setAvisoErro(null)}>
             Fechar
           </button>

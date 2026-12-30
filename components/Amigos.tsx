@@ -41,7 +41,7 @@ interface Props {
   // Selo Verificado (laudo aprovado) — aparece na linha "Você".
   verificado?: boolean;
   onCriarConviteLink: (apresentacao: string) => Promise<string | null>;
-  // Cancelar/revogar grava no banco primeiro; erro volta honesto.
+  // Cancelar/revogar salva primeiro; erro volta honesto.
   onRevogarConviteLink: (id: string) => Promise<string | null>;
 }
 
@@ -111,7 +111,7 @@ export default function Amigos({
   // Convite por link (Passaporte ParaLelo).
   const [apresentacao, setApresentacao] = useState('');
   const [gerandoConvite, setGerandoConvite] = useState(false);
-  // Limite de convites pendentes contado no banco pelo servidor.
+  // Limite de convites pendentes contado no ParaLelo pelo ParaLelo.
   const [limiteConvites, setLimiteConvites] = useState<LimiteConvites | null>(null);
   const [limiteConferido, setLimiteConferido] = useState(false);
   const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
@@ -152,18 +152,18 @@ export default function Amigos({
       return;
     }
     setEstadoBusca('buscando');
-    const r = await buscarAmigosBanco(termo).catch(() => ({ estado: 'erro' as const, pessoas: [], mensagem: 'Sem conexão com o banco para buscar agora.' }));
+    const r = await buscarAmigosBanco(termo).catch(() => ({ estado: 'erro' as const, pessoas: [], mensagem: 'Sem conexão agora para buscar.' }));
     if (seq !== buscaSeq.current) return;
     setResultadosBusca(r.pessoas);
     if (r.estado === 'sem-sessao') {
       setEstadoBusca('sem-sessao');
-      setMsgBusca('Entre na sua conta do banco do ParaLelo (Perfil → Banco do ParaLelo) para procurar pessoas cadastradas. Sem entrar, nenhuma busca é fingida.');
+      setMsgBusca('Entre na sua conta ParaLelo (Perfil → Conta ParaLelo) para procurar pessoas cadastradas. Sem entrar, nenhuma busca é fingida.');
     } else if (r.estado === 'erro') {
       setEstadoBusca('erro');
-      setMsgBusca(r.mensagem || 'O banco recusou a busca agora. Tente de novo.');
+      setMsgBusca(r.mensagem || 'Não foi possível concluir agora a busca agora. Tente de novo.');
     } else if (!r.pessoas.length) {
       setEstadoBusca('vazio');
-      setMsgBusca('Nenhuma pessoa cadastrada no banco encontrada com essa busca. Por e-mail/telefone, só aparece quem autorizou ser localizado assim.');
+      setMsgBusca('Nenhuma pessoa cadastrada encontrada com essa busca. Por e-mail/telefone, só aparece quem autorizou ser localizado assim.');
     } else {
       setEstadoBusca('ok');
       setMsgBusca(null);
@@ -181,11 +181,11 @@ export default function Amigos({
       numero: meuTelefone,
     }).catch(() => false);
     if (!okSalvar) {
-      setErro('Não consegui gravar sua autorização de localização no banco. Nada foi fingido — entre na conta do banco e tente de novo.');
+      setErro('Não consegui gravar sua autorização de localização no ParaLelo. Nada foi fingido — entre na conta ParaLelo e tente de novo.');
       return;
     }
     setErro(null);
-    setAviso('Autorização de localização gravada no banco. Só quem souber seu e-mail/telefone exato te encontra, e seu contato não aparece para ninguém.');
+    setAviso('Autorização de localização gravada. Só quem souber seu e-mail/telefone exato te encontra, e seu contato não aparece para ninguém.');
   };
 
   const aceitar = (id: string, comEncontro: boolean) => {
@@ -243,15 +243,15 @@ export default function Amigos({
   };
 
   // Cancelar link (inclusive expirado) só confirma depois de gravar
-  // no banco; se o banco recusar, o erro aparece e nada é fingido.
+  // no ParaLelo; se o banco recusar, o erro aparece e nada é fingido.
   const cancelarConviteLink = async (id: string): Promise<string | null> => {
-    const msg = await onRevogarConviteLink(id).catch(() => 'Não consegui gravar o cancelamento no banco agora. Tente de novo.');
+    const msg = await onRevogarConviteLink(id).catch(() => 'Não consegui gravar o cancelamento no ParaLelo agora. Tente de novo.');
     if (msg) {
       setErro(msg);
       return msg;
     }
     setErro(null);
-    setAviso('Link cancelado no banco. Ele não vale mais em nenhum aparelho e não trava convite novo.');
+    setAviso('Link cancelado no ParaLelo. Ele não vale mais em nenhum aparelho e não trava convite novo.');
     return null;
   };
 
@@ -300,7 +300,7 @@ export default function Amigos({
 
         <h3 style={{ margin: '8px 0 6px' }}>Procurar amigo / Localizar pessoa</h3>
         <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
-          Só aparece quem está realmente cadastrado no banco do ParaLelo. Digite nome ou @ — por exemplo,
+          Só aparece quem está realmente cadastrado do ParaLelo. Digite nome ou @ — por exemplo,
           @L mostra quem tem L e @LE refina. E-mail ou telefone exato também localiza, sem mostrar o
           contato de ninguém.
         </p>
@@ -332,7 +332,7 @@ export default function Amigos({
               type="button"
               className="btn secundario pequeno"
               onClick={() => void (async () => {
-                const r = await adicionarAmigoBanco(pessoa.id).catch(() => ({ ok: false, mensagem: 'Sem conexão com o banco. Nada foi fingido.' }));
+                const r = await adicionarAmigoBanco(pessoa.id).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
                 if (!r.ok) { setErro(r.mensagem); return; }
                 const msg = onAdicionar({ nome: pessoa.nome });
                 if (msg && !/já|existe/i.test(msg)) setErro(msg);
@@ -377,13 +377,13 @@ export default function Amigos({
         <p role="status" style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
           {limiteConvites
             ? limiteConvites.admin
-              ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite para administrador.`
+              ? `Convites pendentes: ${limiteConvites.pendentes} · sem limite para administrador.`
               : limiteConvites.passaporteCheio
-                ? `Convites pendentes no banco: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
-                : `Convites pendentes no banco: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Com ${limiteConvites.limite} pendentes, revogue um que não for efetivado para criar outro.`
+                ? `Convites pendentes: ${limiteConvites.pendentes} · sem limite: passaporte cheio (nível máximo, ${limiteConvites.carimbos} carimbos).`
+                : `Convites pendentes: ${limiteConvites.pendentes} de ${limiteConvites.limite} · restam ${limiteConvites.restantes ?? 0}. Com ${limiteConvites.limite} pendentes, revogue um que não for efetivado para criar outro.`
             : limiteConferido
-              ? 'Não consegui conferir no banco quantos convites pendentes você tem agora. O limite de 3 pendentes continua valendo no servidor.'
-              : 'Conferindo no banco quantos convites pendentes você tem…'}
+              ? 'Não consegui conferir no ParaLelo quantos convites pendentes você tem agora. O limite de 3 pendentes continua valendo no ParaLelo.'
+              : 'Conferindo no ParaLelo quantos convites pendentes você tem…'}
         </p>
         <p style={{ color: 'var(--verde-escuro)', fontWeight: 700, marginBottom: 12 }}>
           Sua pontuação: {pontuacao.rotulo}
@@ -484,7 +484,7 @@ export default function Amigos({
           <div className="vazio">
             <div className="vazio-icone">✉️</div>
             <p><strong>Nenhum convite recebido.</strong></p>
-            <p>Quando alguém te convidar de verdade (por link ou pelo Supabase), o convite aparece aqui.</p>
+            <p>Quando alguém te convidar de verdade (por link), o convite aparece aqui.</p>
           </div>
         )}
         {recebidos.map((c) => (
@@ -548,7 +548,7 @@ export default function Amigos({
           <div className="vazio">
             <div className="vazio-icone">👥</div>
             <p><strong>Você ainda não tem amigos adicionados.</strong></p>
-            <p>Procure acima quem já está cadastrado no banco, ou mande um convite.</p>
+            <p>Procure acima quem já está cadastrado, ou mande um convite.</p>
           </div>
         )}
         {amigos.map((a) => (

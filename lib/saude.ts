@@ -200,7 +200,7 @@ export function validarSolicitacaoAgendamento(input: {
   bloqueado?: boolean;
   agora?: number;
 }): string | null {
-  if (!input.solicitanteId || !input.profissionalId) return 'Entre na conta do banco para solicitar.';
+  if (!input.solicitanteId || !input.profissionalId) return 'Entre na conta ParaLelo para solicitar.';
   if (input.solicitanteId === input.profissionalId) return 'Você não pode solicitar atendimento para si mesmo.';
   if (input.bloqueado) return 'Não é possível solicitar: há bloqueio entre vocês.';
   if (!podeReceberSolicitacaoSaude(input.profissional))
