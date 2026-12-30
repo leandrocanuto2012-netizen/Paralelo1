@@ -79,6 +79,16 @@ create policy leitura_publica on public.convites_revogados for select using (tru
 drop policy if exists insercao_publica on public.convites_revogados;
 create policy insercao_publica on public.convites_revogados for insert with check (true);
 
+-- Grants explícitos só destas 3 tabelas de metadado do convite (sem
+-- isto, projeto Supabase novo pode não expor as tabelas na API e o
+-- registro do convite falha). Nenhuma outra tabela é liberada aqui.
+grant select, insert on table
+  public.convites, public.aceites_convite, public.convites_revogados
+to anon, authenticated;
+grant all on table
+  public.convites, public.aceites_convite, public.convites_revogados
+to service_role;
+
 -- ---------------- Conferência (rode depois, no mesmo editor) ----------------
 -- Tem que voltar 3 linhas (uma por tabela):
 -- select table_name from information_schema.tables

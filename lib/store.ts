@@ -1983,7 +1983,7 @@ export function criarConviteLink(
   return [convite, ...convites];
 }
 
-export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'inexistente';
+export type EstadoConvite = 'valido' | 'expirado' | 'revogado' | 'inexistente' | 'verificando' | 'nao-validado';
 
 // Convite reconstruído a partir do token autocontido (aparelho do
 // convidado, sem a lista local). O id é derivado do token e é estável

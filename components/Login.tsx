@@ -181,6 +181,8 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
             {conviteEstado === 'expirado' && ' Este convite expirou — cada link vale 1 dia. Peça um convite novo.'}
             {conviteEstado === 'revogado' && ' Este convite foi revogado por quem convidou. Peça um convite novo.'}
             {conviteEstado === 'inexistente' && ' Peça um convite para alguém que já está no ParaLelo.'}
+            {conviteEstado === 'verificando' && ' Conferindo o seu link de convite no servidor — um instante, ele não foi recusado.'}
+            {conviteEstado === 'nao-validado' && ' Não consegui conferir o seu link agora. Ele não foi recusado — tente de novo pelo mesmo link em instantes.'}
             {' '}Quem já tem conta entra normalmente na aba Entrar.
             {onCriarEmpresarial && (
               <button type="button" className="btn grande" style={{ marginTop: 12 }} onClick={onCriarEmpresarial}>

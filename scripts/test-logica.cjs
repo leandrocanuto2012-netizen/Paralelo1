@@ -1946,6 +1946,41 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
 });
 
 
+// ---------- Convite válido não barra quem recebe (relato 29/12 noite) ----------
+test('convite caminho completo: gerar, registrar, validar, aceitar; espera/falha não barra', async () => {
+  const agora = Date.now();
+  const { token, expiraEm } = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', expiraEm: agora + store.DURACAO_CONVITE_MS, apresentacao: 'Vem para o ParaLelo!' },
+    SEGREDO_TESTE,
+  );
+  const buscar = buscarFalso([]);
+  eq(await conviteServidor.registrarConviteServidor(token,
+    { convidadorNome: 'Leandro', convidadorUsuario: '@leandro', apresentacao: 'Vem para o ParaLelo!', expiraEm },
+    SUPABASE_TESTE, buscar), true, 'convite registra no banco');
+  const v = await conviteServidor.validarConviteNoServidor(token,
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: agora + 1000, buscar });
+  eq(v.estado, 'valido'); ok(v.assinado, 'válido assinado libera cadastro');
+  eq(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: v.estado === 'valido' && v.assinado, empresarial: false }), true, 'pessoal com convite válido cria conta');
+  eq(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: false, empresarial: false }), false, 'sem convite barra');
+  eq(auth.podeCriarContaAgora({ totalContas: 0, conviteValido: false, empresarial: true }), true, 'empresarial sem convite abre pendente');
+  const aceite = await conviteServidor.registrarAceiteServidor(token,
+    { nome: 'Maria', usuario: 'maria' },
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: agora + 2000, buscar });
+  eq(aceite.ok, true, 'aceite do convite válido registra');
+  const revogado = await conviteServidor.validarConviteNoServidor(token,
+    { segredo: SEGREDO_TESTE, supabase: SUPABASE_TESTE, agora: agora + 1000, buscar: buscarFalso([{ token_hash: 'x' }]) });
+  eq(revogado.estado, 'revogado', 'revogado barra com aviso');
+  // Telas: espera do veredicto e falha de conferência não são recusa
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('Conferindo seu convite') && page.includes('Seu convite não foi recusado'), 'espera/falha não barra como inválido');
+  ok(page.includes("conferenciaConvite === 'falha'") && page.includes('Tentar conferir de novo'), 'falha tem tentar de novo');
+  const passaporte = fs.readFileSync(path.join(__dirname, '..', 'components', 'PassaporteConvite.tsx'), 'utf8');
+  ok(passaporte.includes('linkVale') && passaporte.includes('barraria quem recebesse'), 'link antigo não compartilha');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'paralelo-convites.sql'), 'utf8');
+  ok(sql.includes('grant select, insert on table') && sql.includes('public.convites_revogados'), 'grants só das tabelas de convite');
+});
+
+
 // ---------- Resultado ----------
 (async () => {
   for (const pendente of pendentes) await pendente();

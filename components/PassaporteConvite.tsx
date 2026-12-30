@@ -34,6 +34,9 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
   const carimbosDoConvite = carimbos.filter((c) => c.conviteId === convite.id);
   const iniciais = (convite.convidadorNome.trim()[0] || 'P').toUpperCase();
   const link = urlConvite(convite.token);
+  // Link antigo sem assinatura, expirado ou revogado barra quem recebe:
+  // não compartilha nem copia — quem convida cria um convite novo.
+  const linkVale = Boolean(convite.assinado) && !convite.revogado && convite.expiraEm > Date.now();
 
   useEffect(() => {
     let ativo = true;
@@ -123,15 +126,23 @@ export default function PassaporteConvite({ convite, carimbos, pontuacao, onComp
       </div>
       <div className="passaporte-mrz" aria-hidden="true">{linhaMrz(dados.nome, convite.token)}</div>
       <div className="passaporte-acoes">
-        <button type="button" className="btn pequeno" onClick={() => void compartilhar()}>
-          Compartilhar convite
-        </button>
-        <button type="button" className="btn secundario pequeno" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`Venha para o ParaLelo! ${convite.convidadorNome} te convidou: ${convite.apresentacao} — ${link}`)}`, '_blank')}>
-          <IconeRede rede="whatsapp" /> Mandar no WhatsApp
-        </button>
-        <button type="button" className="btn secundario pequeno" onClick={() => void copiarLink()}>
-          {copiado ? 'Link copiado ✓' : 'Copiar link'}
-        </button>
+        {linkVale ? (
+          <>
+            <button type="button" className="btn pequeno" onClick={() => void compartilhar()}>
+              Compartilhar convite
+            </button>
+            <button type="button" className="btn secundario pequeno" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`Venha para o ParaLelo! ${convite.convidadorNome} te convidou: ${convite.apresentacao} — ${link}`)}`, '_blank')}>
+              <IconeRede rede="whatsapp" /> Mandar no WhatsApp
+            </button>
+            <button type="button" className="btn secundario pequeno" onClick={() => void copiarLink()}>
+              {copiado ? 'Link copiado ✓' : 'Copiar link'}
+            </button>
+          </>
+        ) : (
+          <p className="ajuda" role="status">
+            Este link não vale mais e barraria quem recebesse. Crie um convite novo aqui no Passaporte e mande o link novo.
+          </p>
+        )}
       </div>
 
       <div className="passaporte-carimbos">

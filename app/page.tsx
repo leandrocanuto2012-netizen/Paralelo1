@@ -481,6 +481,11 @@ function App() {
   // a rota /api/convite-validar responde. null = ainda não verificado
   // ou sem resposta (vale a validação local).
   const [veredictoServidor, setVeredictoServidor] = useState<ResultadoValidacaoConvite | null>(null);
+  // Conferência do convite: 'verificando' enquanto o servidor não
+  // responde (link válido NÃO pode aparecer barrado nessa espera) e
+  // 'falha' quando a rota não respondeu (não é convite inválido).
+  const [conferenciaConvite, setConferenciaConvite] = useState<'sem-token' | 'verificando' | 'pronto' | 'falha'>('sem-token');
+  const [tentativaConvite, setTentativaConvite] = useState(0);
   // Admin: entrada discreta pelo Perfil (só para criar/entrar no Admin).
   const [adminViaPerfil, setAdminViaPerfil] = useState(false);
   // Fila de validação empresarial gravada no banco (Admin).
@@ -607,6 +612,8 @@ function App() {
     return null;
   }, [convitesLink, conviteToken, veredictoServidor]);
   const conviteEstado: EstadoConvite = useMemo(() => {
+    if (conviteToken && conferenciaConvite === 'verificando') return 'verificando';
+    if (conviteToken && conferenciaConvite === 'falha') return 'nao-validado';
     if (veredictoServidor) {
       if (veredictoServidor.estado === 'revogado') return 'revogado';
       if (veredictoServidor.estado === 'expirado') return 'expirado';
@@ -615,26 +622,32 @@ function App() {
       if (veredictoServidor.estado === 'valido') return 'valido';
     }
     return estadoConviteLink(convitesLink, conviteToken || '');
-  }, [convitesLink, conviteToken, veredictoServidor]);
+  }, [convitesLink, conviteToken, veredictoServidor, conferenciaConvite]);
 
   // Quando há link na URL, pergunta ao servidor o veredicto dele.
   useEffect(() => {
     let vivo = true;
     if (!conviteToken) {
       setVeredictoServidor(null);
+      setConferenciaConvite('sem-token');
       return;
     }
+    setConferenciaConvite('verificando');
     validarConviteServidor(conviteToken)
       .then((r) => {
-        if (vivo) setVeredictoServidor(r);
+        if (!vivo) return;
+        setVeredictoServidor(r);
+        // Sem veredicto a rota não respondeu/não está configurada:
+        // isso NÃO é convite inválido, é conferência que falhou.
+        setConferenciaConvite(r ? 'pronto' : 'falha');
       })
       .catch(() => {
-        /* sem resposta: vale a validação local */
+        if (vivo) setConferenciaConvite('falha');
       });
     return () => {
       vivo = false;
     };
-  }, [conviteToken]);
+  }, [conviteToken, tentativaConvite]);
 
   // Admin validado no banco: a aba só aparece para quem o banco
   // reconheceu como administrador, ou pela entrada discreta no Perfil.
@@ -927,11 +940,13 @@ function App() {
       // (regra do Leandro, 2026-12-28). Quem já está dentro gera o
       // convite no Passaporte; quem já tem conta entra normalmente.
       let conviteValido = false;
+      let veredictoFresco: ResultadoValidacaoConvite | null = null;
       // O servidor valida SEMPRE que há token — inclusive aparelho novo
       // sem contas (antes ele era pulado e convite revogado/forjado
       // passava na validação local do primeiro cadastro).
       if (conviteToken) {
         const veredicto = await validarConviteServidor(conviteToken);
+        veredictoFresco = veredicto;
         if (veredicto) {
           if (
             veredicto.estado === 'revogado' ||
@@ -948,14 +963,17 @@ function App() {
       }
       const empresarial = perfilExiste && perfil.tipoConta === 'empresarial';
       if (!podeCriarContaAgora({ totalContas: contas.length, conviteValido, empresarial })) {
-        if (veredictoServidor?.estado === 'revogado') {
+        if (veredictoFresco?.estado === 'revogado') {
           return 'Este convite foi revogado por quem convidou. Peça um convite novo.';
         }
-        if (veredictoServidor?.estado === 'forjado') {
-          return 'Este convite não é válido. Peça um convite novo para alguém que já está no ParaLelo.';
+        if (veredictoFresco?.estado === 'expirado') {
+          return 'Este convite expirou — cada link vale 1 dia. Peça um convite novo.';
+        }
+        if (veredictoFresco?.estado === 'forjado' || veredictoFresco?.estado === 'inexistente') {
+          return 'Este convite não é válido. Peça um convite novo assinado para alguém que já está no ParaLelo.';
         }
         if (conviteToken) {
-          return 'Este convite não foi validado no servidor do ParaLelo, então não abre conta pessoal. Peça um convite novo assinado para alguém que já está dentro.';
+          return 'Não consegui conferir o seu convite no servidor agora. Ele não foi recusado — tente de novo em instantes pelo mesmo link.';
         }
         return 'Conta pessoal só abre com link de convite válido do ParaLelo. Empresa ou clínica pode criar a conta empresarial sem convite.';
       }
@@ -2860,7 +2878,29 @@ function App() {
           </div>
         </header>
         {avisoVoltaLogin}
-        {!perfilExiste && !conviteAtivo && !cadastroEmpresarial ? (
+        {!perfilExiste && conviteToken && conferenciaConvite === 'verificando' ? (
+          <div className="tela-centro">
+            <div className="tela-card">
+              <h1 className="tela-titulo">Conferindo seu convite…</h1>
+              <p className="tela-sub" role="status">Um instante: estamos confirmando o link no servidor do ParaLelo. Seu convite não foi recusado.</p>
+            </div>
+          </div>
+        ) : !perfilExiste && conviteToken && conferenciaConvite === 'falha' && !cadastroEmpresarial ? (
+          <div className="tela-centro">
+            <div className="tela-card">
+              <h1 className="tela-titulo">Não consegui conferir seu convite</h1>
+              <div className="aviso" role="alert">
+                O servidor não respondeu à conferência do link agora. <strong>Seu convite não foi recusado</strong> — tente de novo pelo mesmo link em instantes.
+              </div>
+              <button type="button" className="btn grande" onClick={() => setTentativaConvite((n) => n + 1)}>
+                Tentar conferir de novo
+              </button>
+              <button type="button" className="btn secundario grande" style={{ marginTop: 12 }} onClick={() => setCadastroEmpresarial(true)}>
+                🏥 Criar conta empresarial / clínica — sem convite
+              </button>
+            </div>
+          </div>
+        ) : !perfilExiste && !conviteAtivo && !cadastroEmpresarial ? (
           <div className="tela-centro">
             <div className="tela-card">
               <div className="tela-logo">
