@@ -15,7 +15,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
    sem erro.
 4. Não apague dados para “fazer passar”. Erro é sinal para parar e
    diagnosticar.
-5. Se rerodar a ordem 13 ou 15 depois da 18, rerode a 18 em seguida para restaurar post oficial/Admin sem perfil. Se rerodar 13, 15, 18 ou 20 depois da 21, rerode a 21 em seguida: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila.
+5. Se rerodar a ordem 13 ou 15 depois da 18, rerode a 18 em seguida para restaurar post oficial/Admin sem perfil. Se rerodar 13, 15, 18 ou 20 depois da 21, rerode a 21 e a 22 em seguida: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila.
 6. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
    não prova que foi executado no banco.
 
@@ -44,6 +44,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 | 19 | `paralelo-audiodescricao-video.sql` | Audiodescrição de vídeo no post: cues com tempo + faixa gravada, dois áudios simultâneos/dois fones | **Pendente Leandro rodar e retestar com fones (vídeo+AD, lados, misturado, volumes, F5).** |
 | 20 | `paralelo-admin-so-admin-handle.sql` | ADM só Admin: post oficial persiste (colunas/políticas/grants), @ reservável pelo Admin p/ conta comum e reivindicável sem apagar órfão/histórico, @ de pessoa real nunca tomado | Rodado por Leandro em 30/12/2026; Admin só Admin confirmado, mas post oficial foto retido→aprovar seguiu falhando e F5 total 0 — a 20 não restaura SELECT/`feed_pode_ver_post`. |
 | 21 | `paralelo-post-oficial-leitura-moderacao.sql` | Post oficial leitura/retorno/moderação: `feed_pode_ver_post` LEFT JOIN, policy SELECT, INSERT/UPDATE/DELETE, checks/grants autossuficientes | **Pendente Leandro rodar inteiro e retestar: oficial foto texto exato retido na fila→aprovar→F5 total/fila, comum vê liberado, retido só Admin.** |
+
+| 22 | `paralelo-convite-admin.sql` | Convite oficial do Admin sem limite (12h), lista no banco com estado real e link recuperável só por RPC is_admin, revogar pelo Admin | **Pendente Leandro rodar inteiro (depois da 21) e retestar: gerar convite no Admin, copiar/compartilhar, F5/outro aparelho lista, convidado cria usuário comum, revogar pendente, aceito não revoga.** |
 
 ## Regras de manutenção
 

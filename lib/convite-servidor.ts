@@ -953,3 +953,96 @@ export async function buscarAceitesDoConvidador(
   if (!hashes.length) return [];
   return (await buscarAceitesConvidador(hashes, supabase, buscar)) || [];
 }
+
+// ---------- Convite oficial do Admin (sem limite, lista no banco) ----------
+// O Admin convida quem quiser: sem limite de pendentes, validade de
+// 12h como os demais, convidado cria usuário comum (nunca Admin).
+// Para a lista sobreviver a F5 e outro aparelho — inclusive copiar o
+// link de novo — o SQL 22 guarda o token oficial numa tabela fechada
+// (convites_admin_links, sem grant para anon/authenticated) acessível
+// só por RPC que exige is_admin(). Convite de usuário comum continua
+// só com hash, sem token guardado. Sem o SQL 22, o registro cai para
+// o caminho antigo (hash) e listaBanco=false avisa a tela — nunca
+// finge que a lista do banco existe.
+export interface ConviteOficialAdmin {
+  tokenHash: string;
+  token?: string; // só volta para Admin confirmado, via RPC do SQL 22
+  codigo?: string;
+  apresentacao: string;
+  criadoEm?: number;
+  expiraEm: number;
+  estado: 'pendente' | 'aceito' | 'recusado' | 'expirado' | 'revogado';
+  convidadoNome?: string;
+  convidadoUsuario?: string;
+  estadoEm?: number;
+}
+
+export async function registrarConviteOficialServidor(
+token: string,
+  dados: { convidadorNome: string; convidadorUsuario: string; convidadorId?: string; apresentacao: string; expiraEm: number; codigo: string },
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
+): Promise<ResultadoRegistroBanco & { listaBanco: boolean }> {
+  if (!supabase) return { ok: false, codigo: 'nao-configurado', listaBanco: false };
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convite_oficial_registrar', {
+      p_hash: hashTokenConvite(token), p_token: token, p_nome: dados.convidadorNome,
+      p_usuario: dados.convidadorUsuario, p_apresentacao: dados.apresentacao,
+      p_expira: new Date(dados.expiraEm).toISOString(), p_codigo: dados.codigo,
+    }, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados === true) return { ok: true, status: rpc.status, listaBanco: true };
+    if (rpc.ok && rpc.dados === false) return { ok: false, status: rpc.status, codigo: '42501', listaBanco: false };
+  }
+  const fallback = await registrarConviteServidorDetalhado(token, dados, supabase, buscar, tokenAcesso);
+  return { ...fallback, listaBanco: false };
+}
+
+export async function listarConvitesOficiaisAdmin(
+  supabase: SupabaseRest | null,
+  tokenAcesso: string | null,
+  buscar: FetchRest = buscarPadrao,
+): Promise<{ ok: boolean; convites: ConviteOficialAdmin[]; codigo?: string; status?: number }> {
+  if (!supabase || !tokenAcesso) return { ok: false, convites: [], codigo: 'sem-sessao' };
+  const rpc = await restRpc(supabase, 'admin_convites_oficiais', {}, buscar, tokenAcesso);
+  if (!rpc.ok || !Array.isArray(rpc.dados)) {
+    return { ok: false, convites: [], codigo: rpc.codigo || (rpc.status ? `HTTP ${rpc.status}` : 'sem-resposta'), status: rpc.status };
+  }
+  const convites: ConviteOficialAdmin[] = [];
+  for (const bruto of rpc.dados as Record<string, unknown>[]) {
+    if (typeof bruto.token_hash !== 'string') continue;
+    const estadoBruto = String(bruto.estado || 'pendente');
+    const estado = (['pendente', 'aceito', 'recusado', 'expirado', 'revogado'].includes(estadoBruto)
+      ? estadoBruto : 'pendente') as ConviteOficialAdmin['estado'];
+    convites.push({
+      tokenHash: bruto.token_hash,
+      token: typeof bruto.token === 'string' && bruto.token ? bruto.token : undefined,
+      codigo: typeof bruto.codigo === 'string' && bruto.codigo ? bruto.codigo : undefined,
+      apresentacao: typeof bruto.apresentacao === 'string' ? bruto.apresentacao : '',
+      criadoEm: typeof bruto.criado_em === 'string' ? Date.parse(bruto.criado_em) || undefined : undefined,
+      expiraEm: typeof bruto.expira_em === 'string' ? Date.parse(bruto.expira_em) || 0 : 0,
+      estado,
+      convidadoNome: typeof bruto.convidado_nome === 'string' && bruto.convidado_nome ? bruto.convidado_nome : undefined,
+      convidadoUsuario: typeof bruto.convidado_usuario === 'string' && bruto.convidado_usuario ? bruto.convidado_usuario : undefined,
+      estadoEm: typeof bruto.estado_em === 'string' ? Date.parse(bruto.estado_em) || undefined : undefined,
+    });
+  }
+  return { ok: true, convites };
+}
+
+export async function revogarConviteOficialHashAdmin(
+  tokenHash: string,
+  supabase: SupabaseRest | null,
+  buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
+): Promise<ResultadoRegistroBanco> {
+  if (!supabase) return { ok: false, codigo: 'nao-configurado' };
+  if (!/^[0-9a-f]{64}$/.test(tokenHash)) return { ok: false, codigo: 'hash-invalido' };
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'admin_revogar_convite_oficial', { p_hash: tokenHash }, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados === true) return { ok: true, status: rpc.status };
+    if (rpc.ok && rpc.dados === false) return { ok: false, status: rpc.status, codigo: 'convite-nao-cancelavel' };
+  }
+  // Sem SQL 22: convite_cancelar_hash já aceita Admin (is_admin).
+  return registrarCancelamentoHash(tokenHash, 'revogado', supabase, buscar, tokenAcesso);
+}

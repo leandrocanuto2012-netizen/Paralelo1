@@ -5,7 +5,7 @@
 // Sem CONVITE_SECRET, sem sessão da conta ou sem registro no ParaLelo,
 // recusa com erro honesto — NÃO cai para link simples (cv1 não vale).
 
-import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, gerarTokenConviteAssinado, registrarConviteServidorDetalhado, supabasePublicoDeEnv, DURACAO_CONVITE_MS, type ResultadoRegistroBanco } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, avaliarLimiteConvitesBanco, gerarTokenConviteAssinado, registrarConviteOficialServidor, registrarConviteServidorDetalhado, supabasePublicoDeEnv, DURACAO_CONVITE_MS, type ResultadoRegistroBanco } from '../../../lib/convite-servidor';
 import { urlConvite } from '../../../lib/store';
 
 export async function POST(req: Request) {
@@ -15,17 +15,8 @@ export async function POST(req: Request) {
   } catch {
     return Response.json({ ok: false, erro: 'Pedido inválido.' }, { status: 400 });
   }
-  const apresentacao = (corpo.apresentacao || '').trim();
-  const convidadorNome = (corpo.convidadorNome || '').trim();
-  if (apresentacao.length < 3 || apresentacao.length > 200) {
-    return Response.json(
-      { ok: false, erro: 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).' },
-      { status: 400 },
-    );
-  }
-  if (!convidadorNome || convidadorNome.length > 120) {
-    return Response.json({ ok: false, erro: 'Não consegui identificar quem está convidando.' }, { status: 400 });
-  }
+  let apresentacao = (corpo.apresentacao || '').trim();
+  let convidadorNome = (corpo.convidadorNome || '').trim();
   const supabase = supabasePublicoDeEnv(process.env);
   const auth = await autenticarUsuarioBanco(req.headers.get('authorization'), supabase);
   if (!auth.usuario) {
@@ -87,16 +78,35 @@ export async function POST(req: Request) {
       { status: 503 },
     );
   }
+  // Convite oficial do Admin: quem convida é ParaLelo · Admin (o nome
+  // do corpo não manda), sem limite de pendentes e apresentação com
+  // padrão — um toque gera o convite para quem ele quiser.
+  const oficial = avaliacao.limite.admin;
+  if (oficial) {
+    convidadorNome = 'ParaLelo · Admin';
+    if (apresentacao.length < 3) apresentacao = 'Convite oficial do ParaLelo — rede social acessível';
+  }
+  if (apresentacao.length < 3 || apresentacao.length > 200) {
+    return Response.json(
+      { ok: false, erro: 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).' },
+      { status: 400 },
+    );
+  }
+  if (!convidadorNome || convidadorNome.length > 120) {
+    return Response.json({ ok: false, erro: 'Não consegui identificar quem está convidando.' }, { status: 400 });
+  }
   const criadoEm = Date.now();
   const expiraEm = criadoEm + DURACAO_CONVITE_MS;
-  const { token } = gerarTokenConviteAssinado(
+  const { token, id: codigo } = gerarTokenConviteAssinado(
     { convidadorNome, convidadorUsuario, criadoEm, expiraEm, apresentacao },
     segredo,
   );
   // Convite anterior expirado/revogado NÃO trava este registro: token
   // novo tem id aleatório e hash próprio, sem unicidade por pessoa.
-  const registro: ResultadoRegistroBanco = supabase
-    ? await registrarConviteServidorDetalhado(token, { convidadorNome, convidadorUsuario, convidadorId: auth.usuario.id, apresentacao, expiraEm }, supabase, undefined, auth.tokenAcesso).catch(() => ({ ok: false }))
+  const registro: ResultadoRegistroBanco & { listaBanco?: boolean } = supabase
+    ? oficial
+      ? await registrarConviteOficialServidor(token, { convidadorNome, convidadorUsuario, convidadorId: auth.usuario.id, apresentacao, expiraEm, codigo }, supabase, undefined, auth.tokenAcesso).catch(() => ({ ok: false, listaBanco: false }))
+      : await registrarConviteServidorDetalhado(token, { convidadorNome, convidadorUsuario, convidadorId: auth.usuario.id, apresentacao, expiraEm }, supabase, undefined, auth.tokenAcesso).catch(() => ({ ok: false }))
     : { ok: false, codigo: 'nao-configurado' };
   if (!registro.ok) {
     // Erro honesto nomeando a causa que o banco devolveu — sem mandar
@@ -122,5 +132,5 @@ export async function POST(req: Request) {
     pendentes: avaliacao.limite.pendentes + 1,
     restantes: avaliacao.limite.restantes === null ? null : Math.max(0, avaliacao.limite.restantes - 1),
   };
-  return Response.json({ ok: true, token, criadoEm, expiraEm, url: urlConvite(token), limite: limiteDepois });
+  return Response.json({ ok: true, token, criadoEm, expiraEm, url: urlConvite(token), limite: limiteDepois, oficial, codigo, listaBanco: oficial ? registro.listaBanco === true : undefined, aviso: oficial && registro.listaBanco !== true ? 'Convite oficial criado e registrado. Para a lista aparecer em outro aparelho, rode o SQL 22 do convite do Admin.' : undefined });
 }

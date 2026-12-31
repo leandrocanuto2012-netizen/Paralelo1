@@ -1840,7 +1840,8 @@ function App() {
   // convite continua funcionando, só sem assinatura.
   const criarConviteLinkAcao = useCallback(
     async (apresentacao: string): Promise<string | null> => {
-      const texto = apresentacao.trim();
+      // Admin gera com um toque: apresentação tem padrão oficial.
+      const texto = apresentacao.trim() || (adminAutenticado ? 'Convite oficial do ParaLelo — rede social acessível' : '');
       if (texto.length < 3) return 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).';
       if (texto.length > 200) return 'A apresentação pode ter no máximo 200 caracteres.';
       // Convite oficial do Admin nasce dentro da Área Admin, como
@@ -1874,9 +1875,11 @@ function App() {
       });
       setConvitesLink(novos);
       manterEstadoRede(CHAVES.convitesLink, novos);
-      return null;
+      // Aviso (ex.: lista em outro aparelho depende do SQL 22) volta
+      // como mensagem de sucesso prefixada, sem fingir lista do banco.
+      return 'aviso' in assinado && assinado.aviso ? `Convite oficial criado. ${assinado.aviso}` : null;
     },
-    [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir],
+    [convitesLink, perfil.nome, perfil.usuario, perfil.foto, persistir, adminAutenticado],
   );
 
   const recusarConviteRecebidoAcao = useCallback(async (): Promise<string | null> => {
@@ -1916,7 +1919,9 @@ function App() {
   const ultimaSincronizacaoConvites = useRef(0);
   const sincronizarConvitesServidor = useCallback(async () => {
     const usuario = perfil.usuario.trim();
-    if (!usuario) return;
+    // Admin não tem perfil: sincroniza mesmo sem @, senão o convite
+    // oficial nunca atualiza aceite/estado na tela do Admin.
+    if (!usuario && !adminAutenticado) return;
     const agora = Date.now();
     if (agora - ultimaSincronizacaoConvites.current < 60 * 1000) return;
     ultimaSincronizacaoConvites.current = agora;
@@ -1941,7 +1946,7 @@ function App() {
     } catch {
       /* sem rede ou sem Supabase: os carimbos locais continuam valendo */
     }
-  }, [perfil.usuario, convitesLink, carimbos, persistir]);
+  }, [perfil.usuario, convitesLink, carimbos, persistir, adminAutenticado]);
 
   // Sincroniza os aceites dos meus links quando o app abre e quando
   // abro a aba Amigos (a função já limita a 1 vez por minuto).

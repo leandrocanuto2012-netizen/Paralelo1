@@ -41,7 +41,7 @@ import {
 } from '../lib/banco';
 import type { DiagnosticoDirect } from '../lib/direct';
 import { lerUltimoDiagnosticoStorageRedeAdmin } from '../lib/guarda-storage';
-import { lerUltimoDiagnosticoConviteAdmin } from '../lib/convites-cliente';
+import { lerUltimoDiagnosticoConviteAdmin, listarConvitesOficiaisAdminCliente, revogarConviteOficialHashCliente, type ConviteOficialAdmin } from '../lib/convites-cliente';
 import {
   ROTULO_SELO_VISIBILIDADE,
   filtrarUsuariosAdmin,
@@ -179,8 +179,13 @@ export default function Admin(props: Props) {
   const [oficialAdAudio, setOficialAdAudio] = useState<string | undefined>();
   const [oficialMsg, setOficialMsg] = useState<string | null>(null);
   // Convite oficial + @ reservado para conta comum.
-  const [conviteApresentacao, setConviteApresentacao] = useState('');
+  const [conviteApresentacao, setConviteApresentacao] = useState('Convite oficial do ParaLelo — rede social acessível');
+  const [conviteParaQuem, setConviteParaQuem] = useState('');
   const [conviteMsg, setConviteMsg] = useState<string | null>(null);
+  const [convitesOficiais, setConvitesOficiais] = useState<ConviteOficialAdmin[]>([]);
+  const [convitesOficiaisErro, setConvitesOficiaisErro] = useState<string | null>(null);
+  const [filtroConvite, setFiltroConvite] = useState<'todos' | ConviteOficialAdmin['estado']>('todos');
+  const [gerandoConvite, setGerandoConvite] = useState(false);
   const [handleReserva, setHandleReserva] = useState('');
   const [emailReserva, setEmailReserva] = useState('');
   const [handleMsg, setHandleMsg] = useState<string | null>(null);
@@ -200,7 +205,14 @@ export default function Admin(props: Props) {
     }
   };
 
+  const carregarConvitesOficiais = async () => {
+    const r = await listarConvitesOficiaisAdminCliente().catch(() => ({ ok: false as const, mensagem: 'Não consegui carregar os convites oficiais do banco agora.' }));
+    if (r.ok) { setConvitesOficiais(r.convites); setConvitesOficiaisErro(null); }
+    else setConvitesOficiaisErro(r.mensagem); // mantém lista conhecida, sem zerar
+  };
+
   const carregarUsuariosRede = async () => {
+    void carregarConvitesOficiais();
     const [u, c] = await Promise.all([
       listarUsuariosAdminBanco().catch(() => ({ estado: 'erro' as const, usuarios: [], mensagem: 'Sem conexão agora.' })),
       listarConvitesAdminBanco().catch(() => ({ estado: 'erro' as const, convites: [], mensagem: 'Sem conexão agora.' })),
@@ -414,9 +426,46 @@ export default function Admin(props: Props) {
   };
   const criarConviteOficial = async () => {
     if (!props.onCriarConviteLink) { setConviteMsg('Convite oficial indisponível nesta tela.'); return; }
-    const msg = await props.onCriarConviteLink(conviteApresentacao);
-    setConviteMsg(msg || 'Convite oficial criado. Copie o link abaixo e envie para a pessoa (vale 12 horas).');
-    if (!msg) setConviteApresentacao('');
+    if (gerandoConvite) return;
+    setGerandoConvite(true);
+    try {
+      const para = conviteParaQuem.trim();
+      const apresentacao = para && !conviteApresentacao.includes(para)
+        ? `${conviteApresentacao.trim() || 'Convite oficial do ParaLelo'} — para ${para}`.slice(0, 200)
+        : conviteApresentacao;
+      const msg = await props.onCriarConviteLink(apresentacao);
+      const criou = !msg || msg.startsWith('Convite oficial criado');
+      setConviteMsg(msg || 'Convite oficial criado e gravado no banco. Copie ou compartilhe o link abaixo — vale 12 horas, sem limite de convites.');
+      if (criou) { setConviteParaQuem(''); void carregarConvitesOficiais(); }
+    } finally { setGerandoConvite(false); }
+  };
+  const copiarTextoConvite = (texto: string, rotulo: string) => {
+    void navigator.clipboard?.writeText(texto)
+      .then(() => setConviteMsg(`${rotulo} copiado.`))
+      .catch(() => setConviteMsg('Não consegui copiar; selecione o link e copie.'));
+  };
+  const compartilharConvite = (link: string) => {
+    const texto = `Você foi convidado para o ParaLelo, rede social acessível. Abra o convite (vale 12 horas): ${link}`;
+    if (navigator.share) void navigator.share({ title: 'Convite ParaLelo', text: texto, url: link }).catch(() => copiarTextoConvite(texto, 'Convite'));
+    else copiarTextoConvite(texto, 'Convite');
+  };
+  // Lista do banco manda; convite deste aparelho que ainda não voltou
+  // do banco entra sem duplicar (mesmo token), com estado local.
+  const convitesOficiaisMesclados: ConviteOficialAdmin[] = [
+    ...convitesOficiais,
+    ...(props.convitesLink || [])
+      .filter((c) => !convitesOficiais.some((o) => o.token === c.token))
+      .map((c) => ({
+        tokenHash: c.tokenHash || c.id,
+        token: c.token,
+        apresentacao: c.apresentacao,
+        criadoEm: c.criadoEm,
+        expiraEm: c.expiraEm,
+        estado: (c.usos > 0 ? 'aceito' : c.revogado ? 'revogado' : c.expiraEm <= Date.now() ? 'expirado' : 'pendente') as ConviteOficialAdmin['estado'],
+      })),
+  ].sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
+  const rotuloEstadoConvite: Record<ConviteOficialAdmin['estado'], string> = {
+    pendente: 'Pendente', aceito: 'Aceito', recusado: 'Recusado', expirado: 'Expirado', revogado: 'Revogado',
   };
 
   // ---------- painel ----------
@@ -457,6 +506,81 @@ export default function Admin(props: Props) {
       </div>
 
       <div className="card">
+        <h2>Convidar para o ParaLelo — convite oficial</h2>
+        <p className="card-sub">Você convida quem quiser, sem limite de convites pendentes. Cada convite vale 12 horas, sai como ParaLelo · Admin e a pessoa cria usuário comum (nunca Admin). A lista abaixo vem do banco: fica depois do F5 e aparece em outro aparelho.</p>
+        <div className="campo">
+          <label htmlFor="convite-para-quem">Para quem é este convite? (opcional)</label>
+          <input id="convite-para-quem" type="text" value={conviteParaQuem} onChange={(e) => setConviteParaQuem(e.target.value)} placeholder="Nome da pessoa ou grupo" />
+        </div>
+        <div className="campo">
+          <label htmlFor="convite-apresentacao">Apresentação do convite</label>
+          <input id="convite-apresentacao" type="text" value={conviteApresentacao} onChange={(e) => setConviteApresentacao(e.target.value)} placeholder="Ex.: Convite oficial do ParaLelo" />
+        </div>
+        <button type="button" className="btn" disabled={gerandoConvite} onClick={() => void criarConviteOficial()}>
+          {gerandoConvite ? 'Gerando convite…' : 'Gerar convite oficial'}
+        </button>
+        <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => void carregarConvitesOficiais()}>Atualizar lista do banco</button>
+        {conviteMsg && <p role="status" style={{ marginTop: 10 }}>{conviteMsg}</p>}
+        {convitesOficiaisErro && <p role="status" style={{ marginTop: 10 }}>{convitesOficiaisErro}</p>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }} role="group" aria-label="Filtrar convites por estado">
+          {(['todos', 'pendente', 'aceito', 'recusado', 'expirado', 'revogado'] as const).map((f) => (
+            <button key={f} type="button" className={filtroConvite === f ? 'btn pequeno' : 'btn secundario pequeno'} aria-pressed={filtroConvite === f} onClick={() => setFiltroConvite(f)}>
+              {f === 'todos' ? `Todos (${convitesOficiaisMesclados.length})` : `${rotuloEstadoConvite[f]}s (${convitesOficiaisMesclados.filter((c) => c.estado === f).length})`}
+            </button>
+          ))}
+        </div>
+        {convitesOficiaisMesclados.filter((c) => filtroConvite === 'todos' || c.estado === filtroConvite).length === 0 && (
+          <p className="card-sub" style={{ marginTop: 12 }}>Nenhum convite oficial {filtroConvite === 'todos' ? 'ainda. Gere o primeiro acima.' : 'neste estado.'}</p>
+        )}
+        {convitesOficiaisMesclados.filter((c) => filtroConvite === 'todos' || c.estado === filtroConvite).slice(0, 50).map((c) => {
+          const link = c.token ? urlConvite(c.token) : null;
+          const local = (props.convitesLink || []).find((l) => l.token === c.token);
+          return (
+            <div key={c.tokenHash} className="lista-item">
+              <div className="lista-item-corpo">
+                <div className="lista-item-titulo">{rotuloEstadoConvite[c.estado]} · {c.apresentacao || 'Convite oficial do ParaLelo'}</div>
+                <div className="lista-item-sub">
+                  {c.criadoEm ? `criado ${dataHora(c.criadoEm)} · ` : ''}expira {dataHora(c.expiraEm)}
+                  {c.codigo ? ` · código ${c.codigo.slice(0, 8)}` : ''}
+                  {c.convidadoNome ? ` · entrou: ${c.convidadoNome}${c.convidadoUsuario ? ` (${c.convidadoUsuario})` : ''}` : ''}
+                  {c.estadoEm && c.estado !== 'pendente' ? ` · ${rotuloEstadoConvite[c.estado].toLowerCase()} ${dataHora(c.estadoEm)}` : ''}
+                </div>
+                {link && c.estado === 'pendente'
+                  ? <div className="lista-item-sub" style={{ wordBreak: 'break-all' }}>{link}</div>
+                  : c.estado === 'pendente' && <div className="lista-item-sub">Link criado antes do SQL 22: não dá para recuperar aqui; gere um convite novo para copiar/compartilhar.</div>}
+              </div>
+              {link && c.estado === 'pendente' && (
+                <>
+                  <button type="button" className="btn secundario pequeno" onClick={() => copiarTextoConvite(link, 'Link')}>Copiar link</button>
+                  <button type="button" className="btn secundario pequeno" onClick={() => copiarTextoConvite(c.token || link, 'Código')}>Copiar código</button>
+                  <button type="button" className="btn secundario pequeno" onClick={() => compartilharConvite(link)}>Compartilhar</button>
+                  <a className="btn secundario pequeno" href={`https://wa.me/?text=${encodeURIComponent(`Você foi convidado para o ParaLelo, rede social acessível. Abra o convite (vale 12 horas): ${link}`)}`} target="_blank" rel="noreferrer">WhatsApp</a>
+                </>
+              )}
+              {c.estado === 'pendente' && (
+                <button type="button" className="btn perigo pequeno" onClick={() => void (async () => {
+                  const m = local && props.onRevogarConviteLink
+                    ? await props.onRevogarConviteLink(local.id)
+                    : (await revogarConviteOficialHashCliente(c.tokenHash)).mensagem || null;
+                  setConviteMsg(m || 'Convite revogado e gravado no banco.');
+                  void carregarConvitesOficiais();
+                })()}>Revogar</button>
+              )}
+            </div>
+          );
+        })}
+        <p className="card-sub" style={{ marginTop: 12 }}>Para a conta comum separada (ex.: @leandro), reserve o @ para o e-mail dela: ela cria a conta com o convite usando outro @ inicial e reivindica o @ reservado em Perfil. Perfil antigo sem login não é apagado; o @ dele vira arquivo e o histórico fica.</p>
+        <h3 style={{ margin: '18px 0 6px' }}>Reservar @ para conta comum</h3>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input type="text" value={handleReserva} onChange={(e) => setHandleReserva(e.target.value)} placeholder="@ desejado" aria-label="@ desejado" style={{ flex: 1, minWidth: 140, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+          <input type="email" value={emailReserva} onChange={(e) => setEmailReserva(e.target.value)} placeholder="E-mail da conta comum (não o do Admin)" aria-label="E-mail da conta comum" style={{ flex: 2, minWidth: 200, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+          <button type="button" className="btn pequeno" onClick={() => void adminReservarHandleBanco(handleReserva, emailReserva).then((r) => setHandleMsg(r.mensagem))}>Reservar @</button>
+          <button type="button" className="btn secundario pequeno" onClick={() => void adminLiberarHandleBanco(handleReserva).then((r) => setHandleMsg(r.mensagem))}>Liberar @ de perfil sem login</button>
+        </div>
+        {handleMsg && <p role="status" style={{ marginTop: 10 }}>{handleMsg}</p>}
+      </div>
+
+      <div className="card">
         <h2>Post oficial — ParaLelo · Admin</h2>
         <p className="card-sub">Publica como ParaLelo · Admin, sem perfil de pessoa e sem abrir o feed. Foto/vídeo exige descrição e passa pela moderação abaixo.</p>
         <div className="campo">
@@ -488,35 +612,6 @@ export default function Admin(props: Props) {
         )}
         {oficialMsg && <p role="status" style={{ marginTop: 10 }}>{oficialMsg}</p>}
         <button type="button" className="btn" style={{ marginTop: 12 }} onClick={publicarOficial}>Publicar post oficial</button>
-      </div>
-
-      <div className="card">
-        <h2>Convite oficial e @ da conta comum</h2>
-        <p className="card-sub">Convite sai como ParaLelo · Admin, sem limite de pendentes, vale 12 horas. Para a conta comum separada (ex.: @leandro), reserve o @ para o e-mail dela: ela cria a conta com o convite usando outro @ inicial e reivindica o @ reservado em Perfil. Perfil antigo sem login não é apagado; o @ dele vira arquivo e o histórico fica.</p>
-        <div className="campo">
-          <label htmlFor="convite-apresentacao">Apresentação do convite</label>
-          <input id="convite-apresentacao" type="text" value={conviteApresentacao} onChange={(e) => setConviteApresentacao(e.target.value)} placeholder="Ex.: Convite oficial do ParaLelo" />
-        </div>
-        <button type="button" className="btn" onClick={() => void criarConviteOficial()}>Criar convite oficial</button>
-        {conviteMsg && <p role="status" style={{ marginTop: 10 }}>{conviteMsg}</p>}
-        {(props.convitesLink || []).filter((c) => !c.revogado && c.expiraEm > Date.now()).slice(0, 10).map((c) => (
-          <div key={c.id} className="lista-item">
-            <div className="lista-item-corpo">
-              <div className="lista-item-titulo" style={{ wordBreak: 'break-all' }}>{urlConvite(c.token)}</div>
-              <div className="lista-item-sub">expira {dataHora(c.expiraEm)} · {c.usos} uso(s)</div>
-            </div>
-            <button type="button" className="btn secundario pequeno" onClick={() => { void navigator.clipboard?.writeText(urlConvite(c.token)).then(() => setConviteMsg('Link copiado.')).catch(() => setConviteMsg('Não consegui copiar; selecione o link e copie.')); }}>Copiar link</button>
-            {props.onRevogarConviteLink && <button type="button" className="btn perigo pequeno" onClick={() => void props.onRevogarConviteLink?.(c.id).then((m) => setConviteMsg(m || 'Convite revogado.'))}>Revogar</button>}
-          </div>
-        ))}
-        <h3 style={{ margin: '18px 0 6px' }}>Reservar @ para conta comum</h3>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input type="text" value={handleReserva} onChange={(e) => setHandleReserva(e.target.value)} placeholder="@ desejado" aria-label="@ desejado" style={{ flex: 1, minWidth: 140, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
-          <input type="email" value={emailReserva} onChange={(e) => setEmailReserva(e.target.value)} placeholder="E-mail da conta comum (não o do Admin)" aria-label="E-mail da conta comum" style={{ flex: 2, minWidth: 200, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
-          <button type="button" className="btn pequeno" onClick={() => void adminReservarHandleBanco(handleReserva, emailReserva).then((r) => setHandleMsg(r.mensagem))}>Reservar @</button>
-          <button type="button" className="btn secundario pequeno" onClick={() => void adminLiberarHandleBanco(handleReserva).then((r) => setHandleMsg(r.mensagem))}>Liberar @ de perfil sem login</button>
-        </div>
-        {handleMsg && <p role="status" style={{ marginTop: 10 }}>{handleMsg}</p>}
       </div>
 
       <div className="card">

@@ -3357,7 +3357,7 @@ test('ADM so Admin: abas, F5/link e acao social barrados; comum/Tanko normais', 
   ok(page.includes("switch (adminAutenticado ? 'admin' : aba)"), 'conteudo Admin sempre Area Admin');
   ok(page.includes('MENSAGEM_ADMIN_SO_ADMIN') && page.includes('abaDestinoSessao'), 'guarda navegacao/voz/F5');
   const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
-  ok(admin.includes('Post oficial — ParaLelo · Admin') && admin.includes('Convite oficial e @ da conta comum'), 'post/convite oficiais dentro do Admin');
+  ok(admin.includes('Post oficial — ParaLelo · Admin') && admin.includes('Convidar para o ParaLelo — convite oficial'), 'post/convite oficiais dentro do Admin');
   ok(!admin.includes('paralelo-abrir-perfil') && !admin.includes('Familiares ('), 'sem perfil social/familia no Admin');
 });
 
@@ -3532,4 +3532,72 @@ test('post oficial SQL21: SELECT antigo esconde author_id null; corrigido retido
   ok(!/leandrocanuto|tanko/i.test(sql), 'SQL21 sem nome forcado');
   const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
   ok(indice.includes('paralelo-post-oficial-leitura-moderacao.sql'), 'indice ordem 21');
+});
+
+test('convite oficial Admin: sem limite, lista banco estados, revogar, SQL22', async () => {
+  const cfg = { url: 'https://banco-teste.supabase.co', chave: 'chave-publicavel-teste' };
+  const agora = Date.now();
+  const { token, id } = conviteServidor.gerarTokenConviteAssinado(
+    { convidadorNome: 'ParaLelo · Admin', convidadorUsuario: 'admin@exemplo.com', criadoEm: agora, expiraEm: agora + 12 * 3600_000, apresentacao: 'Convite oficial' },
+    'segredo-teste',
+  );
+  const hash = conviteServidor.hashTokenConvite(token);
+  const chamadas = [];
+  const buscar = async (url, init = {}) => {
+    chamadas.push(url);
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados });
+    if (url.includes('/rpc/convite_oficial_registrar')) {
+      const corpo = JSON.parse(init.body);
+      eq(corpo.p_hash, hash, 'registra hash do token');
+      eq(corpo.p_token, token, 'token oficial vai p/ tabela fechada via RPC');
+      return json(true);
+    }
+    if (url.includes('/rpc/admin_convites_oficiais')) {
+      return json([
+        { token_hash: hash, token, codigo: id, apresentacao: 'Convite oficial', criado_em: new Date(agora).toISOString(), expira_em: new Date(agora + 12 * 3600_000).toISOString(), estado: 'pendente' },
+        { token_hash: 'a'.repeat(64), apresentacao: 'Aceito', expira_em: new Date(agora).toISOString(), estado: 'aceito', convidado_nome: 'Pessoa', convidado_usuario: '@pessoa' },
+        { token_hash: 'b'.repeat(64), apresentacao: 'Recusado', expira_em: new Date(agora).toISOString(), estado: 'recusado' },
+        { token_hash: 'c'.repeat(64), apresentacao: 'Expirado', expira_em: new Date(agora - 1000).toISOString(), estado: 'expirado' },
+        { token_hash: 'd'.repeat(64), apresentacao: 'Revogado', expira_em: new Date(agora + 1000).toISOString(), estado: 'revogado' },
+      ]);
+    }
+    if (url.includes('/rpc/admin_revogar_convite_oficial')) return json(true);
+    return json({ code: 'PGRST202' }, 404);
+  };
+  const reg = await conviteServidor.registrarConviteOficialServidor(token,
+    { convidadorNome: 'ParaLelo · Admin', convidadorUsuario: 'admin@exemplo.com', apresentacao: 'Convite oficial', expiraEm: agora + 12 * 3600_000, codigo: id },
+    cfg, buscar, 'token-admin');
+  eq(reg.ok, true, 'oficial registra no banco');
+  eq(reg.listaBanco, true, 'lista banco confirmada');
+  const lista = await conviteServidor.listarConvitesOficiaisAdmin(cfg, 'token-admin', buscar);
+  eq(lista.ok, true, 'lista oficial relê do banco');
+  eq(lista.convites.map((c) => c.estado), ['pendente', 'aceito', 'recusado', 'expirado', 'revogado'], 'todos estados reais');
+  eq(lista.convites[0].token, token, 'link recuperavel em outro aparelho');
+  eq((await conviteServidor.revogarConviteOficialHashAdmin(hash, cfg, buscar, 'token-admin')).ok, true, 'revogar pendente grava');
+  // Sem SQL 22: registro cai p/ hash e avisa listaBanco=false, sem fingir.
+  const semSql = async (url) => {
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados });
+    if (url.includes('/rpc/')) return json({ code: 'PGRST202' }, 404);
+    return json({}, 201);
+  };
+  const reg2 = await conviteServidor.registrarConviteOficialServidor(token,
+    { convidadorNome: 'ParaLelo · Admin', convidadorUsuario: 'admin@exemplo.com', apresentacao: 'Convite oficial', expiraEm: agora + 12 * 3600_000, codigo: id },
+    cfg, semSql, 'token-admin');
+  eq(reg2.ok, true, 'sem SQL22 convite ainda registra hash');
+  eq(reg2.listaBanco, false, 'sem SQL22 nao finge lista banco');
+  eq((await conviteServidor.listarConvitesOficiaisAdmin(cfg, 'token-admin', semSql)).ok, false, 'sem SQL22 lista falha honesta');
+  // Tela: convite é o primeiro card depois do cabeçalho do Admin.
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.indexOf('Convidar para o ParaLelo — convite oficial') < admin.indexOf('<h2>Post oficial'), 'convite oficial primeiro card');
+  ok(admin.includes('Gerar convite oficial') && admin.includes('sem limite de convites pendentes'), 'gerar facil sem limite');
+  ok(admin.includes('Copiar link') && admin.includes('Compartilhar') && admin.includes('WhatsApp') && admin.includes('Revogar'), 'copiar/compartilhar/revogar');
+  ok(admin.includes('Reservar @ para conta comum'), 'caminho @leandro preservado');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('adminAutenticado]') && page.includes('Admin não tem perfil: sincroniza'), 'callback/sync Admin sem perfil');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-convite-admin.sql'), 'utf8');
+  ok(sql.includes('convites_admin_links') && sql.includes('admin_convites_oficiais') && sql.includes('is_admin()'), 'SQL22 lista fechada so Admin');
+  ok(sql.includes("interval '12 hours 5 minutes'"), 'SQL22 validade 12h');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL22 sem nome forcado');
+  const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
+  ok(indice.includes('paralelo-convite-admin.sql'), 'indice ordem 22');
 });

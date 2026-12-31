@@ -4,11 +4,11 @@
 // (nada de cair para validação local de token sem assinatura).
 // Criar convite manda a sessão da conta ParaLelo (Authorization).
 
-import type { AceiteServidor, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
+import type { AceiteServidor, ConviteOficialAdmin, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite } from './convite-servidor';
 import type { ConviteLink } from './types';
 import { lerSessaoBanco } from './banco';
 
-export type { AceiteServidor, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite };
+export type { AceiteServidor, ConviteOficialAdmin, EstadoConviteServidorResumo, LimiteConvites, ResultadoValidacaoConvite };
 
 // SHA-256 hex do token, no navegador (WebCrypto). O mesmo valor que o
 // servidor calcula com node:crypto — é o que identifica o link nas
@@ -120,14 +120,14 @@ export async function criarConviteAssinado(input: {
   apresentacao: string;
   convidadorNome: string;
   convidadorUsuario: string;
-}): Promise<{ token: string; criadoEm?: number; expiraEm: number; limite?: LimiteConvites } | { erro: string; mensagem?: string; limite?: LimiteConvites }> {
-  const dados = await postJson<{ ok: boolean; token?: string; criadoEm?: number; expiraEm?: number; erro?: string; mensagem?: string; limite?: LimiteConvites }>(
+}): Promise<{ token: string; criadoEm?: number; expiraEm: number; limite?: LimiteConvites; oficial?: boolean; codigo?: string; listaBanco?: boolean; aviso?: string } | { erro: string; mensagem?: string; limite?: LimiteConvites }> {
+  const dados = await postJson<{ ok: boolean; token?: string; criadoEm?: number; expiraEm?: number; erro?: string; mensagem?: string; limite?: LimiteConvites; oficial?: boolean; codigo?: string; listaBanco?: boolean; aviso?: string }>(
     '/api/convite-criar',
     input,
   );
   if (!dados) return { erro: 'sem-resposta' };
   if (!dados.ok || !dados.token || !dados.expiraEm) return { erro: dados.erro || 'falha', mensagem: dados.mensagem, limite: dados.limite };
-  return { token: dados.token, criadoEm: dados.criadoEm, expiraEm: dados.expiraEm, limite: dados.limite };
+  return { token: dados.token, criadoEm: dados.criadoEm, expiraEm: dados.expiraEm, limite: dados.limite, oficial: dados.oficial, codigo: dados.codigo, listaBanco: dados.listaBanco, aviso: dados.aviso };
 }
 
 // Revoga/cancela no ParaLelo salvando (inclusive link
@@ -192,4 +192,28 @@ export async function buscarLimiteConvitesServidor(): Promise<LimiteConvites | n
   });
   if (!dados || !dados.ok || !dados.limite) return null;
   return dados.limite;
+}
+
+// Lista oficial do Admin vinda do banco (F5/outro aparelho). Falha
+// volta honesta com diagnóstico só Admin — a tela mantém a lista
+// deste aparelho sem zerar nada.
+export async function listarConvitesOficiaisAdminCliente(): Promise<
+  { ok: true; convites: ConviteOficialAdmin[] } | { ok: false; mensagem: string; detalheBanco?: string }
+> {
+  const dados = await postJson<{ ok: boolean; convites?: ConviteOficialAdmin[]; mensagem?: string; detalheBanco?: string }>(
+    '/api/convite-admin',
+    { acao: 'listar' },
+  );
+  if (!dados || !dados.ok || !Array.isArray(dados.convites)) {
+    registrarDiagnosticoConvite({ operacao: 'listar-convites-oficiais', motivo: dados?.detalheBanco || 'sem-resposta', em: Date.now() });
+    return { ok: false, mensagem: dados?.mensagem || 'Não consegui carregar os convites oficiais do banco agora.', detalheBanco: dados?.detalheBanco };
+  }
+  return { ok: true, convites: dados.convites };
+}
+
+export async function revogarConviteOficialHashCliente(hash: string): Promise<{ ok: boolean; mensagem?: string }> {
+  const dados = await postJson<{ ok: boolean; mensagem?: string; detalheBanco?: string }>('/api/convite-admin', { acao: 'revogar', hash });
+  if (!dados) return { ok: false, mensagem: 'Não consegui falar com o ParaLelo para gravar a revogação. Tente de novo.' };
+  if (!dados.ok) registrarDiagnosticoConvite({ operacao: 'revogar-convite-oficial', motivo: dados.detalheBanco || 'falha-gravacao', em: Date.now() });
+  return { ok: Boolean(dados.ok), mensagem: dados.mensagem };
 }
