@@ -13,7 +13,7 @@ import { useAnuncioTela } from './useAnuncio';
 import Denunciar from './Denunciar';
 import PassaporteConvite from './PassaporteConvite';
 import IconeRede from './IconeRede';
-import { adicionarAmigoBanco, buscarAmigosBanco, salvarLocalizacaoContatoBanco, type PessoaBuscaAmigo } from '../lib/banco';
+import { adicionarAmigoBanco, buscarAmigosBanco, listarAmizadesBanco, responderAmizadeBanco, salvarLocalizacaoContatoBanco, type AmizadeBanco, type PessoaBuscaAmigo } from '../lib/banco';
 import { buscarLimiteConvitesServidor, type LimiteConvites } from '../lib/convites-cliente';
 
 interface Props {
@@ -116,6 +116,12 @@ export default function Amigos({
   const [limiteConferido, setLimiteConferido] = useState(false);
   const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
   const [agora, setAgora] = useState(() => Date.now());
+  const [amizadesBanco, setAmizadesBanco] = useState<AmizadeBanco[]>([]);
+  const recarregarAmizades = async () => {
+    const r = await listarAmizadesBanco().catch(() => null);
+    if (r?.estado === 'ok') setAmizadesBanco(r.amizades);
+  };
+  useEffect(() => { void recarregarAmizades(); }, []);
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
 
@@ -304,6 +310,24 @@ export default function Amigos({
           )}
         </div>
 
+        {amizadesBanco.filter((a) => a.status === 'pendente').length > 0 && (
+          <>
+            <h3 style={{ margin: '8px 0 6px' }}>Solicitações de amizade</h3>
+            {amizadesBanco.filter((a) => a.status === 'pendente').map((a) => (
+              <div key={`${a.solicitanteId}-${a.amigoId}`} className="lista-item" style={{ flexWrap: 'wrap' }}>
+                <div className="lista-item-corpo">
+                  <div className="lista-item-titulo">{a.outroNome}{a.outroUsuario ? ` · ${a.outroUsuario}` : ''}</div>
+                  <div className="lista-item-sub">{a.euSolicitei ? 'Você enviou — aguardando aceite.' : 'Quer ser seu amigo.'}</div>
+                </div>
+                {!a.euSolicitei && <>
+                  <button type="button" className="btn pequeno" onClick={async () => { const r = await responderAmizadeBanco(a.solicitanteId, a.amigoId, 'aceita'); if (r.ok) { setAviso(r.mensagem); void recarregarAmizades(); } else setErro(r.mensagem); }}>Aceitar amizade</button>
+                  <button type="button" className="btn perigo pequeno" onClick={async () => { const r = await responderAmizadeBanco(a.solicitanteId, a.amigoId, 'recusada'); if (r.ok) { setAviso(r.mensagem); void recarregarAmizades(); } else setErro(r.mensagem); }}>Recusar</button>
+                </>}
+                {a.euSolicitei && <button type="button" className="btn secundario pequeno" onClick={async () => { const r = await responderAmizadeBanco(a.solicitanteId, a.amigoId, 'cancelada'); if (r.ok) { setAviso(r.mensagem); void recarregarAmizades(); } else setErro(r.mensagem); }}>Cancelar solicitação</button>}
+              </div>
+            ))}
+          </>
+        )}
         <h3 style={{ margin: '8px 0 6px' }}>Procurar amigo / Localizar pessoa</h3>
         <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginBottom: 12 }}>
           Só aparece quem está realmente cadastrado do ParaLelo. Digite nome ou @ — por exemplo,
@@ -331,7 +355,7 @@ export default function Amigos({
               {pessoa.foto ? <img src={pessoa.foto} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} /> : (pessoa.nome.trim()[0]?.toUpperCase() || '?')}
             </div>
             <div className="lista-item-corpo">
-              <div className="lista-item-titulo">{pessoa.nome}{pessoa.usuario ? ` · ${pessoa.usuario}` : ''}</div>
+              <button type="button" className="lista-item-titulo" style={{background:'none',border:0,padding:0,cursor:'pointer',textAlign:'left',font:'inherit',color:'inherit'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:pessoa.id}))} aria-label={`Abrir perfil público de ${pessoa.nome}`}>{pessoa.nome}{pessoa.usuario ? ` · ${pessoa.usuario}` : ''}</button>
               {pessoa.bio && <div className="lista-item-sub">{pessoa.bio}</div>}
             </div>
             <button
@@ -342,7 +366,7 @@ export default function Amigos({
                 if (!r.ok) { setErro(r.mensagem); return; }
                 const msg = onAdicionar({ nome: pessoa.nome });
                 if (msg && !/já|existe/i.test(msg)) setErro(msg);
-                else { setErro(null); setAviso(r.mensagem); }
+                else { setErro(null); setAviso(r.mensagem); void recarregarAmizades(); }
               })()}
             >
               Adicionar amigo

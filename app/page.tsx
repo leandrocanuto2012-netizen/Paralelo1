@@ -199,6 +199,9 @@ import {
   buscarPerfilBanco,
   criarTopicoBanco,
   trocarSenhaAdminBanco,
+  criarContaBanco,
+  entrarBanco,
+  recuperacaoSenhaPendente,
 } from '../lib/banco';
 import type { EmpresaBanco, PerfilBanco } from '../lib/banco';
 import {
@@ -225,6 +228,8 @@ import ConfigurarPermissoes from '../components/ConfigurarPermissoes';
 import { deveOferecerPermissoes, registroPermissoes, type ResultadoPermissoes } from '../lib/permissoes';
 import Autorizacao from '../components/Autorizacao';
 import Login from '../components/Login';
+import PerfilPublico from '../components/PerfilPublico';
+import RecuperarSenha from '../components/RecuperarSenha';
 import CriarPerfil from '../components/CriarPerfil';
 import { mensagemUsuario } from '../lib/mensagens-usuario';
 import { EVENTO_STORAGE_REDE_PROIBIDO, ErroStorageRedeProibido } from '../lib/guarda-storage';
@@ -446,6 +451,14 @@ function App() {
   })();
 
   const [tela, setTela] = useState<Tela>(telaParam || 'bemvindo');
+  const [perfilPublicoId, setPerfilPublicoId] = useState<string | null>(null);
+  const [mostrarRecuperarSenha, setMostrarRecuperarSenha] = useState(false);
+  useEffect(() => {
+    const abrir = (e: Event) => { const id = (e as CustomEvent).detail; if (typeof id === 'string' && id) setPerfilPublicoId(id); };
+    window.addEventListener('paralelo-abrir-perfil', abrir);
+    const t = window.setTimeout(() => { if (recuperacaoSenhaPendente()) setMostrarRecuperarSenha(true); }, 600);
+    return () => { window.removeEventListener('paralelo-abrir-perfil', abrir); window.clearTimeout(t); };
+  }, []);
   // Abertura do app: depois de entrar, abre direto no Metaverso.
   const [aba, setAba] = useState<Aba>(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : ABA_ABERTURA);
   const [hidratado, setHidratado] = useState(false);
@@ -972,7 +985,7 @@ function App() {
   }, [config, perfilExiste, persistir, consentimento, adminAutenticado]);
 
   const salvarPerfil = useCallback(
-    async (p: Perfil) => {
+    async (p: Perfil, senhaCadastro?: string) => {
       // Cadastro NOVO pessoal só salva com convite válido; o
       // EMPRESARIAL/clínica abre SEM convite (regra do Leandro,
       // 2026-12-28), com o cadastro completo e exigente — mas nasce
@@ -1030,7 +1043,29 @@ function App() {
       // tela de aguardando orienta a criar/entrar no ParaLelo).
       // Salvo só após escrita + leitura de volta confirmadas. Falha/
       // timeout avisa que não salvou e mantém a tentativa local.
-      const sessaoAtual = await sessaoBancoValida().catch(() => null);
+      let sessaoAtual = await sessaoBancoValida().catch(() => null);
+      // Empresa/clínica/médico/farmácia/terapias sem convite: cria a
+      // conta no banco com e-mail+senha do cadastro (ou entra se já
+      // existe) ANTES de gravar o perfil pendente. Sem conta, nada
+      // é dado como salvo na rede.
+      if (!sessaoAtual && p.tipoConta === 'empresarial' && senhaCadastro) {
+        const criada = await criarContaBanco(p.email || '', senhaCadastro).catch(() => null);
+        if (criada?.sessao) sessaoAtual = criada.sessao;
+        else if (criada && /já tem conta/i.test(criada.mensagem)) {
+          const entrada = await entrarBanco(p.email || '', senhaCadastro).catch(() => null);
+          if (entrada?.sessao) sessaoAtual = entrada.sessao;
+          else {
+            setAvisoErro('Esse e-mail já tem conta e a senha não confere. Use Esqueci minha senha no login e depois volte ao cadastro.');
+            setPerfilCadastroInicial(p); setTela('login'); return;
+          }
+        } else if (criada?.ok) {
+          setAvisoErro(criada.mensagem + ' Depois entre com e-mail e senha para concluir o cadastro empresarial.');
+          setPerfilCadastroInicial(p); setTela('login'); return;
+        } else {
+          setAvisoErro(criada?.mensagem || 'Não foi possível criar a conta agora. Confira e-mail e senha e tente de novo.');
+          setPerfilCadastroInicial(p); setTela('criar-perfil'); return;
+        }
+      }
       const resultadoPerfil = sessaoAtual
         ? await sincronizarPerfilBancoConfirmado(novo).catch(() => ({ ok: false, semConta: false, mensagem: 'Não salvou agora. Sua tentativa ficou aqui; toque em salvar de novo.' }))
         : null;
@@ -3336,7 +3371,11 @@ function App() {
   // Aviso da volta do login social/link: aparece também no login,
   // cadastro e autorização — antes só era desenhado dentro do app,
   // então quem caía no login não via motivo nenhum.
-  const avisoVoltaLogin = avisoLoginRede ? (
+  const modaisGlobais = (<>
+    {perfilPublicoId && <PerfilPublico perfilId={perfilPublicoId} onFechar={() => setPerfilPublicoId(null)} />}
+    {mostrarRecuperarSenha && <RecuperarSenha onFechar={() => setMostrarRecuperarSenha(false)} />}
+  </>);
+  const avisoVoltaLogin = (<>{modaisGlobais}{avisoLoginRede ? (
     <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
       <strong>{mensagemUsuario(avisoLoginRede)}</strong>
       {!adminAutenticado && (
@@ -3356,7 +3395,7 @@ function App() {
         Fechar
       </button>
     </div>
-  ) : null;
+  ) : null}</>);
 
   // F5/reabrir: conferindo sessão do banco. Timeout/rede mostra
   // tentar novamente aqui, sem cair no login e sem apagar a conta.
@@ -3743,6 +3782,7 @@ function App() {
         </aside>
       </div>
 
+      {modaisGlobais}
       <div className="rodape-mobile">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></div>
       <nav className="bottom-nav" aria-label="Navegação principal">
         <div className="bottom-nav-itens">

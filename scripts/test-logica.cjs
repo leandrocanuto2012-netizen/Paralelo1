@@ -52,6 +52,7 @@ const gateBanco = require('/tmp/paralelo-test/gate-banco.js');
 const guardaStorage = require('/tmp/paralelo-test/guarda-storage.js');
 const feedPublico = require('/tmp/paralelo-test/feed-publico.js');
 const seguranca = require('/tmp/paralelo-test/seguranca.js');
+const senhaLib = require('/tmp/paralelo-test/senha.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -2830,7 +2831,7 @@ test('guarda dura storage: perfil/post/Direct local sobe erro, preferência pass
     if (/indexedDB\.open|caches\.open|cache\.put/.test(texto)) proibidas.push(`${arq}: indexeddb/cache`);
     for (const linha of texto.split('\n')) {
       if (!/(localStorage|sessionStorage)\.setItem/.test(linha)) continue;
-      if (!/(CHAVE_SESSAO|CHAVE_REFRESH|CHAVE_CONVITE_PENDENTE|CHAVE_OCULTAS|CHAVE_OCULTAR|paralelo-ultima-aba|assertStoragePermitido)/.test(linha) && !arq.endsWith('lib/store.ts')) proibidas.push(`${arq}: ${linha.trim()}`);
+      if (!/(CHAVE_SESSAO|CHAVE_REFRESH|CHAVE_CONVITE_PENDENTE|CHAVE_RECUPERAR_SENHA|CHAVE_OCULTAS|CHAVE_OCULTAR|paralelo-ultima-aba|assertStoragePermitido)/.test(linha) && !arq.endsWith('lib/store.ts')) proibidas.push(`${arq}: ${linha.trim()}`);
     }
   }
   eq(proibidas, [], 'varredura storage sem banco local');
@@ -2970,6 +2971,11 @@ test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restau
   eq(voltaLogin.decidirTelaInicial({ adminAutenticado: true, autorizacaoOk: false, perfilExiste: false, sessaoDentro: false, empresaBloqueada: false }), 'app', 'Admin validado nao cai autorizacao/cadastro');
   eq(voltaLogin.decidirTelaInicial({ adminAutenticado: false, autorizacaoOk: true, perfilExiste: false, sessaoDentro: false, empresaBloqueada: false }), 'criar-perfil', 'comum sem convite/perfil segue cadastro barrado');
   eq(voltaLogin.decidirTelaInicial({ adminAutenticado: false, autorizacaoOk: true, perfilExiste: true, sessaoDentro: true, empresaBloqueada: false }), 'app', 'Tanko/comum com perfil F5 continua dentro');
+  ok(senhaLib.validarSenhaCadastro('abc12345','abc12345')===null,'senha cadastro empresa valida');
+  ok(/8 caracteres/.test(senhaLib.validarSenhaCadastro('abc123','abc123')),'senha curta recusada');
+  ok(/misturar/.test(senhaLib.validarSenhaCadastro('abcdefgh','abcdefgh')),'senha sem numero recusada');
+  ok(/iguais/.test(senhaLib.validarSenhaCadastro('abc12345','abc12346')),'confirmacao divergente recusada');
+  eq(senhaLib.forcaSenha('Abc12345!xyz'),'Senha forte','forca senha forte');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, perfilBanco: { tipoConta: 'pessoal', statusEmpresa: null } }).destino, 'app', 'comum/Tanko com perfil F5 continua dentro');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, erroTransitorio: true }).destino, 'tentar-novamente', 'erro leitura perfil nao apaga sessao');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, conviteNaoConferido: true }).destino, 'criar-perfil', 'convite nao conferido nao trava login');

@@ -32,6 +32,7 @@ export const CHAVES_TOKEN_SESSAO_PERMITIDAS = new Set<string>([
   'paralelo-banco-sessao-v1',
   'paralelo-banco-refresh-v1',
   'paralelo-convite-pendente',
+  'paralelo-recuperar-senha',
   'paralelo-oauth-estado',
   'paralelo-oauth-rede',
   'paralelo-oauth-verificador',

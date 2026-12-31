@@ -79,7 +79,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div>
-            <span className="post-autor">{autorNome}</span>
+            {post.autorId ? <button type="button" className="post-autor" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:post.autorId}))} aria-label={`Abrir perfil público de ${autorNome}`}>{autorNome}</button> : <span className="post-autor">{autorNome}</span>}
             {verificado && souDono && <span className="selo-verificado">✓ Verificado</span>}
             {autorUsuario && <span className="post-meta"> {autorUsuario}</span>}
             {post.comunidade && <span className="post-comunidade">{post.comunidade}</span>}

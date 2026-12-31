@@ -27,8 +27,11 @@ import {
   EMAIL_ADMIN_CANONICO,
   entrarComProvedorBanco,
   enviarLinkEmailBanco,
+  enviarRecuperacaoSenhaBanco,
   listarConvitesAdminBanco,
   listarUsuariosAdminBanco,
+  listarAdminTotaisBanco,
+  type AdminTotaisBanco,
   lerUltimoDiagnosticoBancoAdmin,
   lerUltimoDiagnosticoDirect,
   type ConviteAdminResumo,
@@ -149,6 +152,16 @@ export default function Admin(props: Props) {
   const [buscaUsuarioRede, setBuscaUsuarioRede] = useState('');
   const [erroUsuariosRede, setErroUsuariosRede] = useState<string | null>(null);
   const [usuarioSelecionado, setUsuarioSelecionado] = useState<string | null>(null);
+  const [detalheTotal, setDetalheTotal] = useState<'usuarios'|'posts'|'comentarios'|'acessos'|null>(null);
+  const [totaisBanco, setTotaisBanco] = useState<AdminTotaisBanco | null>(null);
+  const abrirDetalheTotal = async (tipo: 'usuarios'|'posts'|'comentarios'|'acessos') => {
+    setDetalheTotal(tipo);
+    if (tipo !== 'usuarios') {
+      const r = await listarAdminTotaisBanco().catch(() => null);
+      if (r && !r.erro) setTotaisBanco(r);
+      else if (r) setErroUsuariosRede(r.erro);
+    }
+  };
 
   const carregarUsuariosRede = async () => {
     const [u, c] = await Promise.all([
@@ -293,6 +306,9 @@ export default function Admin(props: Props) {
             <button type="button" className="btn secundario" onClick={() => setMostrarSenha((v) => !v)} aria-pressed={mostrarSenha}>
               {mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
             </button>
+            <button type="button" className="btn secundario" onClick={async()=>{const r=await enviarRecuperacaoSenhaBanco(usuario); setAvisoLink(r.mensagem); setErro(null);}}>
+              Esqueci minha senha
+            </button>
           </div>
           <div className="divisor">ou entre como administrador com a sua conta</div>
           <p className="card-sub">
@@ -429,17 +445,49 @@ export default function Admin(props: Props) {
       <div className="card">
         <h2>Total da rede</h2>
         <p className="card-sub">Os totais gerais da rede inteira, num só lugar.</p>
+        <p className="card-sub">Toque em Usuários, Posts, Comentários ou Acessos para ver quem são, direto do banco.</p>
         <div className="contadores">
-          <div className="contador"><b>{totais.usuarios}</b><span>Usuários</span></div>
-          <div className="contador"><b>{totais.posts}</b><span>Posts</span></div>
-          <div className="contador"><b>{totais.comentarios}</b><span>Comentários</span></div>
-          <div className="contador"><b>{totais.acessos}</b><span>Acessos</span></div>
+          <button type="button" className="contador" onClick={() => void abrirDetalheTotal('usuarios')} aria-label="Ver usuários da rede"><b>{usuariosRede.length || totais.usuarios}</b><span>Usuários</span></button>
+          <button type="button" className="contador" onClick={() => void abrirDetalheTotal('posts')} aria-label="Ver posts da rede"><b>{totaisBanco ? totaisBanco.posts.length : totais.posts}</b><span>Posts</span></button>
+          <button type="button" className="contador" onClick={() => void abrirDetalheTotal('comentarios')} aria-label="Ver comentários da rede"><b>{totaisBanco ? totaisBanco.comentarios.length : totais.comentarios}</b><span>Comentários</span></button>
+          <button type="button" className="contador" onClick={() => void abrirDetalheTotal('acessos')} aria-label="Ver acessos da rede"><b>{totaisBanco ? totaisBanco.acessos.length : totais.acessos}</b><span>Acessos</span></button>
           <div className="contador"><b>{totais.amigos}</b><span>Amigos</span></div>
           <div className="contador"><b>{totais.familiares}</b><span>Familiares</span></div>
           <div className="contador"><b>{totais.comunidades}</b><span>Comunidades</span></div>
           <div className="contador"><b>{totais.denuncias}</b><span>Denúncias</span></div>
         </div>
       </div>
+
+      {detalheTotal && (
+        <div className="card">
+          <h2>{detalheTotal === 'usuarios' ? 'Usuários da rede' : detalheTotal === 'posts' ? 'Posts da rede' : detalheTotal === 'comentarios' ? 'Comentários da rede' : 'Acessos da rede'}</h2>
+          <button type="button" className="btn secundario pequeno" onClick={() => setDetalheTotal(null)} style={{marginBottom:10}}>Fechar lista</button>
+          {detalheTotal === 'usuarios' && (usuariosRede.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum usuário carregado ainda.</p> : usuariosRede.map((u) => (
+            <div key={u.id} className="lista-item"><div className="lista-item-corpo">
+              <button type="button" className="lista-item-titulo" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit',textAlign:'left'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:u.id}))}>{u.nome}{u.usuario ? ` · ${u.usuario}` : ''}</button>
+              <div className="lista-item-sub">{u.tipoConta} · {u.perfilExiste ? 'perfil no banco' : 'login sem perfil'} · {u.postagensBanco} postagens{u.criadoEm ? ` · desde ${new Date(u.criadoEm).toLocaleDateString('pt-BR')}` : ''}</div>
+            </div></div>
+          )))}
+          {detalheTotal === 'posts' && (!totaisBanco ? <p>Carregando posts do banco…</p> : totaisBanco.posts.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum post no banco ainda.</p> : totaisBanco.posts.map((x) => (
+            <div key={x.id} className="lista-item"><div className="lista-item-corpo">
+              <div className="lista-item-titulo">“{x.texto || '(sem texto)'}”</div>
+              <div className="lista-item-sub">por <button type="button" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit',textDecoration:'underline'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:x.autorId}))}>{x.autor}</button> · {x.visibilidade} · {x.criadoEm ? new Date(x.criadoEm).toLocaleString('pt-BR') : ''}</div>
+            </div></div>
+          )))}
+          {detalheTotal === 'comentarios' && (!totaisBanco ? <p>Carregando comentários do banco…</p> : totaisBanco.comentarios.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum comentário no banco ainda.</p> : totaisBanco.comentarios.map((x) => (
+            <div key={x.id} className="lista-item"><div className="lista-item-corpo">
+              <div className="lista-item-titulo">“{x.texto}”</div>
+              <div className="lista-item-sub">por {x.autor}{x.postTexto ? ` · no post “${x.postTexto.slice(0,60)}”` : ''} · {x.criadoEm ? new Date(x.criadoEm).toLocaleString('pt-BR') : ''}</div>
+            </div></div>
+          )))}
+          {detalheTotal === 'acessos' && (!totaisBanco ? <p>Carregando acessos do banco…</p> : totaisBanco.acessos.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum acesso no banco ainda.</p> : totaisBanco.acessos.map((x) => (
+            <div key={x.id} className="lista-item"><div className="lista-item-corpo">
+              <div className="lista-item-titulo">{x.usuario}</div>
+              <div className="lista-item-sub">{x.acao} · {x.criadoEm ? new Date(x.criadoEm).toLocaleString('pt-BR') : ''}</div>
+            </div></div>
+          )))}
+        </div>
+      )}
 
       <div className="card">
         <h2>Comemorações — marcos de 100 usuários</h2>

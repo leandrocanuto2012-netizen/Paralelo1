@@ -8,7 +8,7 @@ import { falar, textoLogin } from '../lib/voz';
 import { useAnuncioAutomatico } from './useAnuncio';
 import TermoLGPD from './TermoLGPD';
 import IconeRede from './IconeRede';
-import { entrarComProvedorBanco, enviarLinkEmailBanco } from '../lib/banco';
+import { entrarComProvedorBanco, enviarLinkEmailBanco, enviarRecuperacaoSenhaBanco } from '../lib/banco';
 
 interface Props {
   config: Acessibilidade;
@@ -274,6 +274,12 @@ export default function Login({ config, contas, consentido, onConsentir, onLogin
           </div>
         )}
 
+        {modo === 'entrar' && (
+          <button type="button" className="btn secundario" style={{marginBottom:12}} onClick={async()=>{const r=await enviarRecuperacaoSenhaBanco(usuario.includes('@')?usuario:emailLink); setAvisoLink(r.mensagem); setErro(null);}}>
+            Esqueci minha senha
+          </button>
+        )}
+        {avisoLink && modo==='entrar' && <div className="sucesso" role="status" style={{marginBottom:12}}>{avisoLink}</div>}
         {modo === 'entrar' ? (
           <button type="button" className="btn grande" onClick={entrar} disabled={carregando}>
             {carregando ? 'Entrando…' : usuario.trim().includes('@') && !senha ? 'Receber link no meu e-mail' : 'Entrar'}

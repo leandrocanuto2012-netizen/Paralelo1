@@ -21,14 +21,14 @@ import {
   validarCadastroPessoal,
 } from '../lib/cadastro';
 import { falar, textoCriarPerfil } from '../lib/voz';
-import { buscarPerfilBanco } from '../lib/banco';
+import { buscarPerfilBanco, forcaSenha, validarSenhaCadastro } from '../lib/banco';
 import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import { useAnuncioAutomatico } from './useAnuncio';
 
 interface Props {
   config: Acessibilidade;
   perfilInicial: Perfil;
-  onSalvar: (p: Perfil) => void;
+  onSalvar: (p: Perfil, senhaCadastro?: string) => void;
   // Sem convite válido: só a conta EMPRESARIAL/clínica abre (regra do
   // Leandro, 2026-12-28). Pessoal continua só com convite, então o
   // botão pessoal fica travado com o aviso na tela.
@@ -106,6 +106,9 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const [senhaCadastro, setSenhaCadastro] = useState('');
+  const [confirmarSenhaCadastro, setConfirmarSenhaCadastro] = useState('');
+  const [mostrarSenhaCadastro, setMostrarSenhaCadastro] = useState(false);
   const [erros, setErros] = useState<ErrosCadastro>({});
   const [ouvindo, setOuvindo] = useState(false);
   const inputFoto = useRef<HTMLInputElement>(null);
@@ -151,6 +154,10 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
         profissionaisRegistros,
         modalidadeSessao,
       });
+    }
+    if (tipoConta === 'empresarial') {
+      const erroSenha = validarSenhaCadastro(senhaCadastro, confirmarSenhaCadastro);
+      if (erroSenha) novosErros = { ...novosErros, senha: erroSenha };
     }
     setErros(novosErros);
     if (!cadastroCompleto(novosErros)) {
@@ -207,7 +214,7 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
       empresa,
       foto,
       visivelNaRede,
-    });
+    }, tipoConta === 'empresarial' ? senhaCadastro : undefined);
   };
 
   const escolherFoto = (arquivo: File | undefined) => {
@@ -537,6 +544,23 @@ export default function CriarPerfil({ config, perfilInicial, onSalvar, semConvit
           </>
         )}
 
+        {tipoConta === 'empresarial' && (
+          <>
+            <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>Senha da conta</h2>
+            <p className="ajuda">É com o e-mail acima e esta senha que a empresa/clínica entra depois. A conta nasce aguardando validação do administrador.</p>
+            <div className="campo">
+              <label htmlFor="cadastro-senha">Senha *</label>
+              <input id="cadastro-senha" type={mostrarSenhaCadastro ? 'text' : 'password'} value={senhaCadastro} onChange={(e) => setSenhaCadastro(e.target.value)} autoComplete="new-password" aria-invalid={Boolean(erros.senha)} />
+              <p className="ajuda">Mínimo de 8 caracteres, misturando letras e números. {forcaSenha(senhaCadastro)}</p>
+            </div>
+            <div className="campo">
+              <label htmlFor="cadastro-confirmar-senha">Confirmar a senha *</label>
+              <input id="cadastro-confirmar-senha" type={mostrarSenhaCadastro ? 'text' : 'password'} value={confirmarSenhaCadastro} onChange={(e) => setConfirmarSenhaCadastro(e.target.value)} autoComplete="new-password" aria-invalid={Boolean(erros.senha)} />
+              {erros.senha && <p className="erro" role="alert" style={{ marginTop: 6 }}>{erros.senha}</p>}
+            </div>
+            <button type="button" className="btn secundario" onClick={() => setMostrarSenhaCadastro((v) => !v)} aria-pressed={mostrarSenhaCadastro}>{mostrarSenhaCadastro ? 'Ocultar senha' : 'Mostrar senha'}</button>
+          </>
+        )}
         <div className="campo">
           <label>{tipoConta === 'empresarial' ? 'Logo da empresa (opcional)' : 'Foto de perfil (opcional)'}</label>
           <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />

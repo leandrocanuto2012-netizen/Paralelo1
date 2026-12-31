@@ -36,7 +36,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 | 12 | `paralelo-convite-ciclo.sql` | Convite de 12h: expirado cancela, recusado libera, aceite permanece, revogar só antes | **Pendente de execução e reteste.** Também está anexado ao final de `paralelo-convites.sql`. |
 | 13 | `paralelo-feed-publico.sql` | Visibilidade e RLS do feed público/amigos/comunidade/privado | **Pendente de execução e reteste.** |
 | 14 | `paralelo-seguranca-protocolo.sql` | Rate limit post/comentário/momento/Direct, auditoria mínima e solicitação de exclusão | Rodado por Leandro em 30/12/2026; reteste negativo pendente. |
-| 15 | `paralelo-seguranca-checks.sql` | Profiles por coluna/RLS, convites por RPC sem enumeração anon, momentos/comunidades/fóruns seguros, auditoria RPC | **Pendente Leandro rodar e retestar anon/outro/invisível/bloqueado/pendente/Admin 2012.** |
+| 15 | `paralelo-seguranca-checks.sql` | Profiles por coluna/RLS, convites por RPC sem enumeração anon, momentos/comunidades/fóruns seguros, auditoria RPC | Rodado por Leandro 30/12. |
+| 16 | `paralelo-amizade-perfil-senha.sql` | Amizade pendente/aceite, meu_perfil p/ API, reload schema | **Pendente Leandro rodar e retestar amizade/perfil público.** |
 
 ## Regras de manutenção
 

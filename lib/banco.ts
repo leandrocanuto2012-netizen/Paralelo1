@@ -15,6 +15,8 @@ import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
 import { ordenarFeedPublico } from './feed-publico';
+import { validarSenhaCadastro, forcaSenha } from './senha';
+export { validarSenhaCadastro, forcaSenha } from './senha';
 
 export interface SessaoBanco {
   accessToken: string;
@@ -56,6 +58,7 @@ function nomeDeUsuario(usuario: Record<string, unknown>): string {
 }
 
 const CHAVE_SESSAO = 'paralelo-banco-sessao-v1';
+const CHAVE_RECUPERAR_SENHA = 'paralelo-recuperar-senha';
 const CHAVE_REFRESH = 'paralelo-banco-refresh-v1';
 // Access token fica só na sessão da aba/memória. Para F5 e reabrir o
 // app continuarem dentro, só o refresh token rotativo fica guardado
@@ -342,6 +345,32 @@ export async function entrarBanco(email: string, senha: string): Promise<Resulta
   } catch {
     return { ok: false, mensagem: 'Sem conexão agora. Confira a internet e tente de novo.' };
   }
+}
+
+// Esqueci minha senha: resposta SEMPRE genérica (não revela se o
+// e-mail existe). Link seguro volta com type=recovery.
+export async function enviarRecuperacaoSenhaBanco(email: string): Promise<ResultadoBanco> {
+  const generico='Se esse e-mail tiver conta no ParaLelo, enviamos um link para criar uma nova senha. Confira a caixa de entrada e o spam.';
+  const cfg=base(); const limpo=email.trim().toLowerCase();
+  if(!cfg||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(limpo)) return {ok:true,mensagem:generico};
+  try{
+    await fetchComTimeout(`${cfg.url}/auth/v1/recover`,{method:'POST',headers:cabecalhos(cfg.chave),body:JSON.stringify({email:limpo,options:{redirect_to:`${window.location.origin}${window.location.pathname}?recuperar-senha=1`}})});
+  }catch{/* genérico também em falha de rede */}
+  return {ok:true,mensagem:generico};
+}
+export function recuperacaoSenhaPendente(): boolean {
+  try{return window.sessionStorage.getItem(CHAVE_RECUPERAR_SENHA)==='1';}catch{return false;}
+}
+export async function definirNovaSenhaBanco(senha:string,confirmar:string):Promise<ResultadoBanco>{
+  const erro=validarSenhaCadastro(senha,confirmar); if(erro) return {ok:false,mensagem:erro};
+  const cfg=base(); const sessao=await sessaoBancoValida();
+  if(!cfg||!sessao) return {ok:false,mensagem:'O link de recuperação venceu. Toque em Esqueci minha senha e peça outro.'};
+  try{
+    const resp=await fetchComTimeout(`${cfg.url}/auth/v1/user`,{method:'PUT',headers:cabecalhos(cfg.chave,sessao.accessToken),body:JSON.stringify({password:senha})});
+    if(!resp.ok) return {ok:false,mensagem:await erroDe(resp)};
+    try{window.sessionStorage.removeItem(CHAVE_RECUPERAR_SENHA);}catch{}
+    return {ok:true,mensagem:'Senha nova salva. Você já pode entrar com ela. ✓',sessao};
+  }catch{return {ok:false,mensagem:'Sem conexão agora. Tente de novo.'};}
 }
 
 export async function sairBanco(): Promise<void> {
@@ -1473,6 +1502,7 @@ export function capturarSessaoBancoDaUrl(): { entrou: boolean; erro: string | nu
       limparUrlVolta();
       return { entrou: false, erro: sanitizarErroProvedor(erro) };
     }
+    if (hash.get('type')==='recovery'||busca.get('recuperar-senha')==='1') { try{window.sessionStorage.setItem(CHAVE_RECUPERAR_SENHA,'1');}catch{} }
     const token = hash.get('access_token');
     if (!token) {
       if (busca.get('code')) {
@@ -2089,9 +2119,32 @@ export async function salvarLocalizacaoContatoBanco(input: {
   return Boolean(resp?.ok);
 }
 
+// Admin/comum logado sem linha em profiles quebrava a FK de
+// amizades/posts (caso Tanko 30/12): garante perfil mínimo real
+// vinculado ao login antes de gravar relação. Visível porque a
+// pessoa está agindo na rede; pode desmarcar no cadastro/perfil.
+export async function garantirMeuPerfilBanco(): Promise<boolean> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao?.usuarioId) return false;
+  const atual = await buscarPerfilBanco(sessao).catch(() => null);
+  if (atual?.perfil) return true;
+  if (atual?.erro) return false;
+  const baseHandle = (sessao.email.split('@')[0] || 'pessoa').toLowerCase().replace(/[^a-z0-9_]/g,'').slice(0,20) || 'pessoa';
+  const perfilMinimo = {
+    nome: sessao.nomeProvedor || baseHandle,
+    usuario: `@${baseHandle}${sessao.usuarioId.replace(/-/g,'').slice(0,4)}`,
+    bio: '', cidade:'', uf:'', email:sessao.email, whatsapp:'', tipoConta:'pessoal' as const, visivelNaRede:true,
+  } as unknown as Perfil;
+  return sincronizarPerfilBanco(perfilMinimo);
+}
+
 export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para adicionar amigo. Nada foi fingido.' };
+  if (!(await garantirMeuPerfilBanco())) {
+    registrarDiagnosticoBanco({operacao:'amizade-sem-perfil',categoria:'banco',mensagemAdmin:'Solicitação não gravada: login sem perfil vinculado e criação do perfil mínimo falhou.',em:Date.now()});
+    return { ok:false, mensagem:'Complete seu cadastro para adicionar amigo. Nada foi fingido.' };
+  }
   if (!pessoaId || pessoaId === sessao.usuarioId) return { ok: false, mensagem: 'Essa pessoa não pode ser adicionada.' };
   // Amizade só ativa com aceite dos dois lados (30/12/2026): nasce
   // solicitação pendente, igual ao vínculo medicinal (estados
@@ -2102,9 +2155,12 @@ export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boole
     body: JSON.stringify({ solicitante_id: sessao.usuarioId, amigo_id: pessoaId, status: 'pendente' }),
   });
   if (!resp?.ok) {
-    const texto = resp ? await resp.text().catch(() => '') : '';
+    const texto = resp ? await registrarDiagnosticoBancoResposta('solicitar-amizade', resp) : '';
+    if (!resp) registrarDiagnosticoBanco({operacao:'solicitar-amizade',categoria:'rede',mensagemAdmin:'Sem resposta gravando solicitação de amizade.',em:Date.now()});
     if (/status|PGRST204|schema cache/i.test(texto))
       return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
+    if (/foreign key|23503/i.test(texto))
+      return { ok: false, mensagem: 'Complete seu cadastro para adicionar amigo. Nada foi fingido.' };
     if (/duplicate|unique|23505/i.test(texto))
       return { ok: false, mensagem: 'Já existe solicitação ou amizade com essa pessoa. Não duplicamos.' };
     return { ok: false, mensagem: 'Não foi gravado a solicitação de amizade. Tente de novo — nada foi fingido.' };
@@ -3267,4 +3323,70 @@ export async function criarTopicoBanco(input: {
   return volta?.length
     ? { ok: true, mensagem: 'Publicado e confirmado. ✓', id }
     : { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+}
+
+// ---------- Perfil público clicável (todos os perfis) ----------
+// Só perfil visível/aprovado (ou o próprio/Admin) e só posts
+// públicos liberados. Privado/invisível/bloqueado/retido não vaza:
+// a leitura passa pelo RLS e o filtro aqui reforça.
+export interface PerfilPublicoBanco {
+  id: string; nome: string; usuario?: string; bio?: string; foto?: string;
+  tipoConta: string; cidade?: string;
+  posts: { id: string; texto: string; foto?: string; fotoDescricao?: string; criadoEm: string }[];
+}
+export async function buscarPerfilPublicoBanco(perfilId: string): Promise<{ perfil: PerfilPublicoBanco | null; mensagem?: string }> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { perfil: null, mensagem: 'Entre na conta ParaLelo para ver perfis.' };
+  if (!perfilId) return { perfil: null, mensagem: 'Perfil não encontrado.' };
+  const linhas = await linhasBanco<Record<string, unknown>>(
+    `profiles?select=id,name,handle,bio,avatar_url,account_type,business_status,visivel_na_rede&id=eq.${encodeURIComponent(perfilId)}&limit=1`,
+  ).catch(() => null);
+  const l = linhas?.[0];
+  if (!l) return { perfil: null, mensagem: 'Esse perfil não está público.' };
+  const souEu = String(l.id) === sessao.usuarioId;
+  const empresarial = l.account_type === 'empresarial';
+  if (!souEu && (l.visivel_na_rede !== true || (empresarial && l.business_status !== 'aprovada')))
+    return { perfil: null, mensagem: 'Esse perfil não está público.' };
+  const postsLinhas = await linhasBanco<Record<string, unknown>>(
+    `posts?select=id,content,image_url,image_description,created_at,visibility,moderation_status&author_id=eq.${encodeURIComponent(perfilId)}&visibility=eq.publico&moderation_status=eq.liberado&order=created_at.desc&limit=50`,
+  ).catch(() => null);
+  return { perfil: {
+    id: String(l.id), nome: String(l.name || 'Pessoa do ParaLelo'),
+    usuario: typeof l.handle === 'string' && l.handle ? (l.handle.startsWith('@') ? l.handle : `@${l.handle}`) : undefined,
+    bio: typeof l.bio === 'string' ? l.bio : undefined,
+    foto: typeof l.avatar_url === 'string' && l.avatar_url ? l.avatar_url : undefined,
+    tipoConta: empresarial ? 'empresarial' : 'pessoal',
+    posts: (postsLinhas || []).map((x) => ({
+      id: String(x.id), texto: String(x.content || ''),
+      foto: typeof x.image_url === 'string' && x.image_url ? x.image_url : undefined,
+      fotoDescricao: typeof x.image_description === 'string' ? x.image_description : undefined,
+      criadoEm: String(x.created_at || ''),
+    })),
+  }};
+}
+
+// ---------- Admin: listas reais do Total da rede ----------
+export interface AdminTotaisBanco {
+  posts: { id: string; texto: string; autor: string; autorId: string; criadoEm: string; visibilidade: string }[];
+  comentarios: { id: string; texto: string; autor: string; autorId: string; postTexto: string; criadoEm: string }[];
+  acessos: { id: string; usuario: string; acao: string; criadoEm: string }[];
+  erro: string | null;
+}
+export async function listarAdminTotaisBanco(): Promise<AdminTotaisBanco> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { posts: [], comentarios: [], acessos: [], erro: 'Sem sessão.' };
+  const [postsL, comentariosL, acessosL] = await Promise.all([
+    linhasBanco<Record<string, unknown>>('posts?select=id,author_id,content,created_at,visibility&order=created_at.desc&limit=200').catch(() => null),
+    linhasBanco<Record<string, unknown>>('comments?select=id,post_id,author_id,content,created_at&order=created_at.desc&limit=200').catch(() => null),
+    linhasBanco<Record<string, unknown>>('acessos?select=id,usuario,acao,created_at&order=created_at.desc&limit=200').catch(() => null),
+  ]);
+  const ids = [...(postsL || []), ...(comentariosL || [])].map((x) => String(x.author_id || '')).filter(Boolean);
+  const nomes = await nomesDePerfis(ids).catch(() => new Map());
+  const postTexto = new Map((postsL || []).map((x) => [String(x.id), String(x.content || '')]));
+  return {
+    erro: postsL === null && comentariosL === null && acessosL === null ? 'Não carregou agora. Mostrando o último estado conhecido.' : null,
+    posts: (postsL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), criadoEm: String(x.created_at || ''), visibilidade: String(x.visibility || 'publico') })),
+    comentarios: (comentariosL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), postTexto: postTexto.get(String(x.post_id)) || '', criadoEm: String(x.created_at || '') })),
+    acessos: (acessosL || []).map((x) => ({ id: String(x.id), usuario: String(x.usuario || ''), acao: String(x.acao || ''), criadoEm: String(x.created_at || '') })),
+  };
 }
