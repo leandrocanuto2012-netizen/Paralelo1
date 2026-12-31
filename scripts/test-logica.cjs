@@ -3601,3 +3601,133 @@ test('convite oficial Admin: sem limite, lista banco estados, revogar, SQL22', a
   const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
   ok(indice.includes('paralelo-convite-admin.sql'), 'indice ordem 22');
 });
+
+test('post oficial SQL23: RPC is_admin cria/moderar/fila/lista mesmo com RLS direto quebrado', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  let seq = 0;
+  let rpcExiste = true;
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+  // Defeito 31/12 pós-SQL21/22: convite oficial (RPC) funciona, mas
+  // o caminho direto em posts não enxerga/grava o oficial
+  // author_id null (policy duplicada/restritiva ou leitura regredida):
+  // insert direto 403, select/PATCH vazios, F5 fila/total 0.
+  global.fetch = async (url, init = {}) => {
+    const u = decodeURIComponent(url);
+    const token = ((init.headers && init.headers.Authorization) || '').replace('Bearer ', '');
+    const ehAdmin = token === 'token-admin';
+    if (u.includes('/rpc/is_admin')) return json(ehAdmin);
+    if (u.includes('/rpc/meu_perfil')) return json([{ id: 'uid-comum', name: 'Comum', handle: 'comum', account_type: 'pessoal', visivel_na_rede: true }]);
+    if (u.includes('/rpc/admin_post_oficial_criar')) {
+      if (!rpcExiste) return json({ code: 'PGRST202', message: 'Could not find the function public.admin_post_oficial_criar in the schema cache' }, 404);
+      if (!ehAdmin) return json({ code: '42501', message: 'so o administrador publica post oficial' }, 403);
+      const corpo = JSON.parse(init.body);
+      seq += 1;
+      const linha = {
+        id: `p-sql23-${seq}`, author_id: null, autor_oficial: true,
+        content: corpo.p_content, image_url: corpo.p_image_url,
+        image_description: corpo.p_image_description, video_url: corpo.p_video_url,
+        ad_cues: corpo.p_ad_cues, ad_audio_url: corpo.p_ad_audio_url,
+        visibility: 'publico', community_name: null,
+        moderation_status: corpo.p_moderation_status,
+        created_at: new Date().toISOString(), profiles: null,
+      };
+      posts = [linha, ...posts];
+      return json({ id: linha.id, author_id: null, autor_oficial: true,
+        moderation_status: linha.moderation_status, visibility: 'publico',
+        image_url_tamanho: (linha.image_url || '').length,
+        video_url_tamanho: (linha.video_url || '').length,
+        created_at: linha.created_at });
+    }
+    if (u.includes('/rpc/admin_post_moderar')) {
+      if (!rpcExiste) return json({ code: 'PGRST202', message: 'Could not find the function public.admin_post_moderar in the schema cache' }, 404);
+      if (!ehAdmin) return json({ code: '42501', message: 'so o administrador modera posts' }, 403);
+      const corpo = JSON.parse(init.body);
+      const alvo = posts.find((x) => x.id === corpo.p_post_id);
+      if (!alvo) return json({ code: 'P0002', message: 'post nao encontrado para moderar' }, 400);
+      alvo.moderation_status = corpo.p_moderation_status;
+      return json({ id: alvo.id, author_id: alvo.author_id, autor_oficial: alvo.autor_oficial, moderation_status: alvo.moderation_status });
+    }
+    if (u.includes('/rpc/admin_posts_retidos')) {
+      if (!rpcExiste) return json({ code: 'PGRST202', message: 'Could not find the function public.admin_posts_retidos in the schema cache' }, 404);
+      if (!ehAdmin) return json({ code: '42501', message: 'so o administrador ve a fila' }, 403);
+      return json(posts.filter((x) => x.moderation_status === 'retido')
+        .map((x) => ({ ...x, autor_nome: null, autor_handle: null })));
+    }
+    if (u.includes('/rpc/admin_posts_lista')) {
+      if (!rpcExiste) return json({ code: 'PGRST202', message: 'Could not find the function public.admin_posts_lista in the schema cache' }, 404);
+      if (!ehAdmin) return json({ code: '42501', message: 'so o administrador lista posts' }, 403);
+      return json(posts.map((x) => ({ id: x.id, author_id: x.author_id, autor_oficial: x.autor_oficial,
+        content: x.content, created_at: x.created_at, visibility: x.visibility,
+        moderation_status: x.moderation_status, autor_nome: null, autor_handle: null })));
+    }
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      if (corpo.autor_oficial) return json({ code: '42501', message: 'new row violates row-level security policy for table posts' }, 403);
+      seq += 1;
+      const linha = { id: `p-comum-${seq}`, ...corpo, created_at: new Date().toISOString(), profiles: null };
+      posts = [linha, ...posts];
+      return json([{ id: linha.id }], 201);
+    }
+    if (u.includes('/rest/v1/posts') && init.method === 'PATCH') return json([]);
+    if (u.includes('/rest/v1/posts')) {
+      // Leitura direta só enxerga post comum liberado (Tanko); o
+      // oficial some — é o sintoma relatado.
+      let linhas = posts.filter((x) => x.author_id && x.moderation_status === 'liberado');
+      if (u.includes('id=eq.')) linhas = linhas.filter((x) => x.id === u.split('id=eq.')[1].split('&')[0]);
+      if (u.includes('moderation_status=eq.retido')) linhas = [];
+      if (u.includes('author_id=in.')) linhas = linhas.filter((x) => x.author_id);
+      return json(linhas);
+    }
+    if (u.includes('forum_mural') || u.includes('/rest/v1/momentos') || u.includes('/rest/v1/forum_topics')) return json([]);
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments') || u.includes('/rest/v1/acessos')) return json([]);
+    return json({}, 404);
+  };
+  const sessao = (token, uid) => global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: token, refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: uid, email: `${uid}@exemplo.com`,
+  }));
+  global.localStorage.clear(); global.sessionStorage.clear();
+  sessao('token-admin', 'uid-admin');
+  const foto = 'data:image/png;base64,' + 'A'.repeat(700000);
+  const post = { id: 'local-sql23', texto: 'texto exato do post oficial', cor: 'verde', comunidade: null,
+    foto, fotoDescricao: 'Logo LC verde do ParaLelo', visibilidade: 'publico',
+    moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() },
+    criadoEm: Date.now(), reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  const gravado = await bancoMod.publicarPostBanco(post, undefined, 'retido');
+  ok(gravado && gravado.bancoId === 'p-sql23-1', 'SQL23 oficial foto retido grava via RPC');
+  eq(gravado.autorId, 'paralelo-oficial', 'oficial sem perfil comum');
+  const fila = await bancoMod.buscarRetidosModeracaoBanco();
+  eq(fila.posts.map((x) => x.bancoId), ['p-sql23-1'], 'SQL23 fila Admin relê retido (F5 nao esvazia)');
+  eq(fila.posts[0].foto, foto, 'foto grande na fila');
+  eq(fila.posts[0].autor, 'ParaLelo · Admin', 'fila mostra oficial');
+  eq(await bancoMod.decidirModeracaoBanco('post', 'p-sql23-1', 'aprovar'), true, 'SQL23 aprovar grava e confirma');
+  eq(posts[0].moderation_status, 'liberado', 'liberado no banco');
+  const totais = await bancoMod.listarAdminTotaisBanco();
+  eq(totais.posts.map((x) => x.id), ['p-sql23-1'], 'SQL23 Posts da rede inclui oficial');
+  eq(totais.posts[0].autor, 'ParaLelo · Admin', 'Posts da rede autor oficial');
+  // Comum não usa RPC de Admin: decisão comum não aprova oficial.
+  sessao('token-comum', 'uid-comum');
+  eq(await bancoMod.decidirModeracaoBanco('post', 'p-sql23-1', 'rejeitar'), false, 'comum nao modera oficial');
+  eq(posts[0].moderation_status, 'liberado', 'oficial segue liberado');
+  // Sem SQL23: RPC ausente cai p/ direto, falha honesta e
+  // diagnóstico nomeia o SQL 23 (nada dado como gravado).
+  sessao('token-admin', 'uid-admin');
+  rpcExiste = false;
+  eq(await bancoMod.publicarPostBanco({ ...post, id: 'local-sql23-sem' }, undefined, 'retido'), null, 'sem SQL23 oficial nao finge gravacao');
+  const diag = bancoMod.lerUltimoDiagnosticoBancoAdmin();
+  ok(diag && /SQL 23|42501|row-level/i.test(`${diag.mensagemAdmin} ${diag.codigo || ''}`), 'diagnostico Admin nomeia causa/SQL23');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-post-oficial-rpc-admin.sql'), 'utf8');
+  ok(sql.includes('admin_post_oficial_criar') && sql.includes('admin_post_moderar'), 'SQL23 RPC criar/moderar');
+  ok(sql.includes('admin_posts_retidos') && sql.includes('admin_posts_lista'), 'SQL23 RPC fila/lista');
+  ok(sql.includes('drop policy %I on public.posts') && sql.includes('policies_restritivas_posts'), 'SQL23 limpa policies desconhecidas/restritivas');
+  ok(sql.includes('posts_autor_ou_oficial_check') && sql.includes('posts_moderation_status_check'), 'SQL23 checks conhecidos');
+  ok(sql.includes('is_admin()') && sql.includes('left join public.profiles'), 'SQL23 is_admin + LEFT JOIN');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL23 sem nome forcado');
+  const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
+  ok(indice.includes('paralelo-post-oficial-rpc-admin.sql'), 'indice ordem 23');
+});

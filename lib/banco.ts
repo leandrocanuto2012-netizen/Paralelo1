@@ -1082,6 +1082,63 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
   }
 }
 
+// RPC só-Admin do SQL 23 (security definer, is_admin no banco):
+// criar/moderar/listar post oficial sem depender de policy de
+// SELECT/INSERT/UPDATE da tabela — policy duplicada/restritiva ou
+// feed_pode_ver_post regredido escondia o oficial author_id null do
+// retorno, da fila e do F5 mesmo com SQL 21/22 rodados (31/12).
+// Sem o SQL 23, o chamador cai para o caminho direto antigo e o
+// diagnóstico nomeia o SQL que falta; nada é dado como gravado.
+interface ResultadoRpcAdmin {
+  ok: boolean; status: number; dados: unknown; codigo: string; texto: string; ausente: boolean;
+}
+async function rpcAdminPostOficial(
+  nome: string,
+  corpo: Record<string, unknown>,
+  sessao: SessaoBanco,
+  timeoutMs = 30000,
+): Promise<ResultadoRpcAdmin> {
+  const cfg = base();
+  if (!cfg) return { ok: false, status: 0, dados: null, codigo: '', texto: '', ausente: false };
+  try {
+    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/rpc/${nome}`, {
+      method: 'POST',
+      headers: cabecalhos(cfg.chave, sessao.accessToken),
+      body: JSON.stringify(corpo),
+    }, timeoutMs);
+    const textoBruto = await resp.text().catch(() => '');
+    let dados: unknown = null;
+    try { dados = textoBruto ? JSON.parse(textoBruto) : null; } catch { dados = null; }
+    const registro = (dados && typeof dados === 'object' && !Array.isArray(dados))
+      ? dados as Record<string, unknown> : null;
+    const codigo = String(registro?.code || '');
+    const texto = [registro?.message, registro?.details, registro?.hint]
+      .filter(Boolean).join(' · ');
+    const ausente = resp.status === 404 || codigo === 'PGRST202'
+      || /could not find the function|schema cache/i.test(texto);
+    return { ok: resp.ok, status: resp.status, dados, codigo, texto, ausente };
+  } catch (e) {
+    return {
+      ok: false, status: 0, dados: null, codigo: '',
+      texto: erroTimeoutBanco(e) ? 'timeout' : 'rede', ausente: false,
+    };
+  }
+}
+function diagnosticoRpcAdmin(operacao: string, r: ResultadoRpcAdmin): void {
+  registrarDiagnosticoBanco({
+    operacao,
+    categoria: r.ausente ? 'sql' : r.status === 401 ? 'sessao'
+      : r.status === 403 || r.codigo === '42501' ? 'permissao'
+      : r.texto === 'timeout' ? 'timeout' : r.texto === 'rede' ? 'rede' : 'banco',
+    status: r.status || undefined,
+    codigo: r.codigo || undefined,
+    mensagemAdmin: r.ausente
+      ? 'RPC do post oficial não existe no banco: rode o SQL 23 inteiro (ordem 23) no Supabase do ParaLelo e tente de novo. Nada dado como gravado.'
+      : (r.texto || `HTTP ${r.status}`),
+    em: Date.now(),
+  });
+}
+
 // Grava o post no ParaLelo como o dono logado e devolve o id gravado.
 // Visibilidade privada/só amigos/comunidade só grava se as colunas do
 // SQL do feed existirem: sem elas, recusa em vez de vazar como público.
@@ -1103,6 +1160,35 @@ export async function publicarPostBanco(
   }
   void perfil;
   const visibilidade = ehAdmin ? 'publico' : post.visibilidade || 'publico';
+  if (ehAdmin) {
+    // Caminho oficial do SQL 23: RPC is_admin grava e devolve a
+    // linha conferida (id/status/autor/tamanho da foto), sem ecoar
+    // a foto e sem depender de policy da tabela.
+    const rpc = await rpcAdminPostOficial('admin_post_oficial_criar', {
+      p_content: post.texto,
+      p_image_url: post.foto || null,
+      p_image_description: post.fotoDescricao || null,
+      p_video_url: post.video || null,
+      p_ad_cues: post.adCues && post.adCues.length ? post.adCues : null,
+      p_ad_audio_url: post.adAudio || null,
+      p_moderation_status: statusModeracao,
+    }, sessao);
+    if (rpc.ok) {
+      const linha = (rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados))
+        ? rpc.dados as Record<string, unknown> : null;
+      const bancoId = typeof linha?.id === 'string' ? linha.id : '';
+      const fotoConfere = !post.foto || Number(linha?.image_url_tamanho) === post.foto.length;
+      if (bancoId && linha?.autor_oficial === true && !linha?.author_id
+        && linha?.moderation_status === statusModeracao && fotoConfere) {
+        return { bancoId, autorId: AUTOR_OFICIAL_PARALELO };
+      }
+      registrarDiagnosticoBanco({ operacao: 'publicar-post-oficial-rpc-divergencia', categoria: 'banco', status: rpc.status, mensagemAdmin: 'RPC do post oficial respondeu sem confirmar id/autor/status/foto; nada dado como publicado.', em: Date.now() });
+      return null;
+    }
+    diagnosticoRpcAdmin('publicar-post-oficial-rpc', rpc);
+    if (!rpc.ausente) return null;
+    // Sem SQL 23: segue para o insert direto antigo abaixo.
+  }
   const corpoNovo: Record<string, unknown> = {
     author_id: ehAdmin ? null : sessao.usuarioId,
     ...(ehAdmin ? { autor_oficial: true } : {}),
@@ -1219,6 +1305,23 @@ export async function decidirModeracaoBanco(
   if (!sessao || !bancoId) return false;
   const status = decisao === 'aprovar' ? 'liberado' : 'rejeitado';
   const tabela = TABELA_MODERACAO[tipo];
+  if (tipo === 'post' && (await sessaoEhAdminBanco(sessao))) {
+    // Aprovar/rejeitar oficial e comum pela RPC is_admin do SQL 23:
+    // PATCH direto dependia de UPDATE+SELECT enxergarem a linha.
+    const rpc = await rpcAdminPostOficial('admin_post_moderar', {
+      p_post_id: bancoId, p_moderation_status: status,
+    }, sessao);
+    if (rpc.ok) {
+      const linha = (rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados))
+        ? rpc.dados as Record<string, unknown> : null;
+      if (linha?.id === bancoId && linha?.moderation_status === status) return true;
+      registrarDiagnosticoBanco({ operacao: 'moderar-post-rpc-divergencia', categoria: 'banco', status: rpc.status, mensagemAdmin: 'RPC de moderação respondeu sem confirmar id/status; decisão NÃO dada como gravada.', em: Date.now() });
+      return false;
+    }
+    diagnosticoRpcAdmin('moderar-post-rpc', rpc);
+    if (!rpc.ausente) return false;
+    // Sem SQL 23: segue para o PATCH direto antigo abaixo.
+  }
   const resp = await restBanco(`${tabela}?select=id,moderation_status&id=eq.${encodeURIComponent(bancoId)}`, {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
@@ -3653,13 +3756,19 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
   const sessao = await sessaoBancoValida();
   if (!sessao) return vazio;
   const [postsL, momentos, topicos, muralL] = await Promise.all([
-    linhasBanco<Record<string, unknown>>(
+    // Fila oficial pela RPC is_admin do SQL 23 (retido com foto,
+    // inclusive author_id null); sem a RPC, leitura direta antiga.
+    rpcAdminPostOficial('admin_posts_retidos', {}, sessao).then(async (rpc) => {
+      if (rpc.ok && Array.isArray(rpc.dados)) return rpc.dados as Record<string, unknown>[];
+      if (!rpc.ausente) diagnosticoRpcAdmin('fila-retidos-rpc', rpc);
+      return linhasBanco<Record<string, unknown>>(
       'posts?select=id,author_id,autor_oficial,content,image_url,video_url,ad_cues,ad_audio_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
     ).catch(() => null).then(async (comAd) => comAd ?? linhasBanco<Record<string, unknown>>(
       'posts?select=id,author_id,autor_oficial,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
     ).catch(() => null)).then(async (comOficial) => comOficial ?? linhasBanco<Record<string, unknown>>(
       'posts?select=id,author_id,content,image_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
-    ).catch(() => null)),
+    ).catch(() => null));
+    }),
     buscarMomentosBanco().catch(() => [] as Momento[]),
     buscarTopicosBanco().catch(() => [] as Topico[]),
     linhasBanco<Record<string, unknown>>(
@@ -3671,9 +3780,9 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
       id: `banco-${String(l.id)}`, bancoId: String(l.id),
       autorId: l.autor_oficial ? AUTOR_OFICIAL_PARALELO : String(l.author_id || ''),
       autorOficial: l.autor_oficial === true,
-      autor: l.autor_oficial ? NOME_AUTOR_OFICIAL : (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
-      autorUsuario: l.autor_oficial ? undefined : (l.profiles as { handle?: string } | null)?.handle
-        ? `@${String((l.profiles as { handle?: string }).handle).replace(/^@/, '')}` : undefined,
+      autor: l.autor_oficial ? NOME_AUTOR_OFICIAL : (l.profiles as { name?: string } | null)?.name || String(l.autor_nome || 'ParaLelo'),
+      autorUsuario: l.autor_oficial ? undefined : ((l.profiles as { handle?: string } | null)?.handle || l.autor_handle)
+        ? `@${String((l.profiles as { handle?: string } | null)?.handle || l.autor_handle).replace(/^@/, '')}` : undefined,
       texto: String(l.content || ''), cor: 'verde', comunidade: (l.community_name as string) || null,
       foto: typeof l.image_url === 'string' && l.image_url ? l.image_url : undefined,
       video: typeof l.video_url === 'string' && l.video_url ? l.video_url : undefined,
@@ -3752,7 +3861,14 @@ export async function listarAdminTotaisBanco(): Promise<AdminTotaisBanco> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { posts: [], comentarios: [], acessos: [], erro: 'Sem sessão.' };
   const [postsL, comentariosL, acessosL] = await Promise.all([
-    linhasBanco<Record<string, unknown>>('posts?select=id,author_id,content,created_at,visibility&order=created_at.desc&limit=200').catch(() => null),
+    // Posts da rede pela RPC is_admin do SQL 23: oficial author_id
+    // null entra na lista/contador; sem a RPC, leitura direta antiga.
+    rpcAdminPostOficial('admin_posts_lista', {}, sessao).then(async (rpc) => {
+      if (rpc.ok && Array.isArray(rpc.dados)) return rpc.dados as Record<string, unknown>[];
+      if (!rpc.ausente) diagnosticoRpcAdmin('posts-rede-rpc', rpc);
+      return linhasBanco<Record<string, unknown>>('posts?select=id,author_id,autor_oficial,content,created_at,visibility,moderation_status&order=created_at.desc&limit=200').catch(() => null)
+        .then(async (comOficial) => comOficial ?? linhasBanco<Record<string, unknown>>('posts?select=id,author_id,content,created_at,visibility&order=created_at.desc&limit=200').catch(() => null));
+    }),
     linhasBanco<Record<string, unknown>>('comments?select=id,post_id,author_id,content,created_at&order=created_at.desc&limit=200').catch(() => null),
     linhasBanco<Record<string, unknown>>('acessos?select=id,usuario,acao,created_at&order=created_at.desc&limit=200').catch(() => null),
   ]);
@@ -3761,7 +3877,7 @@ export async function listarAdminTotaisBanco(): Promise<AdminTotaisBanco> {
   const postTexto = new Map((postsL || []).map((x) => [String(x.id), String(x.content || '')]));
   return {
     erro: postsL === null && comentariosL === null && acessosL === null ? 'Não carregou agora. Mostrando o último estado conhecido.' : null,
-    posts: (postsL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: x.author_id ? nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo' : NOME_AUTOR_OFICIAL, autorId: x.author_id ? String(x.author_id) : AUTOR_OFICIAL_PARALELO, criadoEm: String(x.created_at || ''), visibilidade: String(x.visibility || 'publico') })),
+    posts: (postsL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: x.autor_oficial || !x.author_id ? NOME_AUTOR_OFICIAL : nomes.get(String(x.author_id))?.nome || String(x.autor_nome || 'Pessoa do ParaLelo'), autorId: x.author_id ? String(x.author_id) : AUTOR_OFICIAL_PARALELO, criadoEm: String(x.created_at || ''), visibilidade: String(x.visibility || 'publico') })),
     comentarios: (comentariosL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), postTexto: postTexto.get(String(x.post_id)) || '', criadoEm: String(x.created_at || '') })),
     acessos: (acessosL || []).map((x) => ({ id: String(x.id), usuario: String(x.usuario || ''), acao: String(x.acao || ''), criadoEm: String(x.created_at || '') })),
   };
