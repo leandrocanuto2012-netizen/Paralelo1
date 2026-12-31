@@ -2964,6 +2964,12 @@ test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restau
   const expirada = voltaLogin.decidirVoltaLogin({ ...base, sessaoExpirada: true });
   eq(expirada.destino, 'login'); ok(expirada.aviso.includes('venceu'));
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, ehAdmin: true }).destino, 'admin', 'Admin 2012 F5 volta Admin');
+  // Print 30/12 21:29: Admin confirmado sem perfil local caía em
+  // Cadastro/convite por cima do aviso de sucesso.
+  eq(voltaLogin.decidirTelaInicial({ adminAutenticado: true, autorizacaoOk: true, perfilExiste: false, sessaoDentro: true, empresaBloqueada: false }), 'app', 'Admin sem perfil local abre app/Admin, nunca cadastro');
+  eq(voltaLogin.decidirTelaInicial({ adminAutenticado: true, autorizacaoOk: false, perfilExiste: false, sessaoDentro: false, empresaBloqueada: false }), 'app', 'Admin validado nao cai autorizacao/cadastro');
+  eq(voltaLogin.decidirTelaInicial({ adminAutenticado: false, autorizacaoOk: true, perfilExiste: false, sessaoDentro: false, empresaBloqueada: false }), 'criar-perfil', 'comum sem convite/perfil segue cadastro barrado');
+  eq(voltaLogin.decidirTelaInicial({ adminAutenticado: false, autorizacaoOk: true, perfilExiste: true, sessaoDentro: true, empresaBloqueada: false }), 'app', 'Tanko/comum com perfil F5 continua dentro');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, perfilBanco: { tipoConta: 'pessoal', statusEmpresa: null } }).destino, 'app', 'comum/Tanko com perfil F5 continua dentro');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, erroTransitorio: true }).destino, 'tentar-novamente', 'erro leitura perfil nao apaga sessao');
   eq(voltaLogin.decidirVoltaLogin({ ...base, sessaoConfirmada: true, conviteNaoConferido: true }).destino, 'criar-perfil', 'convite nao conferido nao trava login');

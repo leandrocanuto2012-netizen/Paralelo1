@@ -231,6 +231,7 @@ import { EVENTO_STORAGE_REDE_PROIBIDO, ErroStorageRedeProibido } from '../lib/gu
 import { reconciliarVisivelNaRede } from '../lib/visibilidade-rede';
 import { avaliarMidiaLocal, verificarMidia, type ContextoMidia } from '../lib/filtro-midia';
 import { avaliarGateBanco, type EstadoGateBanco } from '../lib/gate-banco';
+import { decidirTelaInicial } from '../lib/volta-login';
 import ContaBanco from '../components/ContaBanco';
 import Saida from '../components/Saida';
 import Inicio from '../components/Inicio';
@@ -781,24 +782,29 @@ function App() {
     if (!hidratado || telaParam || restaurandoSessao || falhaRestauracao) return;
     const sessao = lerJson<string | null>(CHAVES.sessao, null);
     const viuBoasVindas = lerJson<string | null>(CHAVES.boasVindasVista, null);
-    if (!viuBoasVindas) {
+    if (!viuBoasVindas && !adminAutenticado) {
       setTela('bemvindo');
       return;
     }
-    let destino: Tela;
-    if (!autorizacaoValida(autorizacao)) destino = 'autorizacao';
-    else if (!perfilExiste) destino = 'criar-perfil';
-    else if (sessao === 'dentro' && empresaBloqueada) destino = 'aguardando-validacao';
-    else destino = sessao === 'dentro' ? 'app' : 'login';
+    // Admin validado no banco tem prioridade: sem perfil local
+    // neste aparelho ele NÃO cai em cadastro/convite (print 30/12
+    // 21:29 — aviso "Área Admin aberta" sobre a tela de cadastro).
+    const destino: Tela = decidirTelaInicial({
+      adminAutenticado,
+      autorizacaoOk: autorizacaoValida(autorizacao),
+      perfilExiste,
+      sessaoDentro: sessao === 'dentro',
+      empresaBloqueada,
+    });
     // Permissões do aparelho: oferecer uma vez na abertura (quem já
     // usa o app também), sem travar — negar/pular segue para o destino.
-    if (deveOferecerPermissoes(lerJson<unknown>(CHAVES.permissoesConfig, null))) {
+    if (!adminAutenticado && deveOferecerPermissoes(lerJson<unknown>(CHAVES.permissoesConfig, null))) {
       setVoltarAposPermissoes(destino);
       setTela('permissoes');
       return;
     }
     setTela(destino);
-  }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada, restaurandoSessao, falhaRestauracao]);
+  }, [hidratado, perfilExiste, telaParam, autorizacao, empresaBloqueada, restaurandoSessao, falhaRestauracao, adminAutenticado]);
 
   // Aplica as preferências de acessibilidade no documento.
   // Sem autorização para gravar, nada é persistido (só aplicado na tela).
@@ -954,13 +960,16 @@ function App() {
     await Promise.race([falarAteFim(TEXTO_TRANSICAO_METAVERSO, config), new Promise((r) => setTimeout(r, 1500))]);
     const pendente = destinoAposAutorizacao.current;
     destinoAposAutorizacao.current = null;
-    if (pendente && podeEntrar(consentimento)) {
+    if (adminAutenticado) {
+      persistir(CHAVES.sessao, 'dentro');
+      setTela('app');
+    } else if (pendente && podeEntrar(consentimento)) {
       persistir(CHAVES.sessao, 'dentro');
       setTela(pendente);
     } else {
       setTela(perfilExiste ? 'login' : 'criar-perfil');
     }
-  }, [config, perfilExiste, persistir, consentimento]);
+  }, [config, perfilExiste, persistir, consentimento, adminAutenticado]);
 
   const salvarPerfil = useCallback(
     async (p: Perfil) => {
@@ -3330,12 +3339,16 @@ function App() {
   const avisoVoltaLogin = avisoLoginRede ? (
     <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
       <strong>{mensagemUsuario(avisoLoginRede)}</strong>
-      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => { voltaLoginProcessada.current = false; setTentativaVoltaLogin((n) => n + 1); }}>
-        Tentar novamente
-      </button>
-      <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}>
-        Conta empresarial sem convite
-      </button>
+      {!adminAutenticado && (
+        <>
+          <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => { voltaLoginProcessada.current = false; setTentativaVoltaLogin((n) => n + 1); }}>
+            Tentar novamente
+          </button>
+          <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => { setCadastroEmpresarial(true); setTela('criar-perfil'); }}>
+            Conta empresarial sem convite
+          </button>
+        </>
+      )}
       <button type="button" className="btn secundario pequeno" style={{ marginLeft: 8 }} onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setAvisoLoginRede(null); setTela('login'); }}>
         Sair / trocar conta
       </button>

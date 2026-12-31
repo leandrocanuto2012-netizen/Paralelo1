@@ -79,6 +79,27 @@ export function sanitizarErroProvedor(erro: string): string {
   return `O login não foi concluído: ${limpo || 'não foi possível entrar'}. Tente de novo ou entre com e-mail e senha.`;
 }
 
+// Tela inicial depois de hidratar/restaurar. Admin validado no
+// banco (só 2012 em admins) NUNCA cai em cadastro/convite por não
+// ter perfil local neste aparelho: abre o app na Área Admin e o F5
+// mantém. Sem essa prioridade, o efeito de tela inicial rodava de
+// novo ao fim da restauração e jogava o Admin confirmado para
+// "Cadastro no ParaLelo" por cima do aviso de sucesso (print
+// 30/12 21:29).
+export function decidirTelaInicial(e: {
+  adminAutenticado: boolean;
+  autorizacaoOk: boolean;
+  perfilExiste: boolean;
+  sessaoDentro: boolean;
+  empresaBloqueada: boolean;
+}): 'app' | 'autorizacao' | 'criar-perfil' | 'aguardando-validacao' | 'login' {
+  if (e.adminAutenticado) return 'app';
+  if (!e.autorizacaoOk) return 'autorizacao';
+  if (!e.perfilExiste) return 'criar-perfil';
+  if (e.sessaoDentro && e.empresaBloqueada) return 'aguardando-validacao';
+  return e.sessaoDentro ? 'app' : 'login';
+}
+
 export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
   if (e.erroProvedor) {
     return { destino: 'login', aviso: sanitizarErroProvedor(e.erroProvedor), limparSessao: true };
