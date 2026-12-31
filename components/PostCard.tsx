@@ -36,7 +36,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
   const cor = CORES_POST.find((c) => c.id === post.cor) || CORES_POST[0];
   // Autor REAL do post — nunca o perfil logado no lugar de quem postou.
   const autorNome = post.autor || perfil.nome;
-  const autorUsuario = post.autorUsuario || (!post.autor || post.autor === perfil.nome ? perfil.usuario : '');
+  const autorUsuario = post.autorOficial ? '' : post.autorUsuario || (!post.autor || post.autor === perfil.nome ? perfil.usuario : '');
   const meuId = typeof window !== 'undefined' ? lerSessaoBanco()?.usuarioId ?? null : null;
   const souDono = post.bancoId
     ? Boolean(post.autorId && meuId && post.autorId === meuId)
@@ -79,7 +79,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div>
-            {post.autorId ? <button type="button" className="post-autor" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:post.autorId}))} aria-label={`Abrir perfil público de ${autorNome}`}>{autorNome}</button> : <span className="post-autor">{autorNome}</span>}
+            {post.autorId && !post.autorOficial ? <button type="button" className="post-autor" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:post.autorId}))} aria-label={`Abrir perfil público de ${autorNome}`}>{autorNome}</button> : <span className="post-autor">{autorNome}</span>}
             {verificado && souDono && <span className="selo-verificado">✓ Verificado</span>}
             {autorUsuario && <span className="post-meta"> {autorUsuario}</span>}
             {post.comunidade && <span className="post-comunidade">{post.comunidade}</span>}

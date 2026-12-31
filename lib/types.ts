@@ -132,6 +132,7 @@ export interface Post {
   autorTipoConta?: 'pessoal' | 'empresarial' | null;
   autorStatusEmpresa?: 'pendente' | 'aprovada' | 'rejeitada' | null;
   autorBloqueado?: boolean;
+  autorOficial?: boolean; // post oficial ParaLelo · Admin, sem perfil comum
   ehAmigo?: boolean;
   comunidadeMembro?: boolean;
   id: string;

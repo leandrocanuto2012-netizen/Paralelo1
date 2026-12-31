@@ -28,6 +28,9 @@ export function postEhDeAmigo(post: Post, opcoes: OpcoesFeedPublico = {}): boole
 
 export function postPodeAparecerNoFeedPublico(post: Post, opcoes: OpcoesFeedPublico = {}): boolean {
   if (post.moderacao?.status === 'retido' || post.moderacao?.status === 'rejeitado') return false;
+  // Post oficial do Admin: sem perfil comum, público liberado aparece
+  // para todos; nunca vira amigo/invisível/bloqueado.
+  if (post.autorOficial) return (post.visibilidade || 'publico') === 'publico';
   const meu = Boolean(opcoes.meuAutorId && post.autorId && post.autorId === opcoes.meuAutorId);
   if (meu) return true;
   if (post.autorBloqueado) return false;

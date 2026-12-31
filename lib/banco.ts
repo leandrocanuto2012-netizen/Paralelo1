@@ -18,6 +18,20 @@ import { ordenarFeedPublico } from './feed-publico';
 import { validarSenhaCadastro, forcaSenha } from './senha';
 export { validarSenhaCadastro, forcaSenha } from './senha';
 
+// Regra do Leandro (30/12): ADM não tem perfil. Login reconhecido em
+// public.admins é só administração: não cria/vincula perfil social,
+// não aparece como usuário/invisível/sem aceite, não vira amigo nem
+// Direct. Post dele é oficial do ParaLelo (autor_oficial), sem autor
+// comum. Perfil órfão antigo não é apagado pelo app.
+export const AUTOR_OFICIAL_PARALELO = 'paralelo-oficial';
+export const NOME_AUTOR_OFICIAL = 'ParaLelo · Admin';
+export const MENSAGEM_ADMIN_SEM_PERFIL =
+  'Administrador não tem perfil na rede. Use a Área Admin; publicação do Admin sai como ParaLelo · Admin.';
+async function sessaoEhAdminBanco(sessao?: SessaoBanco): Promise<boolean> {
+  const r = await verificarAdminBanco(sessao).catch(() => null);
+  return r?.ehAdmin === true;
+}
+
 export interface SessaoBanco {
   accessToken: string;
   refreshToken: string;
@@ -633,6 +647,11 @@ export async function buscarValidacaoEmpresaBanco(): Promise<ValidacaoEmpresa | 
 export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
+  if (sessao && (await sessaoEhAdminBanco(sessao))) {
+    ultimoErroPerfilUsuario = MENSAGEM_ADMIN_SEM_PERFIL;
+    registrarDiagnosticoBanco({ operacao: 'perfil-admin-barrado', categoria: 'permissao', mensagemAdmin: 'Admin tentou criar/vincular perfil social; barrado sem gravar.', em: Date.now() });
+    return false;
+  }
   if (!cfg || !sessao?.usuarioId) {
     ultimoErroPerfilUsuario = 'Entre na sua conta ParaLelo e toque em salvar de novo.';
     registrarDiagnosticoBanco({ operacao: 'criar-vincular-perfil', categoria: 'sessao', mensagemAdmin: 'Perfil não gravado: sessão sem usuário identificado.', em: Date.now() });
@@ -885,6 +904,7 @@ interface PostBanco {
   visibility?: string | null;
   community_name?: string | null;
   moderation_status?: string | null;
+  autor_oficial?: boolean | null;
   profiles?: {
     name?: string;
     handle?: string;
@@ -939,11 +959,12 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
       idsBloqueadosBanco(sessao.usuarioId).catch(() => new Set<string>()),
       comunidadesMembroBanco(sessao.usuarioId),
     ]);
-    const selectNovo = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectNovo = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,autor_oficial,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectSemOficial = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectSemVideo = 'id,author_id,content,image_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectLegado = 'id,author_id,content,image_description,created_at,profiles(name,handle)';
     const buscar = async (filtroAutor: string, max: number): Promise<PostBanco[] | null> => {
-      for (const select of [selectNovo, selectSemVideo, selectLegado]) {
+      for (const select of [selectNovo, selectSemOficial, selectSemVideo, selectLegado]) {
         const resp = await fetchComTimeout(
           `${cfg.url}/rest/v1/posts?select=${select}${filtroAutor}&order=created_at.desc&limit=${max}`,
           { headers: cabecalhos(cfg.chave, sessao.accessToken) },
@@ -975,16 +996,17 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
       return {
         id: `banco-${l.id}`,
         bancoId: l.id,
-        autorId: l.author_id,
-        autor: l.profiles?.name || 'ParaLelo',
-        autorUsuario: l.profiles?.handle ? `@${String(l.profiles.handle).replace(/^@/, '')}` : undefined,
-        autorVisivelNaRede: l.profiles?.visivel_na_rede === true ? true : l.profiles?.visivel_na_rede === false ? false : null,
+        autorId: l.autor_oficial ? AUTOR_OFICIAL_PARALELO : l.author_id,
+        autorOficial: l.autor_oficial === true,
+        autor: l.autor_oficial ? NOME_AUTOR_OFICIAL : l.profiles?.name || 'ParaLelo',
+        autorUsuario: l.autor_oficial ? undefined : l.profiles?.handle ? `@${String(l.profiles.handle).replace(/^@/, '')}` : undefined,
+        autorVisivelNaRede: l.autor_oficial ? true : l.profiles?.visivel_na_rede === true ? true : l.profiles?.visivel_na_rede === false ? false : null,
         autorTipoConta: l.profiles?.account_type === 'empresarial' ? 'empresarial' : l.profiles?.account_type === 'pessoal' ? 'pessoal' : null,
         autorStatusEmpresa: (['pendente', 'aprovada', 'rejeitada'].includes(String(l.profiles?.business_status))
           ? l.profiles?.business_status
           : null) as Post['autorStatusEmpresa'],
-        autorBloqueado: bloqueadosIds.has(l.author_id),
-        ehAmigo: amigosIds.has(l.author_id),
+        autorBloqueado: l.autor_oficial ? false : bloqueadosIds.has(l.author_id),
+        ehAmigo: l.autor_oficial ? false : amigosIds.has(l.author_id),
         comunidadeMembro: Boolean(comunidade && comunidadesMembro.has(comunidade)),
         visibilidade,
         moderacao: l.moderation_status === 'retido' || l.moderation_status === 'rejeitado'
@@ -1053,17 +1075,19 @@ export async function publicarPostBanco(
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) return null;
-  // Vínculo login->perfil regularizado sem depender do perfil local
-  // (handle duplicado/órfão/invisível não quebra o post do Admin) e
-  // sem forçar visível: garantir cria mínimo invisível se faltar.
-  if (!(await garantirMeuPerfilBanco())) {
+  // ADM não tem perfil: post dele é OFICIAL (autor_oficial, sem
+  // author_id comum). Comum: vínculo login->perfil regularizado sem
+  // depender do perfil local e sem forçar visível.
+  const ehAdmin = await sessaoEhAdminBanco(sessao);
+  if (!ehAdmin && !(await garantirMeuPerfilBanco())) {
     registrarDiagnosticoBanco({ operacao: 'publicar-post-sem-perfil', categoria: 'banco', mensagemAdmin: 'Post não gravado: login sem perfil vinculado e criação do perfil mínimo falhou.', em: Date.now() });
     return null;
   }
   void perfil;
-  const visibilidade = post.visibilidade || 'publico';
+  const visibilidade = ehAdmin ? 'publico' : post.visibilidade || 'publico';
   const corpoNovo: Record<string, unknown> = {
-    author_id: sessao.usuarioId,
+    author_id: ehAdmin ? null : sessao.usuarioId,
+    ...(ehAdmin ? { autor_oficial: true } : {}),
     content: post.texto,
     image_url: post.foto || null,
     video_url: post.video || null,
@@ -1085,7 +1109,7 @@ export async function publicarPostBanco(
       // Sem as colunas novas, só grava legado se nada se perder: post
       // retido/vídeo/privado sem coluna vazaria ou sumiria — recusa
       // honesta e a tentativa fica retida para aprovar de novo.
-      if (!colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video) {
+      if (ehAdmin || !colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video) {
         await registrarDiagnosticoBancoResposta('publicar-post', resp);
         return null;
       }
@@ -1093,9 +1117,10 @@ export async function publicarPostBanco(
       resp = await tentar(legado);
       if (!resp.ok) { await registrarDiagnosticoBancoResposta('publicar-post-legado', resp); return null; }
     }
-    const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
+    const linhas = (await resp.json().catch(() => [])) as { id?: string; autor_oficial?: boolean; author_id?: string | null }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
     if (!bancoId) return null;
+    if (ehAdmin && (linhas[0]?.autor_oficial !== true || linhas[0]?.author_id)) return null;
     // Relê conferindo foto/vídeo/status: gravado de verdade, não só 201.
     const volta = await linhasBanco<Record<string, unknown>>(
       `posts?select=id,image_url,video_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
@@ -1105,7 +1130,7 @@ export async function publicarPostBanco(
     if (post.foto && linha.image_url !== post.foto) return null;
     if (post.video && linha.video_url !== post.video) return null;
     if (linha.moderation_status && linha.moderation_status !== statusModeracao) return null;
-    return { bancoId, autorId: sessao.usuarioId };
+    return { bancoId, autorId: ehAdmin ? AUTOR_OFICIAL_PARALELO : sessao.usuarioId };
   } catch {
     return null;
   }
@@ -1776,12 +1801,15 @@ async function resolverVoltaLoginBancoSemPrazo(
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
-  const [admin, perfil] = await Promise.all([verificarAdminBanco(sessao), buscarPerfilBanco(sessao)]);
+  const [admin, perfilBruto] = await Promise.all([verificarAdminBanco(sessao), buscarPerfilBanco(sessao)]);
+  // ADM não tem perfil: mesmo que exista linha antiga/órfã ligada ao
+  // login, ela não vira perfil social na entrada/F5 nem cadastro.
+  const perfil = admin.ehAdmin ? { ...perfilBruto, perfil: null, erro: null } : perfilBruto;
   const emailLocal = (contexto.perfilLocalEmail || '').trim().toLowerCase();
   const perfilLocalCompativel = Boolean(
-    contexto.perfilLocalExiste && emailLocal && sessao.email && emailLocal === sessao.email.trim().toLowerCase(),
+    !admin.ehAdmin && contexto.perfilLocalExiste && emailLocal && sessao.email && emailLocal === sessao.email.trim().toLowerCase(),
   );
-  const erroBanco = perfil.erro || (!admin.ehAdmin && !perfil.perfil ? admin.erro : null);
+  const erroBanco = admin.ehAdmin ? null : perfil.erro || (!perfil.perfil ? admin.erro : null);
   const d = decidirVoltaLogin({
     sessaoConfirmada: true,
     email: sessao.email,
@@ -1794,7 +1822,7 @@ async function resolverVoltaLoginBancoSemPrazo(
     conviteValido: contexto.conviteValido,
     aceiteRegistrado: contexto.aceiteRegistrado,
     erroBanco,
-    erroTransitorio: Boolean(perfil.erro || admin.erro),
+    erroTransitorio: admin.ehAdmin ? false : Boolean(perfil.erro || admin.erro),
     conviteNaoConferido: contexto.conviteNaoConferido,
   });
   // Leitura do perfil recusada pelo ParaLelo não é "conta nova": sem
@@ -2250,14 +2278,15 @@ export async function salvarLocalizacaoContatoBanco(input: {
   return Boolean(resp?.ok);
 }
 
-// Admin/comum logado sem linha em profiles quebrava a FK de
-// amizades/posts (caso Tanko 30/12): garante perfil mínimo real
-// vinculado ao login antes de gravar relação. Nasce INVISÍVEL:
-// regularizar vínculo nunca força "Ficar visível na rede" — quem
-// marca é a pessoa no cadastro/perfil.
+// Comum logado sem linha em profiles quebrava a FK de amizades
+// (caso Tanko 30/12): garante perfil mínimo real vinculado ao login
+// antes de gravar relação. Nasce INVISÍVEL: regularizar vínculo
+// nunca força "Ficar visível na rede". ADM NUNCA: admin não tem
+// perfil, então aqui devolve false sem criar nada.
 export async function garantirMeuPerfilBanco(): Promise<boolean> {
   const sessao = await sessaoBancoValida();
   if (!sessao?.usuarioId) return false;
+  if (await sessaoEhAdminBanco(sessao)) return false;
   const atual = await buscarPerfilBanco(sessao).catch(() => null);
   if (atual?.perfil) return true;
   if (atual?.erro) return false;
@@ -2273,6 +2302,8 @@ export async function garantirMeuPerfilBanco(): Promise<boolean> {
 export async function adicionarAmigoBanco(pessoaId: string): Promise<{ ok: boolean; mensagem: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para adicionar amigo. Nada foi fingido.' };
+  if (await sessaoEhAdminBanco(sessao)) return { ok: false, mensagem: MENSAGEM_ADMIN_SEM_PERFIL };
+  if (pessoaId === AUTOR_OFICIAL_PARALELO) return { ok: false, mensagem: 'O ParaLelo · Admin não é um perfil de amigo.' };
   if (!(await garantirMeuPerfilBanco())) {
     registrarDiagnosticoBanco({operacao:'amizade-sem-perfil',categoria:'banco',mensagemAdmin:'Solicitação não gravada: login sem perfil vinculado e criação do perfil mínimo falhou.',em:Date.now()});
     return { ok:false, mensagem:'Complete seu cadastro para adicionar amigo. Nada foi fingido.' };
@@ -2644,6 +2675,7 @@ export async function publicarMuralBanco(input: {
   if (input.foto && !(input.fotoDescricao || '').trim()) {
     return { ok: false, mensagem: 'Foto no mural precisa de descrição, para quem não pode ver. Descreva a foto e publique de novo.' };
   }
+  if (await sessaoEhAdminBanco(sessao)) return { ok: false, mensagem: MENSAGEM_ADMIN_SEM_PERFIL };
   if (!(await garantirMeuPerfilBanco())) {
     return { ok: false, mensagem: 'Complete seu cadastro para publicar no mural. Nada foi fingido.' };
   }
@@ -3319,7 +3351,7 @@ export async function listarUsuariosAdminBanco(): Promise<{
       }
     }
   } catch { /* sem função ainda: não zera a lista */ }
-  const postsBanco = await linhasBanco<{ author_id: string }>('posts?select=author_id&limit=2000').catch(() => []);
+  const postsBanco = await linhasBanco<{ author_id: string | null }>('posts?select=author_id&limit=2000').catch(() => []);
   const postagensPorAutor: Record<string, number> = {};
   for (const post of postsBanco || []) {
     if (post.author_id) postagensPorAutor[post.author_id] = (postagensPorAutor[post.author_id] || 0) + 1;
@@ -3346,7 +3378,13 @@ export async function listarUsuariosAdminBanco(): Promise<{
       perfis,
       (aceites || []).map((a) => ({ nome: a.convidado_nome, usuario: a.convidado_usuario })),
       postagensPorAutor,
-    ).map((u) => ({ ...u, amigosBanco: amigosPorUsuario[u.id] || 0, comunidadesBanco: comunidadesPorUsuario[u.id] || 0 })),
+    )
+      // ADM não é usuário da rede: o login Admin (e eventual perfil
+      // antigo ligado a ele) não entra na lista de usuários comuns,
+      // nem como invisível/sem aceite. Órfão sem login continua
+      // listado para conferência, sem apagar.
+      .filter((u) => u.id !== sessao.usuarioId)
+      .map((u) => ({ ...u, amigosBanco: amigosPorUsuario[u.id] || 0, comunidadesBanco: comunidadesPorUsuario[u.id] || 0 })),
   };
 }
 
@@ -3469,6 +3507,7 @@ export async function criarTopicoBanco(input: {
 }): Promise<{ ok: boolean; mensagem: string; id?: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na sua conta ParaLelo para publicar. Nada foi publicado.' };
+  if (await sessaoEhAdminBanco(sessao)) return { ok: false, mensagem: MENSAGEM_ADMIN_SEM_PERFIL };
   if (!(await garantirMeuPerfilBanco())) return { ok: false, mensagem: 'Complete seu cadastro para publicar. Nada foi publicado.' };
   const status = input.statusModeracao || 'liberado';
   const resp = await restBanco('forum_topics', {
@@ -3545,7 +3584,7 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
   if (!sessao) return vazio;
   const [postsL, momentos, topicos, muralL] = await Promise.all([
     linhasBanco<Record<string, unknown>>(
-      'posts?select=id,author_id,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
+      'posts?select=id,author_id,autor_oficial,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
     ).catch(() => null),
     buscarMomentosBanco().catch(() => [] as Momento[]),
     buscarTopicosBanco().catch(() => [] as Topico[]),
@@ -3555,9 +3594,11 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
   ]);
   return {
     posts: (postsL || []).map((l): Post => ({
-      id: `banco-${String(l.id)}`, bancoId: String(l.id), autorId: String(l.author_id || ''),
-      autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
-      autorUsuario: (l.profiles as { handle?: string } | null)?.handle
+      id: `banco-${String(l.id)}`, bancoId: String(l.id),
+      autorId: l.autor_oficial ? AUTOR_OFICIAL_PARALELO : String(l.author_id || ''),
+      autorOficial: l.autor_oficial === true,
+      autor: l.autor_oficial ? NOME_AUTOR_OFICIAL : (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+      autorUsuario: l.autor_oficial ? undefined : (l.profiles as { handle?: string } | null)?.handle
         ? `@${String((l.profiles as { handle?: string }).handle).replace(/^@/, '')}` : undefined,
       texto: String(l.content || ''), cor: 'verde', comunidade: (l.community_name as string) || null,
       foto: typeof l.image_url === 'string' && l.image_url ? l.image_url : undefined,
@@ -3596,7 +3637,7 @@ export interface PerfilPublicoBanco {
 export async function buscarPerfilPublicoBanco(perfilId: string): Promise<{ perfil: PerfilPublicoBanco | null; mensagem?: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { perfil: null, mensagem: 'Entre na conta ParaLelo para ver perfis.' };
-  if (!perfilId) return { perfil: null, mensagem: 'Perfil não encontrado.' };
+  if (!perfilId || perfilId === AUTOR_OFICIAL_PARALELO) return { perfil: null, mensagem: 'Administrador não tem perfil na rede.' };
   const linhas = await linhasBanco<Record<string, unknown>>(
     `profiles?select=id,name,handle,bio,avatar_url,account_type,business_status,visivel_na_rede&id=eq.${encodeURIComponent(perfilId)}&limit=1`,
   ).catch(() => null);
@@ -3644,7 +3685,7 @@ export async function listarAdminTotaisBanco(): Promise<AdminTotaisBanco> {
   const postTexto = new Map((postsL || []).map((x) => [String(x.id), String(x.content || '')]));
   return {
     erro: postsL === null && comentariosL === null && acessosL === null ? 'Não carregou agora. Mostrando o último estado conhecido.' : null,
-    posts: (postsL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), criadoEm: String(x.created_at || ''), visibilidade: String(x.visibility || 'publico') })),
+    posts: (postsL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: x.author_id ? nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo' : NOME_AUTOR_OFICIAL, autorId: x.author_id ? String(x.author_id) : AUTOR_OFICIAL_PARALELO, criadoEm: String(x.created_at || ''), visibilidade: String(x.visibility || 'publico') })),
     comentarios: (comentariosL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), postTexto: postTexto.get(String(x.post_id)) || '', criadoEm: String(x.created_at || '') })),
     acessos: (acessosL || []).map((x) => ({ id: String(x.id), usuario: String(x.usuario || ''), acao: String(x.acao || ''), criadoEm: String(x.created_at || '') })),
   };

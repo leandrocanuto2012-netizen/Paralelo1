@@ -206,6 +206,9 @@ import {
   criarContaBanco,
   entrarBanco,
   recuperacaoSenhaPendente,
+  AUTOR_OFICIAL_PARALELO,
+  NOME_AUTOR_OFICIAL,
+  MENSAGEM_ADMIN_SEM_PERFIL,
 } from '../lib/banco';
 import type { EmpresaBanco, PerfilBanco, PublicacaoMural } from '../lib/banco';
 import {
@@ -765,7 +768,15 @@ function App() {
   // Admin confirmado: aba/botão só aparecem para quem o
   // banco reconheceu como administrador (is_admin).
   const adminVisivel = abaAdminVisivel({ autenticado: adminAutenticado });
-  const abasVisiveis = useMemo(() => ABAS.filter((a) => a.id !== 'admin' || adminVisivel), [adminVisivel]);
+  // ADM não tem perfil: sem abas de perfil social/amigos/Direct/
+  // família/receituário na sessão Admin. Área Admin separada; Início
+  // fica para post oficial ParaLelo · Admin e moderação do feed.
+  const ABAS_PERFIL_SOCIAL: Aba[] = ['perfil', 'amigos', 'direct', 'familia', 'receituario'];
+  const abasVisiveis = useMemo(
+    () => ABAS.filter((a) => (a.id !== 'admin' || adminVisivel) && !(adminAutenticado && ABAS_PERFIL_SOCIAL.includes(a.id))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [adminVisivel, adminAutenticado],
+  );
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
   // Conta empresarial abre aguardando o administrador validar a
@@ -1171,7 +1182,7 @@ function App() {
           setAdminEmail(r.admin.email);
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
-          iniciarSessao(perfil.usuario || r.admin.email);
+          iniciarSessao(r.admin.email);
           setAba('admin');
           setTela('app');
           return null;
@@ -1362,7 +1373,15 @@ function App() {
           : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('post', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
-        const novos = criarPost(posts, { ...input, autor: perfil.nome, autorId: sessaoRedesBanco?.usuarioId || undefined, moderacao });
+        const novos = criarPost(posts, {
+          ...input,
+          visibilidade: adminAutenticado ? 'publico' : input.visibilidade,
+          comunidade: adminAutenticado ? null : input.comunidade,
+          autor: adminAutenticado ? NOME_AUTOR_OFICIAL : perfil.nome,
+          autorId: adminAutenticado ? AUTOR_OFICIAL_PARALELO : sessaoRedesBanco?.usuarioId || undefined,
+          autorOficial: adminAutenticado || undefined,
+          moderacao,
+        });
         setPosts(novos);
         const post = novos[0];
         if (moderacao) {
@@ -1415,7 +1434,8 @@ function App() {
 
   const criarMomentoAcao = useCallback(
     (input: { texto?: string; foto?: string; fotoDescricao?: string }): string | null => {
-      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
+      if (adminAutenticado) return MENSAGEM_ADMIN_SEM_PERFIL;
+      if (gateBanco !== 'liberado') return gateMensagem;
       try {
         const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('momento', avaliacao.motivo); return avaliacao.mensagem; }
@@ -1458,7 +1478,8 @@ function App() {
   // Publica o vídeo gravado no ParaVivo: ele aparece em Momentos.
   const publicarParaVivoAcao = useCallback(
     (video: string, duracaoSegundos: number): string | null => {
-      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
+      if (adminAutenticado) return MENSAGEM_ADMIN_SEM_PERFIL;
+      if (gateBanco !== 'liberado') return gateMensagem;
       try {
         const moderacao = { status: 'retido' as const, motivo: 'sem-provedor-moderacao', criadoEm: Date.now() };
         const novos = publicarParaVivo(momentos, { video, duracaoSegundos, moderacao });
@@ -2804,7 +2825,7 @@ function App() {
           setAdminEmail(r.sessao.email);
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
-          iniciarSessao(perfil.usuario || r.sessao.email);
+          iniciarSessao(r.sessao.email);
           setAba(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : abaSalva && ABAS_VALIDAS.has(abaSalva) ? abaSalva : 'admin');
           setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);

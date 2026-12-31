@@ -349,7 +349,7 @@ export function validarVideo(videoDataUrl: string | undefined): string | null {
 }
 export function criarPost(
   posts: Post[],
-  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; video?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
+  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; autorOficial?: boolean; video?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
 ): Post[] {
   const erro = validarPost(input);
   if (erro) throw new Error(erro);
@@ -364,6 +364,7 @@ export function criarPost(
     comunidade: input.comunidade,
     autor: input.autor?.trim() || undefined,
     autorId: input.autorId,
+    autorOficial: input.autorOficial,
     visibilidade: input.visibilidade || 'publico',
     foto: input.foto,
     video: input.video,

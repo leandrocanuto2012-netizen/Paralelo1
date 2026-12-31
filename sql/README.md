@@ -39,6 +39,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 | 15 | `paralelo-seguranca-checks.sql` | Profiles por coluna/RLS, convites por RPC sem enumeração anon, momentos/comunidades/fóruns seguros, auditoria RPC | Rodado por Leandro 30/12. |
 | 16 | `paralelo-amizade-perfil-senha.sql` | Amizade pendente/aceite, meu_perfil p/ API, reload schema | **Pendente Leandro rodar e retestar amizade/perfil público.** |
 | 17 | `paralelo-moderacao-persistencia.sql` | Foto/vídeo retido grava no banco; aprovação Admin persiste post/momento/tópico/mural | **Pendente Leandro rodar e retestar post foto aprovado + F5.** |
+| 18 | `paralelo-admin-sem-perfil.sql` | ADM sem perfil: post oficial sem autor comum, Admin fora de busca/amigos/Direct/lista, desvincula perfil antigo só sem dependências | **Pendente Leandro rodar e retestar Admin F5/post oficial/comum convite/Tanko.** |
 
 ## Regras de manutenção
 
