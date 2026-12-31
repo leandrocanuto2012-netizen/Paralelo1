@@ -1394,7 +1394,9 @@ function App() {
           void (async () => {
             const gravado = await publicarPostBanco(post, perfil, 'retido').catch(() => null);
             if (!gravado) {
-              setAvisoErro('Não consegui guardar a foto/vídeo para verificação agora. Nada foi publicado; tente de novo.');
+              setAvisoErro(adminAutenticado
+                ? 'Não consegui guardar no servidor. Nada foi publicado; confira o Diagnóstico do banco na Área Admin.'
+                : 'Não consegui guardar a foto/vídeo para verificação agora. Nada foi publicado; tente de novo.');
               return;
             }
             setPosts((atuais) => atuais.map((x) => x.id === post.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
@@ -3154,7 +3156,7 @@ function App() {
       // Banco primeiro: só libera/remove na tela com gravação relida.
       // Falhar mantém retido na fila e avisa — nunca some no F5 como
       // se tivesse publicado, nem finge aprovação.
-      const falhou = () => setAvisoErro('Não consegui gravar a decisão agora. O item continua em verificação; tente aprovar de novo.');
+      const falhou = () => setAvisoErro('Não consegui guardar no servidor. O item continua em verificação; confira o Diagnóstico do banco na Área Admin.');
       if (tipo === 'post') {
         const post = posts.find((x) => x.id === id);
         void (async () => {

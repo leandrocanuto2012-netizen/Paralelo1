@@ -175,10 +175,22 @@ export function lerUltimoDiagnosticoBancoAdmin(): DiagnosticoBancoAdmin | null {
   } catch { /* memória basta */ }
   return ultimoDiagnosticoBancoMemoria;
 }
+// Diagnóstico é só do Admin, mas mesmo assim sanitizado: código e
+// mensagem do banco sem data URL, e-mail, token, uuid nem conteúdo.
+export function sanitizarMensagemDiagnosticoAdmin(texto: string): string {
+  return String(texto || '')
+    .replace(/data:[^\s'"]+/gi, '[midia]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]')
+    .replace(/\b(?:Bearer\s+)?eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[token]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 320);
+}
 function registrarDiagnosticoBanco(d: DiagnosticoBancoAdmin): DiagnosticoBancoAdmin {
-  ultimoDiagnosticoBancoMemoria = d;
-  void d;
-  return d;
+  const limpo = { ...d, mensagemAdmin: sanitizarMensagemDiagnosticoAdmin(d.mensagemAdmin) };
+  ultimoDiagnosticoBancoMemoria = limpo;
+  return limpo;
 }
 async function registrarDiagnosticoBancoResposta(operacao: string, resp: Response): Promise<string> {
   const dados = (await (resp.clone ? resp.clone() : resp).json().catch(() => null)) as Record<string, unknown> | null;
@@ -1104,7 +1116,9 @@ export async function publicarPostBanco(
     community_name: post.comunidade || null,
     moderation_status: statusModeracao,
   };
-  const tentar = async (corpo: Record<string, unknown>) => fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
+  // Retorno mínimo (só id): foto/vídeo em data URL não volta ecoado
+  // no INSERT; a relê abaixo confere mídia/status/autor de verdade.
+  const tentar = async (corpo: Record<string, unknown>) => fetchComTimeout(`${cfg.url}/rest/v1/posts?select=id`, {
     method: 'POST',
     headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
     body: JSON.stringify(corpo),
@@ -1143,11 +1157,9 @@ export async function publicarPostBanco(
     const linhas = (await resp.json().catch(() => [])) as { id?: string; autor_oficial?: boolean; author_id?: string | null }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
     if (!bancoId) {
-      registrarDiagnosticoBanco({ operacao: 'publicar-post-sem-id', categoria: 'banco', mensagemAdmin: 'Insert de post respondeu sem id; nada confirmado.', em: Date.now() });
-      return null;
-    }
-    if (ehAdmin && (linhas[0]?.autor_oficial !== true || linhas[0]?.author_id)) {
-      registrarDiagnosticoBanco({ operacao: 'publicar-post-oficial-autor', categoria: 'permissao', mensagemAdmin: 'Post do Admin não voltou autor_oficial sem author_id; confira SQL 18/20. Nada dado como publicado.', em: Date.now() });
+      // Insert 201 sem linha = SELECT/RLS não enxerga a linha nova
+      // (oficial author_id null fora do feed_pode_ver_post antigo).
+      registrarDiagnosticoBanco({ operacao: ehAdmin ? 'publicar-post-oficial-sem-retorno' : 'publicar-post-sem-retorno', categoria: 'permissao', status: resp.status, mensagemAdmin: 'Insert respondeu sem linha: a policy de SELECT não enxerga o post novo. Confira SQL 21 (feed_pode_ver_post com LEFT JOIN e posts_leitura_feed_publico). Nada dado como publicado.', em: Date.now() });
       return null;
     }
     // Relê conferindo foto/vídeo/status: gravado de verdade, não só 201.
@@ -1167,20 +1179,26 @@ export async function publicarPostBanco(
       if (volta && volta.length === 0) break;
     }
     if (!linha) {
-      registrarDiagnosticoBanco({ operacao: 'publicar-post-releitura', categoria: 'banco', mensagemAdmin: 'Post inserido mas relê não achou a linha (RLS/schema); não confirmado.', em: Date.now() });
+      registrarDiagnosticoBanco({ operacao: ehAdmin ? 'publicar-post-oficial-releitura' : 'publicar-post-releitura', categoria: 'permissao', mensagemAdmin: 'Post inserido mas a relê não achou a linha: SELECT/RLS não enxerga o post. Confira SQL 21 (feed_pode_ver_post com LEFT JOIN e posts_leitura_feed_publico). Não confirmado.', em: Date.now() });
       return null;
     }
-    if (ehAdmin && 'autor_oficial' in linha && linha.autor_oficial !== true) return null;
-    if (post.foto && linha.image_url !== post.foto) return null;
-    if (post.video && linha.video_url !== post.video) return null;
-    if (post.adAudio && linha.ad_audio_url !== post.adAudio) return null;
+    const divergiu = (campo: string) => {
+      registrarDiagnosticoBanco({ operacao: ehAdmin ? 'publicar-post-oficial-divergencia' : 'publicar-post-divergencia', categoria: 'banco', mensagemAdmin: `Relê do post divergiu em ${campo}; nada dado como publicado.`, em: Date.now() });
+      return null;
+    };
+    if (ehAdmin && 'autor_oficial' in linha && linha.autor_oficial !== true) return divergiu('autor_oficial');
+    if (ehAdmin && linha.author_id) return divergiu('author_id do oficial');
+    if (post.foto && linha.image_url !== post.foto) return divergiu('foto');
+    if (post.video && linha.video_url !== post.video) return divergiu('video');
+    if (post.adAudio && linha.ad_audio_url !== post.adAudio) return divergiu('audiodescricao gravada');
     if (post.adCues && post.adCues.length) {
       const voltaCues = validarCuesAudiodescricao(linha.ad_cues);
-      if (voltaCues.erro || JSON.stringify(voltaCues.cues) !== JSON.stringify(post.adCues)) return null;
+      if (voltaCues.erro || JSON.stringify(voltaCues.cues) !== JSON.stringify(post.adCues)) return divergiu('audiodescricao em texto');
     }
-    if (linha.moderation_status && linha.moderation_status !== statusModeracao) return null;
+    if (linha.moderation_status && linha.moderation_status !== statusModeracao) return divergiu('moderation_status');
     return { bancoId, autorId: ehAdmin ? AUTOR_OFICIAL_PARALELO : sessao.usuarioId };
-  } catch {
+  } catch (e) {
+    registrarDiagnosticoBanco({ operacao: ehAdmin ? 'publicar-post-oficial-rede' : 'publicar-post-rede', categoria: erroTimeoutBanco(e) ? 'timeout' : 'rede', mensagemAdmin: erroTimeoutBanco(e) ? 'Timeout gravando post; nada confirmado.' : 'Falha de rede gravando post; nada confirmado.', em: Date.now() });
     return null;
   }
 }
@@ -1201,7 +1219,7 @@ export async function decidirModeracaoBanco(
   if (!sessao || !bancoId) return false;
   const status = decisao === 'aprovar' ? 'liberado' : 'rejeitado';
   const tabela = TABELA_MODERACAO[tipo];
-  const resp = await restBanco(`${tabela}?id=eq.${encodeURIComponent(bancoId)}`, {
+  const resp = await restBanco(`${tabela}?select=id,moderation_status&id=eq.${encodeURIComponent(bancoId)}`, {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ moderation_status: status }),
@@ -1212,7 +1230,7 @@ export async function decidirModeracaoBanco(
   }
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
   if (!Array.isArray(linhas) || !linhas.length) {
-    registrarDiagnosticoBanco({ operacao: `moderar-${tipo}-sem-linha`, categoria: 'permissao', mensagemAdmin: 'PATCH de moderação respondeu sem linha: RLS filtrou ou id não existe. Decisão NÃO gravada.', em: Date.now() });
+    registrarDiagnosticoBanco({ operacao: `moderar-${tipo}-sem-linha`, categoria: 'permissao', status: resp.status, mensagemAdmin: 'PATCH de moderação respondeu sem linha: UPDATE/SELECT RLS filtrou ou id não existe. Para post oficial, confira SQL 21. Decisão NÃO gravada.', em: Date.now() });
     return false;
   }
   const volta = await linhasBanco<Record<string, unknown>>(

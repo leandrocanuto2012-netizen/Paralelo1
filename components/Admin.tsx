@@ -217,7 +217,10 @@ export default function Admin(props: Props) {
   };
 
   useEffect(() => {
-    if (autenticado) void carregarUsuariosRede();
+    if (autenticado) {
+      setDiagnosticoBanco(lerUltimoDiagnosticoBancoAdmin());
+      void carregarUsuariosRede();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autenticado]);
 
@@ -517,20 +520,20 @@ export default function Admin(props: Props) {
       </div>
 
       <div className="card">
-        <h2>Diagnóstico de login, perfil e Direct (só Admin)</h2>
-        <p className="card-sub">Última falha registrada neste aparelho: sessão, perfil, permissão, SQL, timeout, rede ou banco. Usuário comum só vê aviso simples.</p>
+        <h2>Diagnóstico do banco (só Admin)</h2>
+        <p className="card-sub">Última falha registrada neste aparelho: post oficial/moderação, sessão, perfil, permissão, SQL, timeout, rede ou banco. Código e mensagem sanitizados; usuário comum só vê aviso simples.</p>
         <button type="button" className="btn secundario pequeno" style={{ marginBottom: 12 }} onClick={() => { setDiagnosticoDirect(lerUltimoDiagnosticoDirect()); setDiagnosticoBanco(lerUltimoDiagnosticoBancoAdmin()); setDiagnosticoStorage(lerUltimoDiagnosticoStorageRedeAdmin()); setDiagnosticoConvite(lerUltimoDiagnosticoConviteAdmin()); }}>
-          Atualizar diagnóstico do Direct
+          Atualizar diagnóstico
         </button>
         {diagnosticoBanco ? (
           <p className="card-sub">
-            Login/perfil: {diagnosticoBanco.operacao} · {diagnosticoBanco.categoria}
+            Banco: {diagnosticoBanco.operacao} · {diagnosticoBanco.categoria}
             {diagnosticoBanco.status ? ` · HTTP ${diagnosticoBanco.status}` : ''}
             {diagnosticoBanco.codigo ? ` · código ${diagnosticoBanco.codigo}` : ''}
             {' · '}{new Date(diagnosticoBanco.em).toLocaleString('pt-BR')}
             <br />{diagnosticoBanco.mensagemAdmin}
           </p>
-        ) : <p className="card-sub">Nenhum erro de login/perfil registrado neste aparelho.</p>}
+        ) : <p className="card-sub">Nenhum erro de banco registrado neste aparelho.</p>}
         {diagnosticoStorage ? (
           <p className="card-sub">Storage proibido: {diagnosticoStorage.destino} · {diagnosticoStorage.chave} · {new Date(diagnosticoStorage.em).toLocaleString('pt-BR')}<br />{diagnosticoStorage.mensagemAdmin}</p>
         ) : null}

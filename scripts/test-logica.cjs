@@ -2810,7 +2810,7 @@ test('direct storage cheio: perfil ausente diagnostica, erro nao zera, busca pre
   ok(banco.includes('abrirDirectBanco') && banco.includes('registrarDiagnosticoDirect'), 'diagnostico sessao/perfil/sql/timeout');
   ok(banco.includes('sessaoMemoria') && banco.includes('fetchComTimeout'), 'sessao memoria + timeout Direct');
   const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
-  ok(admin.includes('Diagnóstico de login, perfil e Direct (só Admin)'), 'detalhe tecnico so Admin');
+  ok(admin.includes('Diagnóstico do banco (só Admin)'), 'detalhe tecnico so Admin');
 });
 
 test('guarda dura storage: perfil/post/Direct local sobe erro, preferência passa, varredura limpa', () => {
@@ -3438,4 +3438,98 @@ test('post oficial foto sem SQL19: retido grava, aprova grava, F5 relê; @ reivi
   ok(sql.includes('reivindicar_handle') && sql.includes('admin_reservar_handle') && sql.includes('-arquivo-'), 'SQL reserva/reivindica preservando orfao');
   ok(sql.includes('tem_login') && sql.includes('nunca é tomado') || sql.includes('Não pode ser liberado nem tomado'), 'SQL nao rouba @ de pessoa real');
   ok(!/leandrocanuto|tanko/i.test(sql), 'SQL sem nome forcado');
+});
+
+test('post oficial SQL21: SELECT antigo esconde author_id null; corrigido retido aprova F5 comum ve', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  let sql21 = false;
+  let seq = 0;
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+  // RLS simulada pós-SQL20 quebrado: feed_pode_ver_post antigo fazia
+  // JOIN profiles, então oficial author_id null não era lido por
+  // ninguém (retorno do insert, relê, fila e F5 vazios). Pós-SQL21:
+  // Admin lê qualquer estado; comum só oficial público liberado.
+  const podeVer = (linha, token) => sql21
+    ? (token === 'token-admin' || (linha.autor_oficial && linha.moderation_status === 'liberado' && linha.visibility === 'publico'))
+    : Boolean(linha.author_id);
+  global.fetch = async (url, init = {}) => {
+    const u = decodeURIComponent(url);
+    const token = ((init.headers && init.headers.Authorization) || '').replace('Bearer ', '');
+    if (u.includes('/rpc/is_admin')) return json(token === 'token-admin');
+    if (u.includes('/rpc/meu_perfil')) return json([{ id: 'uid-comum', name: 'Comum', handle: 'comum', account_type: 'pessoal', visivel_na_rede: true }]);
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      seq += 1;
+      const linha = { id: `p-sql21-${seq}`, ...corpo, created_at: new Date().toISOString(), profiles: null };
+      posts = [linha, ...posts];
+      return json(podeVer(linha, token) ? [{ id: linha.id }] : [], 201);
+    }
+    if (u.includes('/rest/v1/posts') && init.method === 'PATCH') {
+      const id = u.split('id=eq.')[1].split('&')[0];
+      const alvo = posts.find((x) => x.id === id);
+      if (!alvo || !podeVer(alvo, token)) return json([]);
+      Object.assign(alvo, JSON.parse(init.body));
+      return json(podeVer(alvo, token) ? [{ id: alvo.id, moderation_status: alvo.moderation_status }] : []);
+    }
+    if (u.includes('/rest/v1/posts')) {
+      let linhas = posts.filter((x) => podeVer(x, token));
+      if (u.includes('id=eq.')) linhas = linhas.filter((x) => x.id === u.split('id=eq.')[1].split('&')[0]);
+      if (u.includes('moderation_status=eq.retido')) linhas = linhas.filter((x) => x.moderation_status === 'retido');
+      if (u.includes('author_id=in.')) linhas = linhas.filter((x) => x.author_id);
+      return json(linhas);
+    }
+    if (u.includes('forum_mural') || u.includes('/rest/v1/momentos') || u.includes('/rest/v1/forum_topics')) return json([]);
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments')) return json([]);
+    return json({}, 404);
+  };
+  const sessao = (token, uid) => global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: token, refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: uid, email: `${uid}@exemplo.com`,
+  }));
+  global.localStorage.clear(); global.sessionStorage.clear();
+  sessao('token-admin', 'uid-admin');
+  const foto = 'data:image/png;base64,' + 'A'.repeat(700000);
+  const post = { id: 'local-sql21', texto: 'texto exato do post oficial', cor: 'verde', comunidade: null,
+    foto, fotoDescricao: 'Logo LC verde do ParaLelo', visibilidade: 'publico',
+    moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() },
+    criadoEm: Date.now(), reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  // Antes do SQL21 reproduz o defeito: insert sem retorno, fila vazia.
+  eq(await bancoMod.publicarPostBanco(post, undefined, 'retido'), null, 'sem SQL21 oficial retido nao confirma');
+  const diag = bancoMod.lerUltimoDiagnosticoBancoAdmin();
+  eq((await bancoMod.buscarRetidosModeracaoBanco()).posts.length, 0, 'sem SQL21 fila vazia no F5');
+  ok(diag && diag.operacao.includes('publicar-post-oficial') && diag.mensagemAdmin.includes('SQL 21'), 'diagnostico Admin nomeia SQL21');
+  // Depois do SQL21: a tentativa anterior retida aparece na fila
+  // (nada apagado/aprovado sozinho) e aprovar grava + relê.
+  sql21 = true;
+  const fila = await bancoMod.buscarRetidosModeracaoBanco();
+  eq(fila.posts.map((x) => x.bancoId), ['p-sql21-1'], 'SQL21 fila Admin relê retido anterior');
+  eq(fila.posts[0].foto, foto, 'foto grande relida sem eco no insert');
+  eq(await bancoMod.decidirModeracaoBanco('post', 'p-sql21-1', 'aprovar'), true, 'SQL21 aprovar PATCH grava e relê');
+  eq(posts[0].moderation_status, 'liberado', 'liberado no banco');
+  sessao('token-comum', 'uid-comum');
+  const feed = await bancoMod.buscarPostsBanco();
+  eq(feed.map((x) => x.bancoId), ['p-sql21-1'], 'F5 comum ve oficial liberado');
+  eq(feed[0].autor, 'ParaLelo · Admin', 'oficial sem perfil na tela do comum');
+  // Retido novo continua invisível para comum e visível p/ Admin.
+  sessao('token-admin', 'uid-admin');
+  const gravado2 = await bancoMod.publicarPostBanco({ ...post, id: 'local-sql21-2', texto: 'outro oficial' }, undefined, 'retido');
+  ok(gravado2 && gravado2.bancoId === 'p-sql21-2', 'SQL21 novo retido grava com retorno');
+  sessao('token-comum', 'uid-comum');
+  eq((await bancoMod.buscarPostsBanco()).map((x) => x.bancoId), ['p-sql21-1'], 'retido nao vaza p/ comum');
+  // Diagnóstico sanitizado: sem data URL/e-mail/token/uuid.
+  const limpo = bancoMod.sanitizarMensagemDiagnosticoAdmin(
+    'erro data:image/png;base64,AAAA pessoa@exemplo.com Bearer eyJaaa.bbb.ccc 123e4567-e89b-12d3-a456-426614174000');
+  ok(!/base64|@exemplo|eyJ|123e4567/.test(limpo), 'diagnostico sanitizado');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-post-oficial-leitura-moderacao.sql'), 'utf8');
+  ok(sql.includes('left join public.profiles') && sql.includes('posts_leitura_feed_publico'), 'SQL21 LEFT JOIN + policy SELECT');
+  ok(sql.includes('posts_criar_proprio') && sql.includes('posts_editar_dono_admin'), 'SQL21 INSERT/UPDATE oficial');
+  ok(sql.includes('oficiais_retidos') && sql.includes('feed_left_join'), 'SQL21 conferencia sem conteudo');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL21 sem nome forcado');
+  const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
+  ok(indice.includes('paralelo-post-oficial-leitura-moderacao.sql'), 'indice ordem 21');
 });
