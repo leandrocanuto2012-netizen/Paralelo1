@@ -1,7 +1,8 @@
 /* ParaLelo — service worker do app instalável.
-   Rede primeiro nas páginas (versão nova não fica presa em cache),
-   cache só como reserva offline e para arquivos estáticos. */
-const VERSAO = 'paralelo-pwa-v1';
+   Segurança: nunca cacheia API, autenticação, convite, token, código
+   nem página de navegação (pode conter tela logada). Offline mostra
+   só a tela offline; estáticos do app podem ficar em cache. */
+const VERSAO = 'paralelo-pwa-v2-seguro';
 const CACHE = `${VERSAO}-cache`;
 const ESSENCIAIS = [
   '/offline.html',
@@ -38,7 +39,9 @@ function naoCachear(url) {
     url.pathname.startsWith('/auth/') ||
     url.searchParams.has('convite') ||
     url.searchParams.has('token') ||
-    url.searchParams.has('code');
+    url.searchParams.has('code') ||
+    url.searchParams.has('access_token') ||
+    url.searchParams.has('refresh_token');
 }
 
 self.addEventListener('fetch', (evento) => {
@@ -47,23 +50,13 @@ self.addEventListener('fetch', (evento) => {
   const url = new URL(pedido.url);
   if (url.origin !== self.location.origin || naoCachear(url)) return;
 
-  // Páginas: rede primeiro; sem rede, última página guardada ou tela offline.
   if (pedido.mode === 'navigate') {
     evento.respondWith(
-      fetch(pedido)
-        .then((resposta) => {
-          if (resposta.ok) {
-            const copia = resposta.clone();
-            caches.open(CACHE).then((cache) => cache.put('/', copia));
-          }
-          return resposta;
-        })
-        .catch(async () => (await caches.match('/')) || caches.match('/offline.html'))
+      fetch(pedido).catch(() => caches.match('/offline.html'))
     );
     return;
   }
 
-  // Arquivos do app (JS/CSS/ícones/imagens): cache rápido, atualiza por trás.
   const estatico = url.pathname.startsWith('/_next/static/') ||
     /\.(?:css|js|svg|png|jpg|jpeg|webp|avif|woff2?)$/i.test(url.pathname);
   if (!estatico) return;

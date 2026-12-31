@@ -97,8 +97,8 @@ function joga(fn, msg) {
 function naoJoga(fn, msg) {
   try { fn(); } catch (e) { throw new Error(`${msg || 'não devia dar erro'}: ${e.message}`); }
 }
-const VIDEO_PEQUENO = 'data:video/webm;base64,AAAA';
-const VIDEO_GRANDE = 'data:video/webm;base64,' + 'A'.repeat(5_000_000);
+const VIDEO_PEQUENO = 'data:video/webm;base64,GkXfo3BhcmFsZWxv';
+const VIDEO_GRANDE = 'data:video/webm;base64,GkXfo3BhcmFsZWxv' + 'A'.repeat(5_000_000);
 
 // ---------- Posts ----------
 test('posts: nenhum post seed/forçado nasce no app', () => {
@@ -1013,7 +1013,7 @@ test('laudo: pendente não dá selo; aprovado dá Verificado; só eu e o admin v
   eq(store.validarLaudo({ nome: 'laudo.txt', tipo: 'text/plain', tamanhoBytes: 100 }), 'O laudo precisa ser um PDF ou uma imagem (foto do laudo).');
   eq(store.validarLaudo({ nome: 'laudo.pdf', tipo: 'application/pdf', tamanhoBytes: 5_000_000 }), 'Arquivo do laudo muito grande para guardar no aparelho. Use um arquivo menor e tente de novo.');
   eq(store.validarLaudo({ nome: 'laudo.pdf', tipo: 'application/pdf', tamanhoBytes: 1000 }), null);
-  const laudo = store.anexarLaudo(null, { nomeArquivo: 'laudo.pdf', tipo: 'application/pdf', dados: 'data:application/pdf;base64,AAA' });
+  const laudo = store.anexarLaudo(null, { nomeArquivo: 'laudo.pdf', tipo: 'application/pdf', dados: 'data:application/pdf;base64,JVBERi0xLjQKJXBhcmFsZWxvCg==' });
   eq(laudo.status, 'pendente');
   ok(!store.temLaudoAprovado(laudo), 'pendente não dá selo');
   ok(!store.temLaudoAprovado(null), 'sem laudo não dá selo');
@@ -2961,7 +2961,7 @@ test('segurança: rate limit, URL https, upload estrito, headers e SQL sem dado 
   eq(seguranca.urlHttpsSegura('https://exemplo.com/perfil'), true);
   eq(seguranca.urlHttpsSegura('javascript:alert(1)'), false);
   eq(seguranca.urlHttpsSegura('https://usuario:senha@exemplo.com'), false);
-  ok(store.validarVideo('data:video/mp4;base64,AAAA') === null, 'mp4 válido');
+  ok(store.validarVideo('data:video/mp4;base64,AAAAGGZ0eXBtcDQy') === null, 'mp4 válido');
   ok(store.validarVideo('data:video/svg+xml;base64,AAAA') !== null, 'svg como vídeo recusado');
   ok(store.validarLaudo({ nome: 'laudo.svg', tipo: 'image/svg+xml', tamanhoBytes: 10 }) !== null, 'laudo svg recusado');
   const config = fs.readFileSync(path.join(__dirname, '..', 'next.config.mjs'), 'utf8');
@@ -2973,6 +2973,25 @@ test('segurança: rate limit, URL https, upload estrito, headers e SQL sem dado 
   ok(!/senha|token|conteudo|contato/.test(sql.split('create table if not exists public.auditoria_seguranca')[1].split(');')[0]), 'auditoria sem dado sensível');
   const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
   ok(indice.includes('paralelo-seguranca-protocolo.sql') && indice.includes('paralelo-feed-publico.sql'), 'índice SQL completo');
+});
+
+test('security checks: assinatura mídia, CSP restrito, SW sem navegação, SQL RLS/RPC, dependabot', () => {
+  eq(seguranca.assinaturaMidiaValida('data:image/png;base64,iVBORw0KGgo=', 'foto'), true);
+  eq(seguranca.assinaturaMidiaValida('data:image/png;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==', 'foto'), false, 'script disfarçado png');
+  eq(seguranca.assinaturaMidiaValida('data:application/pdf;base64,JVBERi0xLjQK', 'laudo'), true);
+  const config = fs.readFileSync(path.join(__dirname, '..', 'next.config.mjs'), 'utf8');
+  ok(!config.includes("connect-src 'self' https: wss:") && config.includes('*.supabase.co'), 'CSP connect restrito');
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  ok(sw.includes("pedido.mode === 'navigate'") && !sw.includes("cache.put(pedido, copia);\n        }\n        return resposta;\n      }).catch(() => caches.match('/'))"), 'SW não cacheia navegação');
+  ok(sw.includes('access_token') && sw.includes('refresh_token'), 'SW fora token');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-seguranca-checks.sql'), 'utf8');
+  ok(sql.includes('profiles_leitura_segura') && sql.includes('revoke select on table public.profiles'), 'profiles colunas/RLS');
+  ok(sql.includes('convite_estado_hash') && sql.includes('revoke all on table public.convites'), 'convite RPC sem enumeração anon');
+  ok(sql.includes('seg_pode_ver_perfil') && sql.includes('business_status'), 'invisível/pendente/bloqueado');
+  const dep = fs.readFileSync(path.join(__dirname, '..', '.github', 'dependabot.yml'), 'utf8');
+  ok(dep.includes('package-ecosystem: "npm"') && dep.length < 1000, 'dependabot válido');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  eq(pkg.dependencies.next, '14.2.35', 'Next corrigido linha 14');
 });
 
 // ---------- Resultado ----------

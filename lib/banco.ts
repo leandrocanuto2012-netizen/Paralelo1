@@ -434,8 +434,17 @@ async function lerPropriaLinha(
   sessao: SessaoBanco,
 ): Promise<{ linha: Record<string, unknown> | null; erro: string | null }> {
   try {
+    const rpc = await fetchComTimeout(`${cfg.url}/rest/v1/rpc/meu_perfil`, {
+      method: 'POST',
+      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), 'Content-Type': 'application/json' },
+      body: '{}',
+    }).catch(() => null);
+    if (rpc?.ok) {
+      const linhasRpc = (await rpc.json().catch(() => [])) as Record<string, unknown>[];
+      return { linha: Array.isArray(linhasRpc) && linhasRpc.length ? linhasRpc[0] : null, erro: null };
+    }
     const resp = await fetchComTimeout(
-      `${cfg.url}/rest/v1/profiles?id=eq.${sessao.usuarioId}&select=*`,
+      `${cfg.url}/rest/v1/profiles?id=eq.${sessao.usuarioId}&select=id,name,handle,bio,avatar_url,created_at,account_type,business_data,business_status,business_validation,visivel_na_rede,mentor,mentor_area`,
       { headers: cabecalhos(cfg.chave, sessao.accessToken) },
     );
     if (!resp.ok)
@@ -653,6 +662,15 @@ export async function listarEmpresasBanco(): Promise<{ empresas: EmpresaBanco[];
       headers: cabecalhos(cfg.chave, sessao.accessToken),
     });
   try {
+    const rpc = await fetch(`${cfg.url}/rest/v1/rpc/empresas_para_validacao`, {
+      method: 'POST',
+      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), 'Content-Type': 'application/json' },
+      body: '{}',
+    }).catch(() => null);
+    if (rpc?.ok) {
+      const linhasRpc = (await rpc.json().catch(() => [])) as Record<string, unknown>[];
+      if (Array.isArray(linhasRpc)) return { erro: null, empresas: linhasRpc.map((l) => ({ id: String(l.id), nome: String(l.name || 'Empresa sem nome'), usuario: (l.handle as string) || null, empresa: (l.business_data as DadosEmpresa) || null, validacao: validacaoDeLinha(l), criadoEm: (l.created_at as string) || null })) };
+    }
     let resp = await buscar('id,name,handle,business_data,business_status,business_validation,created_at');
     if (!resp.ok) {
       const texto = await resp.text().catch(() => '');
@@ -2024,10 +2042,17 @@ export async function buscarEmpresasBanco(
   if (!sessao) return { estado: 'sem-sessao', empresas: [] };
   try {
     const [linhas, bloqueados] = await Promise.all([
-      linhasBanco<Record<string, unknown>>(
-        'profiles?select=id,name,handle,bio,avatar_url,account_type,business_data,business_status' +
-          '&account_type=eq.empresarial&business_status=eq.aprovada&visivel_na_rede=eq.true&order=name.asc&limit=100',
-      ),
+      (async () => {
+        const rpc = await restBanco('rpc/buscar_empresas_aprovadas', { method: 'POST', body: '{}' }).catch(() => null);
+        if (rpc?.ok) {
+          const dados = (await rpc.json().catch(() => null)) as Record<string, unknown>[] | null;
+          if (Array.isArray(dados)) return dados;
+        }
+        return linhasBanco<Record<string, unknown>>(
+          'profiles?select=id,name,handle,bio,avatar_url,account_type,business_status' +
+            '&account_type=eq.empresarial&business_status=eq.aprovada&visivel_na_rede=eq.true&order=name.asc&limit=100',
+        );
+      })(),
       idsBloqueadosBanco(sessao.usuarioId),
     ]);
     if (linhas === null) {
@@ -2886,7 +2911,13 @@ export async function listarUsuariosAdminBanco(): Promise<{
 }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { estado: 'sem-sessao', usuarios: [] };
-  let linhas = await linhasBanco<Record<string, unknown>>(
+  let linhas: Record<string, unknown>[] | null = null;
+  const rpcPerfis = await restBanco('rpc/admin_perfis_resumo', { method: 'POST', body: '{}' }).catch(() => null);
+  if (rpcPerfis?.ok) {
+    const dados = (await rpcPerfis.json().catch(() => null)) as Record<string, unknown>[] | null;
+    if (Array.isArray(dados)) linhas = dados;
+  }
+  if (linhas === null) linhas = await linhasBanco<Record<string, unknown>>(
     'profiles?select=id,name,handle,account_type,business_status,visivel_na_rede,created_at&order=created_at.asc&limit=500',
   );
   let legado = false;
@@ -2898,9 +2929,15 @@ export async function listarUsuariosAdminBanco(): Promise<{
   }
   if (linhas === null)
     return { estado: 'erro', usuarios: [], mensagem: 'Não foi possível concluir agora. Tente novamente.' };
-  const aceites = await linhasBanco<{ convidado_usuario: string; convidado_nome: string }>(
+  let aceites: { convidado_usuario: string; convidado_nome: string }[] = [];
+  const rpcAceites = await restBanco('rpc/admin_aceites_convite', { method: 'POST', body: '{}' }).catch(() => null);
+  if (rpcAceites?.ok) {
+    const dados = (await rpcAceites.json().catch(() => null)) as { convidado_usuario: string; convidado_nome: string }[] | null;
+    if (Array.isArray(dados)) aceites = dados;
+  }
+  if (!aceites.length) aceites = await linhasBanco<{ convidado_usuario: string; convidado_nome: string }>(
     'aceites_convite?select=convidado_usuario,convidado_nome&limit=1000',
-  ).catch(() => [] as { convidado_usuario: string; convidado_nome: string }[]);
+  ).catch(() => [] as { convidado_usuario: string; convidado_nome: string }[]) || [];
   const comAceite = new Set<string>();
   for (const a of aceites || []) {
     if (a.convidado_usuario) comAceite.add(a.convidado_usuario.trim().toLowerCase().replace(/^@/, ''));

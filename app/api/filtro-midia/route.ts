@@ -3,6 +3,7 @@
 // fora do chat), responde reter para moderação — nunca libera no
 // escuro nem finge análise. Erro/timeout do provedor também retém.
 import { avaliarMidiaLocal, resultadoDeProvedor, type EntradaFiltroMidia } from '../../../lib/filtro-midia';
+import { assinaturaMidiaValida } from '../../../lib/seguranca';
 
 export async function POST(req: Request) {
   const entrada = (await req.json().catch(() => ({}))) as EntradaFiltroMidia & { midia?: string };
@@ -15,6 +16,12 @@ export async function POST(req: Request) {
   ) {
     return Response.json(
       { decisao: 'reter-moderacao', mensagem: 'Foto/vídeo enviado para verificação. Ele só aparece depois da aprovação.', motivo: 'entrada-invalida-retem' },
+      { status: 400 },
+    );
+  }
+  if (entrada.midia && !assinaturaMidiaValida(entrada.midia, entrada.tipo)) {
+    return Response.json(
+      { decisao: 'bloquear', mensagem: 'Este arquivo não é uma foto/vídeo válido.', motivo: 'assinatura-invalida' },
       { status: 400 },
     );
   }

@@ -247,6 +247,41 @@ async function restInsert(
   }
 }
 
+// RPCs de segurança: convite por hash sem enumerar tabelas anon.
+// Fallback para tabela só enquanto SQL security-checks não rodou;
+// depois dele, anon perde SELECT/INSERT e RPC é o caminho.
+async function restRpc(
+  cfg: SupabaseRest,
+  funcao: string,
+  corpo: Record<string, unknown>,
+  buscar: FetchRest,
+  tokenAcesso?: string | null,
+): Promise<{ ok: boolean; status?: number; dados?: unknown; codigo?: string }> {
+  try {
+    const resp = await buscar(`${cfg.url}/rest/v1/rpc/${funcao}`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.chave,
+        Authorization: `Bearer ${tokenAcesso || cfg.chave}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(corpo),
+    });
+    const dados = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      const codigo = dados && typeof dados === 'object' && typeof (dados as Record<string, unknown>).code === 'string'
+        ? String((dados as Record<string, unknown>).code) : undefined;
+      return { ok: false, status: resp.status, dados, codigo };
+    }
+    return { ok: true, status: resp.status, dados };
+  } catch { return { ok: false }; }
+}
+async function estadoHashRpc(token: string, supabase: SupabaseRest | null, buscar: FetchRest) {
+  if (!supabase) return null;
+  const r = await restRpc(supabase, 'convite_estado_hash', { p_hash: hashTokenConvite(token) }, buscar);
+  return r.ok && r.dados && typeof r.dados === 'object' && !Array.isArray(r.dados) && 'aceites' in r.dados ? r.dados as Record<string, unknown> : null;
+}
+
 // ---------- Autenticação no ParaLelo (Supabase Auth) ----------
 // Criar convite (e verificar WhatsApp) exige sessão REAL do ParaLelo:
 // o cliente manda o access token da conta ParaLelo e o ParaLelo
@@ -349,10 +384,31 @@ export async function situacaoConvitesBanco(
   supabase: SupabaseRest | null,
   agora: number = Date.now(),
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<SituacaoConvitesBanco | null> {
   if (!supabase) return null;
   const identidade = convidadorUsuario.trim().toLowerCase();
   if (!identidade) return null;
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convites_do_convidador', {}, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados) && 'convites' in rpc.dados) {
+      const d = rpc.dados as Record<string, unknown>;
+      const convites = Array.isArray(d.convites) ? d.convites as Record<string, unknown>[] : [];
+      const aceites = Array.isArray(d.aceites) ? d.aceites as Record<string, unknown>[] : [];
+      const encerrados = new Set([...(Array.isArray(d.revogados) ? d.revogados as Record<string, unknown>[] : []), ...(Array.isArray(d.recusas) ? d.recusas as Record<string, unknown>[] : [])].map((l) => String(l.token_hash)));
+      const hashesAceitos = new Set(aceites.map((l) => String(l.token_hash)));
+      const carimbos = new Set(aceites.map((l) => `${String(l.token_hash)}|${String(l.convidado_usuario || '').trim().toLowerCase()}`)).size;
+      let pendentes = 0;
+      for (const c of convites) {
+        const hash = String(c.token_hash);
+        const expira = typeof c.expira_em === 'string' ? Date.parse(c.expira_em) : 0;
+        if (agora >= expira && !hashesAceitos.has(hash)) await registrarCancelamentoHash(hash, 'expirado-automatico', supabase, buscar);
+        else if (!hashesAceitos.has(hash) && !encerrados.has(hash)) pendentes += 1;
+      }
+      const taxa = convites.length ? hashesAceitos.size / convites.length : null;
+      return { pendentes, carimbos, taxaAceitacao: taxa, passaporteCheio: passaporteCheio(carimbos, taxa) };
+    }
+  }
   const linhas = await restSelect(
     supabase,
     'convites',
@@ -452,6 +508,7 @@ export async function avaliarLimiteConvitesBanco(input: {
     input.supabase,
     input.agora ?? Date.now(),
     buscar,
+    input.tokenAcesso,
   );
   if (admin) {
     // Administrador confirmado: fora do limite. Se a
@@ -499,11 +556,15 @@ export interface OpcoesValidacao {
 
 async function aceitesDoHash(token: string, supabase: SupabaseRest | null, buscar: FetchRest) {
   if (!supabase) return null;
+  const estado = await estadoHashRpc(token, supabase, buscar);
+  if (estado && Array.isArray(estado.aceites)) return estado.aceites as Record<string, unknown>[];
   return restSelect(supabase, 'aceites_convite', `select=token_hash,convidado_usuario,criado_em&token_hash=eq.${hashTokenConvite(token)}&limit=100`, buscar);
 }
 
 async function recusaDoHash(token: string, supabase: SupabaseRest | null, buscar: FetchRest) {
   if (!supabase) return null;
+  const estado = await estadoHashRpc(token, supabase, buscar);
+  if (estado) return estado.recusa && typeof estado.recusa === 'object' ? estado.recusa as Record<string, unknown> : null;
   const linhas = await restSelect(supabase, 'recusas_convite', `select=token_hash,recusado_em&token_hash=eq.${hashTokenConvite(token)}&limit=1`, buscar);
   return linhas && linhas.length ? linhas[0] : null;
 }
@@ -513,8 +574,13 @@ export async function registrarCancelamentoHash(
   motivo: 'revogado' | 'expirado-automatico',
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<ResultadoRegistroBanco> {
   if (!supabase) return { ok: false, codigo: 'nao-configurado' };
+  const rpc = await restRpc(supabase, 'convite_cancelar_hash', { p_hash: tokenHash, p_motivo: motivo }, buscar, tokenAcesso);
+  if (rpc.ok && rpc.dados === true) return { ok: true, status: rpc.status };
+  if (rpc.ok && rpc.dados === false) return { ok: false, status: rpc.status, codigo: 'convite-nao-cancelavel' };
+  // RPC ausente/inesperada: fallback pré-SQL abaixo.
   const comMotivo = await restInsert(supabase, 'convites_revogados', { token_hash: tokenHash, motivo }, buscar);
   if (comMotivo.ok) return comMotivo;
   // Banco ainda sem a coluna motivo: o cancelamento real continua
@@ -536,6 +602,8 @@ export async function validarConviteNoServidor(
 
   const revogadoNoServidor = async (hash: string): Promise<boolean | null> => {
     if (!opts.supabase) return null; // sem Supabase, a revogação não pode ser conferida
+    const estado = await estadoHashRpc(token, opts.supabase, buscar);
+    if (estado) return estado.revogado === true;
     const linhas = await restSelect(
       opts.supabase,
       'convites_revogados',
@@ -609,8 +677,17 @@ export async function registrarConviteServidorDetalhado(
   dados: { convidadorNome: string; convidadorUsuario: string; convidadorId?: string; apresentacao: string; expiraEm: number },
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<ResultadoRegistroBanco> {
   if (!supabase) return { ok: false, codigo: 'nao-configurado' };
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convite_registrar', {
+      p_hash: hashTokenConvite(token), p_nome: dados.convidadorNome, p_usuario: dados.convidadorUsuario,
+      p_apresentacao: dados.apresentacao, p_expira: new Date(dados.expiraEm).toISOString(),
+    }, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados === true) return { ok: true, status: rpc.status };
+    if (rpc.ok && rpc.dados === false) return { ok: false, status: rpc.status, codigo: '42501' };
+  }
   const base = {
     token_hash: hashTokenConvite(token),
     convidador_nome: dados.convidadorNome,
@@ -658,6 +735,10 @@ export async function registrarAceiteServidor(
   }
   const validacao = await validarConviteNoServidor(token, { ...opts, convidadoUsuario: usuario });
   if (validacao.estado !== 'valido' && validacao.estado !== 'aceito') return { ok: false, erro: validacao.estado };
+  const rpcAceite = await restRpc(opts.supabase, 'convite_registrar_aceite', {
+    p_hash: hashTokenConvite(token), p_nome: nome, p_usuario: usuario,
+  }, buscar);
+  if (rpcAceite.ok && typeof rpcAceite.dados === 'boolean') return rpcAceite.dados ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
   const gravou = await restInsert(
     opts.supabase,
     'aceites_convite',
@@ -680,7 +761,7 @@ export async function registrarRevogacaoServidorDetalhado(
   token: string,
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
-  opts: { segredo?: string; agora?: number } = {},
+  opts: { segredo?: string; agora?: number; tokenAcesso?: string | null; donoId?: string; donoUsuario?: string } = {},
 ): Promise<ResultadoRegistroBanco> {
   if (!supabase) return { ok: false, codigo: 'nao-configurado' };
   const aceites = await aceitesDoHash(token, supabase, buscar);
@@ -688,7 +769,10 @@ export async function registrarRevogacaoServidorDetalhado(
   if (await recusaDoHash(token, supabase, buscar)) return { ok: true };
   const dados = decodificarTokenConviteV2(token);
   const expirado = Boolean(dados && (opts.agora ?? Date.now()) >= dados.expiraEm);
-  return registrarCancelamentoHash(hashTokenConvite(token), expirado ? 'expirado-automatico' : 'revogado', supabase, buscar);
+  if (!expirado && opts.donoUsuario && dados && dados.convidadorUsuario.trim().toLowerCase() !== opts.donoUsuario.trim().toLowerCase()) {
+    return { ok: false, codigo: 'convite-de-outro-dono' };
+  }
+  return registrarCancelamentoHash(hashTokenConvite(token), expirado ? 'expirado-automatico' : 'revogado', supabase, buscar, opts.tokenAcesso);
 }
 
 export async function registrarRevogacaoServidor(
@@ -716,6 +800,8 @@ export async function registrarRecusaServidor(
   const validacao = await validarConviteNoServidor(token, opts);
   if (validacao.estado === 'recusado') return { ok: true };
   if (validacao.estado !== 'valido') return { ok: false, erro: validacao.estado };
+  const rpcRecusa = await restRpc(opts.supabase, 'convite_registrar_recusa', { p_hash: hashTokenConvite(token) }, buscar);
+  if (rpcRecusa.ok && typeof rpcRecusa.dados === 'boolean') return rpcRecusa.dados ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
   const gravou = await restInsert(opts.supabase, 'recusas_convite', { token_hash: hashTokenConvite(token) }, buscar);
   return gravou.ok ? { ok: true } : { ok: false, erro: 'falha-gravacao' };
 }
@@ -733,12 +819,23 @@ export async function buscarEstadosConvites(
   supabase: SupabaseRest | null,
   agora: number = Date.now(),
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<EstadoConviteServidorResumo[]> {
   if (!supabase) return [];
   const limpos = [...new Set(hashes.filter((h) => /^[0-9a-f]{64}$/.test(h)))].slice(0, 200);
   if (!limpos.length) return [];
   const lista = limpos.map((h) => encodeURIComponent(h)).join(',');
-  const [convites, aceites, recusas, revogados] = await Promise.all([
+  let rpcDados: Record<string, unknown> | null = null;
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convites_estados_hashes', { p_hashes: limpos }, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados && typeof rpc.dados === 'object') rpcDados = rpc.dados as Record<string, unknown>;
+  }
+  const [convites, aceites, recusas, revogados] = rpcDados ? [
+    Array.isArray(rpcDados.convites) ? rpcDados.convites as Record<string, unknown>[] : [],
+    Array.isArray(rpcDados.aceites) ? rpcDados.aceites as Record<string, unknown>[] : [],
+    Array.isArray(rpcDados.recusas) ? rpcDados.recusas as Record<string, unknown>[] : [],
+    Array.isArray(rpcDados.revogados) ? rpcDados.revogados as Record<string, unknown>[] : [],
+  ] : await Promise.all([
     restSelect(supabase, 'convites', `select=token_hash,expira_em&token_hash=in.(${lista})&limit=1000`, buscar),
     restSelect(supabase, 'aceites_convite', `select=token_hash,criado_em&token_hash=in.(${lista})&limit=1000`, buscar),
     restSelect(supabase, 'recusas_convite', `select=token_hash,recusado_em&token_hash=in.(${lista})&limit=1000`, buscar),
@@ -769,12 +866,21 @@ export async function buscarAceitesConvidador(
   hashes: string[],
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<AceiteServidor[] | null> {
   if (!supabase) return null;
   const limpos = [...new Set(hashes.filter((h) => /^[0-9a-f]{64}$/.test(h)))].slice(0, 200);
   if (limpos.length === 0) return [];
   const lista = limpos.map((h) => encodeURIComponent(h)).join(',');
-  const linhas = await restSelect(
+  let linhas: Record<string, unknown>[] | null = null;
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convites_estados_hashes', { p_hashes: limpos }, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados) && 'aceites' in rpc.dados) {
+      const aceites = (rpc.dados as Record<string, unknown>).aceites;
+      if (Array.isArray(aceites)) linhas = aceites as Record<string, unknown>[];
+    }
+  }
+  if (linhas === null) linhas = await restSelect(
     supabase,
     'aceites_convite',
     `select=token_hash,convidado_nome,convidado_usuario,criado_em&token_hash=in.(${lista})&order=criado_em.asc&limit=1000`,
@@ -805,8 +911,20 @@ export async function buscarAceitesDoConvidador(
   identidade: { email: string; id?: string },
   supabase: SupabaseRest | null,
   buscar: FetchRest = buscarPadrao,
+  tokenAcesso?: string | null,
 ): Promise<AceiteServidor[]> {
   if (!supabase) return [];
+  if (tokenAcesso) {
+    const rpc = await restRpc(supabase, 'convites_do_convidador', {}, buscar, tokenAcesso);
+    if (rpc.ok && rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados) && 'aceites' in rpc.dados) {
+      const aceites = (rpc.dados as Record<string, unknown>).aceites;
+      if (Array.isArray(aceites)) return (aceites as Record<string, unknown>[]).map((l) => ({
+        tokenHash: String(l.token_hash), convidadoNome: String(l.convidado_nome || ''),
+        convidadoUsuario: String(l.convidado_usuario || ''),
+        criadoEm: typeof l.criado_em === 'string' ? Date.parse(l.criado_em) || Date.now() : Date.now(),
+      }));
+    }
+  }
   const email = identidade.email.trim().toLowerCase();
   let linhas = identidade.id
     ? await restSelect(

@@ -23,6 +23,7 @@ export function middleware(req: NextRequest) {
   }
   const { limite, janelaMs } = limiteDaRotaApi(req.nextUrl.pathname, req.method);
   limparLimitesVencidos(registros, janelaMs);
+  if (registros.size > 10000) registros.clear();
   const chave = `${req.method}:${req.nextUrl.pathname}:${clienteDaRequisicao(req.headers)}`;
   const resultado = consumirLimite(registros, chave, limite, janelaMs);
   if (!resultado.permitido) {

@@ -5,7 +5,7 @@
 // 'nao-configurado': o app já revogou localmente, mas o link continua
 // valendo em outros aparelhos até expirar (validade real do link).
 
-import { registrarRevogacaoServidorDetalhado, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
+import { autenticarUsuarioBanco, registrarRevogacaoServidorDetalhado, supabasePublicoDeEnv } from '../../../lib/convite-servidor';
 
 export async function POST(req: Request) {
   let corpo: { token?: string };
@@ -29,7 +29,14 @@ export async function POST(req: Request) {
       { status: 501 },
     );
   }
-  const gravou = await registrarRevogacaoServidorDetalhado(token, supabase, undefined, { segredo: process.env.CONVITE_SECRET || '' });
+  const auth = await autenticarUsuarioBanco(req.headers.get('authorization'), supabase);
+  if (!auth.usuario) {
+    return Response.json({ ok: false, erro: 'sem-sessao-banco', mensagem: 'Entre na sua conta ParaLelo para cancelar um convite seu.' }, { status: 401 });
+  }
+  const gravou = await registrarRevogacaoServidorDetalhado(token, supabase, undefined, {
+    segredo: process.env.CONVITE_SECRET || '', tokenAcesso: auth.tokenAcesso,
+    donoId: auth.usuario.id, donoUsuario: auth.usuario.email || auth.usuario.id,
+  });
   if (!gravou.ok) {
     if (gravou.codigo === 'convite-aceito') {
       return Response.json(

@@ -50,6 +50,7 @@ import {
   novoId,
 } from './types';
 import { assertStoragePermitido } from './guarda-storage';
+import { assinaturaMidiaValida } from './seguranca';
 import { ordenarFeedPublico, postEhDeAmigo, type OpcoesFeedPublico } from './feed-publico';
 
 export const CHAVES = {
@@ -315,7 +316,7 @@ export function validarTopico(input: { titulo: string; texto: string }): string 
 export const TAMANHO_MAX_FOTO_BYTES = 2_000_000;
 export function validarFoto(foto: string | undefined): string | null {
   if (!foto) return null;
-  if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(foto)) {
+  if (!assinaturaMidiaValida(foto, 'foto')) {
     return 'Esse arquivo não é uma foto válida (use PNG, JPG, WEBP ou GIF).';
   }
   if (foto.length > TAMANHO_MAX_FOTO_BYTES) {
@@ -338,7 +339,7 @@ export function videoCabeNoArmazenamento(videoDataUrl: string): boolean {
 // Valida um vídeo (data URL) antes de guardar: vazio ou grande demais.
 export function validarVideo(videoDataUrl: string | undefined): string | null {
   if (!videoDataUrl) return null;
-  if (!/^data:video\/(mp4|webm|ogg|quicktime);base64,[A-Za-z0-9+/=\s]+$/.test(videoDataUrl)) {
+  if (!assinaturaMidiaValida(videoDataUrl, 'video')) {
     return 'Esse arquivo não é um vídeo válido (use MP4, WEBM, OGG ou MOV).';
   }
   if (!videoCabeNoArmazenamento(videoDataUrl)) {
@@ -1876,7 +1877,7 @@ export function anexarLaudo(
   laudoAtual: Laudo | null,
   input: { nomeArquivo: string; tipo: string; dados: string },
 ): Laudo {
-  const erro = validarLaudo({ nome: input.nomeArquivo, tipo: input.tipo, tamanhoBytes: input.dados.length });
+  const erro = validarLaudo({ nome: input.nomeArquivo, tipo: input.tipo, tamanhoBytes: input.dados.length }) || (assinaturaMidiaValida(input.dados, 'laudo') ? null : 'Esse arquivo não é um laudo válido (PDF ou imagem de verdade).');
   if (erro) throw new Error(erro);
   void laudoAtual;
   return {

@@ -40,12 +40,12 @@ export async function POST(req: Request) {
   // autenticado (identidade ADM canônica 2012 reconhece os dela
   // mesmo sem lista local; sem duplicar).
   const doDono = auth.usuario
-    ? await buscarAceitesDoConvidador({ email: auth.usuario.email || '', id: auth.usuario.id }, supabase).catch(() => [])
+    ? await buscarAceitesDoConvidador({ email: auth.usuario.email || '', id: auth.usuario.id }, supabase, undefined, auth.tokenAcesso).catch(() => [])
     : [];
   if (hashes.length === 0) {
     return Response.json({ ok: true, aceites: doDono, estados: [], limite });
   }
-  const porHash = await buscarAceitesConvidador(hashes, supabase);
+  const porHash = await buscarAceitesConvidador(hashes, supabase, undefined, auth.tokenAcesso);
   const vistos = new Set<string>();
   const aceites = [...(porHash || []), ...doDono].filter((a) => {
     const chave = `${a.tokenHash}|${a.convidadoUsuario.trim().toLowerCase()}`;
@@ -59,6 +59,6 @@ export async function POST(req: Request) {
       { status: 502 },
     );
   }
-  const estados = await buscarEstadosConvites(hashes, supabase).catch(() => []);
+  const estados = await buscarEstadosConvites(hashes, supabase, Date.now(), undefined, auth.tokenAcesso).catch(() => []);
   return Response.json({ ok: true, aceites, estados, limite });
 }

@@ -11,7 +11,7 @@ const csp = [
   "font-src 'self' data: https://fonts.gstatic.com https://vlibras.gov.br",
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
-  "connect-src 'self' https: wss:",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vlibras.gov.br https://maps.google.com https://www.google.com https://fonts.googleapis.com https://fonts.gstatic.com",
   "frame-src 'self' https://maps.google.com https://www.google.com https://vlibras.gov.br",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
@@ -29,6 +29,8 @@ const cabecalhosSeguranca = [
   },
   { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
   { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+  { key: 'Cross-Origin-Resource-Policy', value: 'same-site' },
+  { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
 ];
 
 const nextConfig = {

@@ -96,7 +96,7 @@ export async function POST(req: Request) {
   // Convite anterior expirado/revogado NÃO trava este registro: token
   // novo tem id aleatório e hash próprio, sem unicidade por pessoa.
   const registro: ResultadoRegistroBanco = supabase
-    ? await registrarConviteServidorDetalhado(token, { convidadorNome, convidadorUsuario, convidadorId: auth.usuario.id, apresentacao, expiraEm }, supabase).catch(() => ({ ok: false }))
+    ? await registrarConviteServidorDetalhado(token, { convidadorNome, convidadorUsuario, convidadorId: auth.usuario.id, apresentacao, expiraEm }, supabase, undefined, auth.tokenAcesso).catch(() => ({ ok: false }))
     : { ok: false, codigo: 'nao-configurado' };
   if (!registro.ok) {
     // Erro honesto nomeando a causa que o banco devolveu — sem mandar

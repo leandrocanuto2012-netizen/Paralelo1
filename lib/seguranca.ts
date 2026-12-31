@@ -61,7 +61,8 @@ export function impressaoCliente(valor: string): string {
 }
 
 export function clienteDaRequisicao(cabecalhos: Headers): string {
-  const encaminhado = cabecalhos.get('x-forwarded-for')?.split(',')[0]?.trim();
+  const partes = cabecalhos.get('x-forwarded-for')?.split(',').map((p) => p.trim()).filter(Boolean) || [];
+  const encaminhado = partes.length ? partes[partes.length - 1] : undefined;
   const real = cabecalhos.get('x-real-ip')?.trim();
   return impressaoCliente(encaminhado || real || 'sem-ip');
 }
@@ -88,4 +89,29 @@ export function urlHttpsSegura(valor: string): boolean {
 
 export function textoDentroDoLimite(valor: unknown, maximo: number): valor is string {
   return typeof valor === 'string' && valor.length <= maximo;
+}
+
+// Assinatura real do arquivo (magic bytes), não só MIME declarado.
+// Data URL inválida ou trocada não passa como foto/vídeo/laudo.
+export function assinaturaMidiaValida(dataUrl: string, tipo: 'foto' | 'video' | 'laudo'): boolean {
+  const m = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
+  if (!m) return false;
+  const mime = m[1].toLowerCase();
+  let bytes: Uint8Array;
+  try {
+    const bin = typeof atob === 'function' ? atob(m[2].replace(/\s/g, '').slice(0, 64)) : Buffer.from(m[2].slice(0, 64), 'base64').toString('binary');
+    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch { return false; }
+  const hex = [...bytes.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const ascii = String.fromCharCode(...bytes.slice(0, 16));
+  if (mime === 'image/png') return hex.startsWith('89504e470d0a1a0a');
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return hex.startsWith('ffd8ff');
+  if (mime === 'image/gif') return ascii.startsWith('GIF87a') || ascii.startsWith('GIF89a');
+  if (mime === 'image/webp') return ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP';
+  if (mime === 'application/pdf') return tipo === 'laudo' && ascii.startsWith('%PDF-');
+  if (tipo === 'foto' || tipo === 'laudo') return false;
+  if (mime === 'video/webm') return hex.startsWith('1a45dfa3');
+  if (mime === 'video/ogg') return ascii.startsWith('OggS');
+  if (mime === 'video/mp4' || mime === 'video/quicktime') return ascii.slice(4, 8) === 'ftyp';
+  return false;
 }
