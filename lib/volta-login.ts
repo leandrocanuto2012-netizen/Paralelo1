@@ -51,6 +51,15 @@ export interface DecisaoVoltaLogin {
 }
 
 // Erro da entrada/Supabase resumido e sem token/código na tela.
+// URL do barramento Supabase Auth. LinkedIn OIDC usa só os escopos
+// oficiais mínimos openid/profile/email, explícitos aqui para nenhum
+// escopo legado (r_liteprofile/r_emailaddress) do provedor vazar.
+export function montarUrlAutorizacaoBanco(baseUrl: string, provedor: string, volta: string): string {
+  const p = new URLSearchParams({ provider: provedor, redirect_to: volta });
+  if (provedor === 'linkedin_oidc') p.set('scopes', 'openid profile email');
+  return `${baseUrl.replace(/\/$/, '')}/auth/v1/authorize?${p.toString()}`;
+}
+
 export function sanitizarErroProvedor(erro: string): string {
   const limpo = erro
     .replace(/\+/g, ' ')
@@ -61,6 +70,8 @@ export function sanitizarErroProvedor(erro: string): string {
   if (/^O login não foi concluído:/i.test(limpo)) return limpo;
   if (/access_denied|cancel/i.test(limpo))
     return 'O login não foi concluído: a entrada foi cancelada. Toque no botão de novo para tentar.';
+  if (/invalid.?scope|scope.*invalid|escopo/i.test(limpo))
+    return 'O login pelo LinkedIn não foi concluído agora. Tente de novo ou entre com e-mail e senha.';
   if (/unsupported provider|provider is not enabled|not enabled/i.test(limpo))
     return 'O login não foi concluído: esta forma de entrar ainda não está disponível. Entre com e-mail e senha ou pelo link no e-mail.';
   if (/redirect/i.test(limpo))

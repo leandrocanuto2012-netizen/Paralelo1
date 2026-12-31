@@ -32,7 +32,7 @@ interface Props {
 }
 
 export const TEXTO_DESCRICAO_METAVERSO =
-  'Tela Metaverso. No meio do sistema solar fica você, como um sol radiante, com o nome ParaLelo. Ao redor giram as suas redes como planetas: WhatsApp, Facebook, Instagram e X — cada órbita gira num sentido e numa velocidade. As redes conectadas giram coloridas na órbita; as que ainda não estão conectadas aparecem cinzentas, fora da órbita, com o botão conectar. Toque no sol, no meio, para abrir a rede social. Toque num planeta para abrir aquela rede.';
+  'Tela Metaverso. No meio do sistema solar fica você, como um sol radiante, com o nome ParaLelo. Ao redor giram as suas redes como planetas: WhatsApp, Facebook, Instagram, LinkedIn e X — cada órbita gira num sentido e numa velocidade. As redes conectadas giram coloridas na órbita; as que ainda não estão conectadas aparecem cinzentas, fora da órbita, com o botão conectar. Toque no sol, no meio, para abrir a rede social. Toque num planeta para abrir aquela rede.';
 
 export default function Metaverso({ perfil, conexoes, privacidade, config, fotoColorida, onNavegar, onCentro }: Props) {
   useAnuncioTela(TEXTO_DESCRICAO_METAVERSO, config);

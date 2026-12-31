@@ -10,7 +10,7 @@ import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, Usua
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
 import { visivelParaGravar } from './visibilidade-rede';
-import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, mesclarUsuariosAdmin, sanitizarErroProvedor, type LoginAdminBruto, type UsuarioRedeAdmin } from './volta-login';
+import { CHAVE_CONVITE_PENDENTE, decidirVoltaLogin, destinoVoltaComConvite, mesclarUsuariosAdmin, montarUrlAutorizacaoBanco, sanitizarErroProvedor, type LoginAdminBruto, type UsuarioRedeAdmin } from './volta-login';
 import { filtrarComunidadesBusca } from './metaverso';
 import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type ModalidadeAgendamento, type StatusAgendamento, type StatusReceita, type StatusVinculo, type TipoAgendamento } from './saude';
 import type { DecisaoVoltaLogin } from './volta-login';
@@ -1336,7 +1336,7 @@ export function entrarComProvedorBanco(provedor: ProvedorBanco, destino?: string
   const volta =
     destino ||
     destinoVoltaComConvite(window.location.origin, window.location.pathname, window.location.search);
-  window.location.href = `${cfg.url}/auth/v1/authorize?provider=${provedor}&redirect_to=${encodeURIComponent(volta)}`;
+  window.location.href = montarUrlAutorizacaoBanco(cfg.url, provedor, volta);
   return null;
 }
 

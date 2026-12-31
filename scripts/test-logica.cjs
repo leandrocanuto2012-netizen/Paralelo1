@@ -2949,6 +2949,12 @@ test('LinkedIn: provedor OIDC oficial, sessão confirma conexão, manual não fi
   const sessao = metaverso.conexoesComSessaoBanco(base, { provedores: ['linkedin_oidc'], nome: 'Maria', email: 'maria@exemplo.com' });
   eq(sessao.linkedin.confirmado, true); eq(sessao.linkedin.origem, 'oauth');
   eq(metaverso.redesDoMetaverso(sessao).find((p) => p.chave === 'linkedin').conectado, true, 'sessão LinkedIn confirma');
+  const urlLinkedin = voltaLogin.montarUrlAutorizacaoBanco('https://exemplo.supabase.co', 'linkedin_oidc', 'https://paralelo1.onrender.com/?aba=metaverso&convite=abc');
+  const q = new URL(urlLinkedin).searchParams;
+  eq(q.get('provider'), 'linkedin_oidc'); eq(q.get('scopes'), 'openid profile email');
+  ok(!/r_liteprofile|r_emailaddress/.test(urlLinkedin), 'sem escopo legado LinkedIn');
+  eq([...q.keys()].filter((k) => k === 'scopes').length, 1, 'scopes sem duplicar');
+  ok(voltaLogin.sanitizarErroProvedor('invalid_scope').includes('LinkedIn'), 'erro escopo mensagem simples');
 });
 
 test('segurança: rate limit, URL https, upload estrito, headers e SQL sem dado sensível', () => {
