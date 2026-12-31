@@ -13,7 +13,7 @@
     "@types/react-dom": "^18.2.0",
     "espeak-phonemizer": "^0.2.0",
     "kokoro-js": "^1.2.1",
-    "typescript": "^5.4.0"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=18"
