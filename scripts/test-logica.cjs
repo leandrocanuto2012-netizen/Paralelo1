@@ -2451,9 +2451,10 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
     if (u.includes('/rest/v1/forum_mural') && init.method === 'POST') {
       const corpo = JSON.parse(init.body);
       mural = [{ id: 'm-novo', author_id: corpo.author_id, titulo: corpo.titulo, texto: corpo.texto,
-        foto_url: corpo.foto_url, foto_descricao: corpo.foto_descricao, created_at: new Date().toISOString(),
+        foto_url: corpo.foto_url, foto_descricao: corpo.foto_descricao, moderation_status: corpo.moderation_status,
+        created_at: new Date().toISOString(),
         profiles: { name: 'Eu', handle: 'eu' } }, ...mural];
-      return json({}, 201);
+      return json([{ id: 'm-novo' }], 201);
     }
     if (u.includes('/rest/v1/forum_mural') && init.method === 'DELETE') {
       const id = u.split('id=eq.')[1];
@@ -2461,7 +2462,7 @@ test('buscas areas: farmacia/clinica/medico aprovado, pendente fora, mentor decl
       mural = mural.filter((m) => !(m.id === id && m.author_id === 'eu'));
       return json(mural.length < antes ? [{ id }] : []);
     }
-    if (u.includes('/rest/v1/forum_mural')) return json(mural);
+    if (u.includes('/rest/v1/forum_mural')) return json(u.includes('id=eq.') ? mural.filter((m) => m.id === u.split('id=eq.')[1].split('&')[0]) : mural);
     return json({}, 404);
   };
   global.localStorage.clear(); global.sessionStorage.clear();
@@ -3094,4 +3095,76 @@ test('gate banco-real: Gmail sem perfil trava, completo libera, storage sensíve
   ok(page.includes('Complete seu cadastro para usar a rede') && page.includes('Migrar meu cadastro deste aparelho'), 'tela travada + migração consentida');
   const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
   ok(bancoSrc.includes('sessionStorage') && bancoSrc.includes('criarTopicoBanco'), 'token só sessão da aba; tópico confirmado');
+});
+
+test('moderação persistência: retido grava banco, aprovação relê, F5 não some', () => {
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(bancoSrc.includes('image_url: post.foto') && bancoSrc.includes('video_url: post.video'), 'post envia foto/vídeo ao banco');
+  ok(bancoSrc.includes("statusModeracao: 'liberado' | 'retido'"), 'retido grava com status');
+  ok(bancoSrc.includes('decidirModeracaoBanco') && bancoSrc.includes("moderation_status: status"), 'decisão Admin grava status');
+  ok(bancoSrc.includes('buscarRetidosModeracaoBanco'), 'fila Admin relê retidos do banco');
+  ok(bancoSrc.includes('buscarMomentosBanco') && bancoSrc.includes('buscarTopicosBanco'), 'momento/tópico relidos do banco');
+  ok(!page.includes('void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined)'), 'aprovação sem fire-and-forget');
+  ok(page.includes("decidirModeracaoBanco('post', post.bancoId, decisao)"), 'aprovar post aguarda banco');
+  ok(bancoSrc.includes('visivelNaRede:false'), 'vínculo mínimo sem forçar visível');
+  ok(bancoSrc.includes('criar-perfil-sem-handle-duplicado'), 'handle órfão não quebra vínculo');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-moderacao-persistencia.sql'), 'utf8');
+  ok(sql.includes('video_url') && sql.includes('mural_editar_dono_admin') && !/tanko|leandrocanuto/i.test(sql), 'SQL mídia/moderação sem nome forçado');
+});
+
+test('moderação funcional: post foto retido grava, Admin aprova, F5 relê com foto', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  const perfilEu = { id: 'eu', name: 'Leandro', handle: null, bio: null, avatar_url: null, account_type: 'pessoal', business_status: 'pendente', visivel_na_rede: false };
+  global.fetch = async (url, init = {}) => {
+    const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+    const u = decodeURIComponent(url);
+    if (u.includes('/rpc/meu_perfil')) return json([perfilEu]);
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      const linha = { id: 'p-foto', ...corpo, created_at: new Date().toISOString(), profiles: { name: 'Leandro', handle: null, visivel_na_rede: false, account_type: 'pessoal', business_status: 'pendente' } };
+      posts = [linha, ...posts];
+      return json([{ id: 'p-foto' }], 201);
+    }
+    if (u.includes('/rest/v1/posts') && init.method === 'PATCH') {
+      const corpo = JSON.parse(init.body);
+      posts = posts.map((x) => ({ ...x, ...corpo }));
+      return json(posts);
+    }
+    if (u.includes('/rest/v1/posts')) {
+      if (u.includes('id=eq.')) return json(posts.filter((x) => x.id === u.split('id=eq.')[1].split('&')[0]));
+      if (u.includes('moderation_status=eq.retido')) return json(posts.filter((x) => x.moderation_status === 'retido'));
+      return json(posts);
+    }
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments')) return json([]);
+    return json({}, 404);
+  };
+  global.localStorage.clear(); global.sessionStorage.clear();
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'eu', email: 'eu@exemplo.com',
+  }));
+  const foto = 'data:image/png;base64,AAA';
+  const post = { id: 'local-1', texto: 'Audiodescrição desde a estreia', cor: 'verde', comunidade: null, foto,
+    fotoDescricao: 'Logo LC verde do ParaLelo', visibilidade: 'publico',
+    moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() },
+    criadoEm: Date.now(), reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  const gravado = await bancoMod.publicarPostBanco(post, undefined, 'retido');
+  ok(gravado && gravado.bancoId === 'p-foto', 'retido gravou no banco com foto');
+  eq(posts[0].image_url, foto, 'foto foi ao banco');
+  eq(posts[0].moderation_status, 'retido', 'status retido no banco');
+  const fila = await bancoMod.buscarRetidosModeracaoBanco();
+  eq(fila.posts.map((x) => x.bancoId), ['p-foto'], 'fila Admin relê retido do banco');
+  eq(fila.posts[0].foto, foto, 'fila traz a foto');
+  const aprovou = await bancoMod.decidirModeracaoBanco('post', 'p-foto', 'aprovar');
+  eq(aprovou, true, 'aprovação gravou e releu');
+  const feed = await bancoMod.buscarPostsBanco();
+  eq(feed.map((x) => x.bancoId), ['p-foto'], 'F5: post aprovado continua no feed do autor');
+  eq(feed[0].foto, foto, 'F5: foto continua');
+  eq(feed[0].fotoDescricao, 'Logo LC verde do ParaLelo', 'F5: descrição continua');
 });

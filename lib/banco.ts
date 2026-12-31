@@ -6,7 +6,7 @@
 // nada aqui quebra o uso local-first, e nenhum sucesso é fingido:
 // toda função devolve o erro real do ParaLelo para a tela mostrar.
 
-import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, UsuarioBloqueado } from './types';
+import type { AlertaAdmin, Denuncia, Momento, Perfil, Post, RegistroAcesso, Topico, UsuarioBloqueado } from './types';
 import type { DadosEmpresa, StatusValidacaoEmpresa, ValidacaoEmpresa } from './cadastro';
 import { statusValidacaoEmpresa } from './cadastro';
 import { visivelParaGravar } from './visibilidade-rede';
@@ -731,6 +731,14 @@ export async function sincronizarPerfilBanco(perfil: Perfil): Promise<boolean> {
       texto = await registrarDiagnosticoBancoResposta('criar-perfil-basico', resp);
     }
     if (/duplicate key|unique constraint|23505|profiles_handle/i.test(texto)) {
+      // @ já ocupado por outra linha (ex.: perfil órfão antigo) não pode
+      // quebrar o vínculo login->perfil nem o post do Admin: grava sem
+      // handle (ou mantendo o handle atual) e preserva a visibilidade
+      // escolhida — nunca força visível nem rouba o @ de outro.
+      const semHandle: Record<string, unknown> = { ...completo, handle: linhaAtual ? (linhaAtual.handle ?? null) : null };
+      resp = await enviar(semHandle);
+      if (await confirmarResposta(resp.clone())) { ultimoErroPerfilUsuario = null; return true; }
+      texto = await registrarDiagnosticoBancoResposta('criar-perfil-sem-handle-duplicado', resp);
       ultimoErroPerfilUsuario = 'Esse usuário (@) já está em uso. Escolha outro @ e toque em salvar de novo.';
     } else if (/foreign key|23503/i.test(texto)) {
       ultimoErroPerfilUsuario = 'Seu login foi criado, mas o cadastro não vinculou. Toque em salvar de novo; se continuar, saia e entre outra vez.';
@@ -870,6 +878,8 @@ interface PostBanco {
   id: string;
   author_id: string;
   content: string;
+  image_url?: string | null;
+  video_url?: string | null;
   image_description: string | null;
   created_at: string;
   visibility?: string | null;
@@ -929,10 +939,11 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
       idsBloqueadosBanco(sessao.usuarioId).catch(() => new Set<string>()),
       comunidadesMembroBanco(sessao.usuarioId),
     ]);
-    const selectNovo = 'id,author_id,content,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectNovo = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectSemVideo = 'id,author_id,content,image_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectLegado = 'id,author_id,content,image_description,created_at,profiles(name,handle)';
     const buscar = async (filtroAutor: string, max: number): Promise<PostBanco[] | null> => {
-      for (const select of [selectNovo, selectLegado]) {
+      for (const select of [selectNovo, selectSemVideo, selectLegado]) {
         const resp = await fetchComTimeout(
           `${cfg.url}/rest/v1/posts?select=${select}${filtroAutor}&order=created_at.desc&limit=${max}`,
           { headers: cabecalhos(cfg.chave, sessao.accessToken) },
@@ -982,6 +993,8 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
         texto: l.content,
         cor: 'verde' as Post['cor'],
         comunidade,
+        foto: l.image_url || undefined,
+        video: l.video_url || undefined,
         fotoDescricao: l.image_description || undefined,
         criadoEm: Date.parse(l.created_at) || Date.now(),
         reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
@@ -1032,51 +1045,103 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
 // Grava o post no ParaLelo como o dono logado e devolve o id gravado.
 // Visibilidade privada/só amigos/comunidade só grava se as colunas do
 // SQL do feed existirem: sem elas, recusa em vez de vazar como público.
-export async function publicarPostBanco(post: Post, perfil: Perfil): Promise<{ bancoId: string; autorId: string } | null> {
+export async function publicarPostBanco(
+  post: Post,
+  perfil?: Perfil,
+  statusModeracao: 'liberado' | 'retido' = post.moderacao?.status === 'retido' ? 'retido' : 'liberado',
+): Promise<{ bancoId: string; autorId: string } | null> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) return null;
-  const perfilOk = await sincronizarPerfilBancoConfirmado(perfil).catch(() => null);
-  if (!perfilOk?.ok) return null;
+  // Vínculo login->perfil regularizado sem depender do perfil local
+  // (handle duplicado/órfão/invisível não quebra o post do Admin) e
+  // sem forçar visível: garantir cria mínimo invisível se faltar.
+  if (!(await garantirMeuPerfilBanco())) {
+    registrarDiagnosticoBanco({ operacao: 'publicar-post-sem-perfil', categoria: 'banco', mensagemAdmin: 'Post não gravado: login sem perfil vinculado e criação do perfil mínimo falhou.', em: Date.now() });
+    return null;
+  }
+  void perfil;
   const visibilidade = post.visibilidade || 'publico';
-  const corpoNovo = {
+  const corpoNovo: Record<string, unknown> = {
     author_id: sessao.usuarioId,
     content: post.texto,
+    image_url: post.foto || null,
+    video_url: post.video || null,
     image_description: post.fotoDescricao || null,
     visibility: visibilidade,
     community_name: post.comunidade || null,
-    moderation_status: 'liberado',
+    moderation_status: statusModeracao,
   };
-  const corpoLegado = {
-    author_id: sessao.usuarioId,
-    content: post.texto,
-    image_description: post.fotoDescricao || null,
-  };
+  const tentar = async (corpo: Record<string, unknown>) => fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
+    method: 'POST',
+    headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
+    body: JSON.stringify(corpo),
+  });
   try {
-    let resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
-      method: 'POST',
-      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
-      body: JSON.stringify(corpoNovo),
-    });
+    let resp = await tentar(corpoNovo);
     if (!resp.ok) {
       const texto = await resp.clone().text().catch(() => '');
-      const colunaAusente = /visibility|community_name|moderation_status|PGRST204|schema cache/i.test(texto);
-      if (!colunaAusente || visibilidade !== 'publico') return null;
-      resp = await fetchComTimeout(`${cfg.url}/rest/v1/posts`, {
-        method: 'POST',
-        headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
-        body: JSON.stringify(corpoLegado),
-      });
-      if (!resp.ok) return null;
+      const colunaAusente = /visibility|community_name|moderation_status|video_url|PGRST204|schema cache/i.test(texto);
+      // Sem as colunas novas, só grava legado se nada se perder: post
+      // retido/vídeo/privado sem coluna vazaria ou sumiria — recusa
+      // honesta e a tentativa fica retida para aprovar de novo.
+      if (!colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video) {
+        await registrarDiagnosticoBancoResposta('publicar-post', resp);
+        return null;
+      }
+      const { visibility: _v, community_name: _c, moderation_status: _m, video_url: _vid, ...legado } = corpoNovo;
+      resp = await tentar(legado);
+      if (!resp.ok) { await registrarDiagnosticoBancoResposta('publicar-post-legado', resp); return null; }
     }
     const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
     if (!bancoId) return null;
-    const volta = await linhasBanco<{ id: string }>(`posts?select=id&id=eq.${encodeURIComponent(bancoId)}`).catch(() => null);
-    return volta?.length ? { bancoId, autorId: sessao.usuarioId } : null;
+    // Relê conferindo foto/vídeo/status: gravado de verdade, não só 201.
+    const volta = await linhasBanco<Record<string, unknown>>(
+      `posts?select=id,image_url,video_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
+    ).catch(() => null);
+    const linha = volta?.[0];
+    if (!linha) return null;
+    if (post.foto && linha.image_url !== post.foto) return null;
+    if (post.video && linha.video_url !== post.video) return null;
+    if (linha.moderation_status && linha.moderation_status !== statusModeracao) return null;
+    return { bancoId, autorId: sessao.usuarioId };
   } catch {
     return null;
   }
+}
+
+// Decisão de moderação gravada e relida no banco (post/momento/
+// tópico/mural): aprovar só libera na tela depois desta confirmação;
+// falhar mantém retido, sem sucesso falso e sem sumir no F5.
+export type TipoModeracaoBanco = 'post' | 'momento' | 'topico' | 'mural';
+const TABELA_MODERACAO: Record<TipoModeracaoBanco, string> = {
+  post: 'posts', momento: 'momentos', topico: 'forum_topics', mural: 'forum_mural',
+};
+export async function decidirModeracaoBanco(
+  tipo: TipoModeracaoBanco,
+  bancoId: string,
+  decisao: 'aprovar' | 'rejeitar',
+): Promise<boolean> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao || !bancoId) return false;
+  const status = decisao === 'aprovar' ? 'liberado' : 'rejeitado';
+  const tabela = TABELA_MODERACAO[tipo];
+  const resp = await restBanco(`${tabela}?id=eq.${encodeURIComponent(bancoId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ moderation_status: status }),
+  }).catch(() => null);
+  if (!resp?.ok) {
+    if (resp) await registrarDiagnosticoBancoResposta(`moderar-${tipo}`, resp);
+    return false;
+  }
+  const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
+  if (!Array.isArray(linhas) || !linhas.length) return false;
+  const volta = await linhasBanco<Record<string, unknown>>(
+    `${tabela}?select=id,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
+  ).catch(() => null);
+  return volta?.[0]?.moderation_status === status;
 }
 
 // Exclui o post NO BANCO (RLS só deixa o dono). true só se o banco
@@ -1160,24 +1225,90 @@ export async function excluirComentarioBanco(bancoId: string): Promise<boolean> 
   }
 }
 
-export async function publicarMomentoBanco(momento: Momento, perfil: Perfil): Promise<boolean> {
-  const cfg = base();
+export async function publicarMomentoBanco(
+  momento: Momento,
+  perfil?: Perfil,
+  statusModeracao: 'liberado' | 'retido' = momento.moderacao?.status === 'retido' ? 'retido' : 'liberado',
+): Promise<{ bancoId: string; autorId: string } | null> {
   const sessao = await sessaoBancoValida();
-  if (!cfg || !sessao) return false;
-  await sincronizarPerfilBanco(perfil);
-  try {
-    const resp = await fetch(`${cfg.url}/rest/v1/momentos`, {
-      method: 'POST',
-      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=minimal' },
-      body: JSON.stringify({
-        author_id: sessao.usuarioId,
-        description: momento.fotoDescricao || momento.texto || null,
-      }),
-    });
-    return resp.ok;
-  } catch {
-    return false;
+  if (!sessao) return null;
+  if (!(await garantirMeuPerfilBanco())) return null;
+  void perfil;
+  const midia = momento.foto || momento.video || null;
+  const corpo: Record<string, unknown> = {
+    author_id: sessao.usuarioId,
+    media_url: midia,
+    description: momento.fotoDescricao || momento.texto || null,
+    moderation_status: statusModeracao,
+  };
+  let resp = await restBanco('momentos', {
+    method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(corpo),
+  }).catch(() => null);
+  if (!resp?.ok) {
+    const texto = resp ? await resp.clone().text().catch(() => '') : '';
+    // Sem a coluna de moderação, momento retido NÃO grava liberado.
+    if (!/moderation_status|PGRST204|schema cache/i.test(texto) || statusModeracao !== 'liberado') {
+      if (resp) await registrarDiagnosticoBancoResposta('publicar-momento', resp);
+      return null;
+    }
+    const { moderation_status: _m, ...legado } = corpo;
+    resp = await restBanco('momentos', {
+      method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(legado),
+    }).catch(() => null);
+    if (!resp?.ok) return null;
   }
+  const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
+  const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
+  if (!bancoId) return null;
+  const volta = await linhasBanco<Record<string, unknown>>(
+    `momentos?select=id,media_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
+  ).catch(() => null);
+  const linha = volta?.[0];
+  if (!linha || (midia && linha.media_url !== midia)) return null;
+  if (linha.moderation_status && linha.moderation_status !== statusModeracao) return null;
+  return { bancoId, autorId: sessao.usuarioId };
+}
+
+// Momentos reais do banco (liberados vigentes + retidos do próprio/
+// Admin para a fila). F5/outro aparelho relê daqui, não do aparelho.
+export async function buscarMomentosBanco(): Promise<Momento[]> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return [];
+  const selects = [
+    'id,author_id,media_url,description,created_at,expires_at,moderation_status,profiles(name,handle)',
+    'id,author_id,media_url,description,created_at,expires_at,profiles(name,handle)',
+  ];
+  for (const select of selects) {
+    const linhas = await linhasBanco<Record<string, unknown>>(
+      `momentos?select=${select}&order=created_at.desc&limit=100`,
+    ).catch(() => null);
+    if (!linhas) continue;
+    const agora = Date.now();
+    return linhas
+      .filter((l) => {
+        const status = String(l.moderation_status || 'liberado');
+        if (status === 'rejeitado') return false;
+        const expira = Date.parse(String(l.expires_at || '')) || 0;
+        return expira > agora || status === 'retido';
+      })
+      .map((l): Momento => {
+        const midia = typeof l.media_url === 'string' && l.media_url ? l.media_url : undefined;
+        const ehVideo = Boolean(midia && /^data:video\//i.test(midia));
+        const status = String(l.moderation_status || 'liberado');
+        return {
+          id: `banco-${String(l.id)}`, bancoId: String(l.id), autorId: String(l.author_id || ''),
+          autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+          texto: typeof l.description === 'string' ? l.description : undefined,
+          foto: ehVideo ? undefined : midia, video: ehVideo ? midia : undefined,
+          fotoDescricao: typeof l.description === 'string' ? l.description : undefined,
+          moderacao: status === 'retido'
+            ? { status: 'retido', motivo: 'moderacao-banco', criadoEm: Date.parse(String(l.created_at || '')) || agora }
+            : undefined,
+          criadoEm: Date.parse(String(l.created_at || '')) || agora,
+        };
+      });
+  }
+  return [];
 }
 
 // ---------- Administrador no ParaLelo (nada local) ----------
@@ -2121,8 +2252,9 @@ export async function salvarLocalizacaoContatoBanco(input: {
 
 // Admin/comum logado sem linha em profiles quebrava a FK de
 // amizades/posts (caso Tanko 30/12): garante perfil mínimo real
-// vinculado ao login antes de gravar relação. Visível porque a
-// pessoa está agindo na rede; pode desmarcar no cadastro/perfil.
+// vinculado ao login antes de gravar relação. Nasce INVISÍVEL:
+// regularizar vínculo nunca força "Ficar visível na rede" — quem
+// marca é a pessoa no cadastro/perfil.
 export async function garantirMeuPerfilBanco(): Promise<boolean> {
   const sessao = await sessaoBancoValida();
   if (!sessao?.usuarioId) return false;
@@ -2133,7 +2265,7 @@ export async function garantirMeuPerfilBanco(): Promise<boolean> {
   const perfilMinimo = {
     nome: sessao.nomeProvedor || baseHandle,
     usuario: `@${baseHandle}${sessao.usuarioId.replace(/-/g,'').slice(0,4)}`,
-    bio: '', cidade:'', uf:'', email:sessao.email, whatsapp:'', tipoConta:'pessoal' as const, visivelNaRede:true,
+    bio: '', cidade:'', uf:'', email:sessao.email, whatsapp:'', tipoConta:'pessoal' as const, visivelNaRede:false,
   } as unknown as Perfil;
   return sincronizarPerfilBanco(perfilMinimo);
 }
@@ -2444,6 +2576,7 @@ export interface PublicacaoMural {
   fotoDescricao?: string;
   criadoEm: number;
   meu: boolean;
+  moderacao?: 'retido' | 'liberado' | 'rejeitado';
 }
 export async function listarMuralBanco(): Promise<{
   estado: 'sem-sessao' | 'ok' | 'erro';
@@ -2455,12 +2588,18 @@ export async function listarMuralBanco(): Promise<{
   try {
     const [linhas, bloqueados] = await Promise.all([
       linhasBanco<Record<string, unknown>>(
-        'forum_mural?select=id,author_id,titulo,texto,foto_url,foto_descricao,created_at,profiles(name,handle)' +
+        'forum_mural?select=id,author_id,titulo,texto,foto_url,foto_descricao,moderation_status,created_at,profiles(name,handle)' +
           '&order=created_at.desc&limit=50',
       ),
       idsBloqueadosBanco(sessao.usuarioId),
     ]);
-    if (linhas === null) {
+    let linhasOk = linhas;
+    if (linhasOk === null) {
+      linhasOk = await linhasBanco<Record<string, unknown>>(
+        'forum_mural?select=id,author_id,titulo,texto,foto_url,foto_descricao,created_at,profiles(name,handle)&order=created_at.desc&limit=50',
+      ).catch(() => null);
+    }
+    if (linhasOk === null) {
       return {
         estado: 'erro', publicacoes: [],
         mensagem: 'Não foi possível concluir agora. Tente novamente.',
@@ -2468,8 +2607,9 @@ export async function listarMuralBanco(): Promise<{
     }
     return {
       estado: 'ok',
-      publicacoes: linhas
+      publicacoes: linhasOk
         .filter((l) => !bloqueados.has(String(l.author_id)))
+        .filter((l) => String(l.moderation_status || 'liberado') === 'liberado' || String(l.author_id) === sessao.usuarioId)
         .map((l): PublicacaoMural => ({
           id: String(l.id),
           autorId: String(l.author_id),
@@ -2483,6 +2623,8 @@ export async function listarMuralBanco(): Promise<{
           fotoDescricao: typeof l.foto_descricao === 'string' && l.foto_descricao ? l.foto_descricao : undefined,
           criadoEm: Date.parse(String(l.created_at || '')) || 0,
           meu: String(l.author_id) === sessao.usuarioId,
+          moderacao: (['retido', 'liberado', 'rejeitado'].includes(String(l.moderation_status))
+            ? String(l.moderation_status) : 'liberado') as PublicacaoMural['moderacao'],
         })),
     };
   } catch {
@@ -2494,28 +2636,48 @@ export async function publicarMuralBanco(input: {
   texto: string;
   foto?: string;
   fotoDescricao?: string;
-}): Promise<{ ok: boolean; mensagem: string }> {
+  statusModeracao?: 'liberado' | 'retido';
+}): Promise<{ ok: boolean; mensagem: string; id?: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na conta ParaLelo para publicar no mural. Nada foi fingido.' };
   if (!input.texto.trim()) return { ok: false, mensagem: 'Escreva o aviso antes de publicar no mural.' };
   if (input.foto && !(input.fotoDescricao || '').trim()) {
     return { ok: false, mensagem: 'Foto no mural precisa de descrição, para quem não pode ver. Descreva a foto e publique de novo.' };
   }
+  if (!(await garantirMeuPerfilBanco())) {
+    return { ok: false, mensagem: 'Complete seu cadastro para publicar no mural. Nada foi fingido.' };
+  }
+  const status = input.statusModeracao || 'liberado';
   const resp = await restBanco('forum_mural', {
     method: 'POST',
-    headers: { Prefer: 'return=minimal' },
+    headers: { Prefer: 'return=representation' },
     body: JSON.stringify({
       author_id: sessao.usuarioId,
       titulo: (input.titulo || '').trim() || null,
       texto: input.texto.trim(),
       foto_url: input.foto || null,
       foto_descricao: input.foto ? (input.fotoDescricao || '').trim() : null,
+      moderation_status: status,
     }),
   });
   if (!resp?.ok) {
-    return { ok: false, mensagem: 'Não foi possível concluir agora. Tente novamente.' };
+    if (resp) await registrarDiagnosticoBancoResposta('publicar-mural', resp);
+    return { ok: false, mensagem: status === 'retido'
+      ? 'Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'
+      : 'Não foi possível concluir agora. Tente novamente.' };
   }
-  return { ok: true, mensagem: 'Publicado no mural e gravado. ✓' };
+  const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
+  const id = Array.isArray(linhas) ? linhas[0]?.id : undefined;
+  if (!id) return { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+  const volta = await linhasBanco<Record<string, unknown>>(
+    `forum_mural?select=id,foto_url,moderation_status&id=eq.${encodeURIComponent(id)}`,
+  ).catch(() => null);
+  if (!volta?.length || (input.foto && volta[0].foto_url !== input.foto)) {
+    return { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+  }
+  return { ok: true, id, mensagem: status === 'retido'
+    ? 'Foto guardada para verificação. Ela só aparece no mural depois da aprovação.'
+    : 'Publicado no mural e gravado. ✓' };
 }
 export async function excluirMuralBanco(id: string): Promise<boolean> {
   const resp = await restBanco(`forum_mural?id=eq.${encodeURIComponent(id)}`, {
@@ -3301,10 +3463,14 @@ export async function sincronizarPerfilBancoConfirmado(
 export async function criarTopicoBanco(input: {
   titulo: string;
   texto: string;
+  foto?: string;
   fotoDescricao?: string;
+  statusModeracao?: 'liberado' | 'retido';
 }): Promise<{ ok: boolean; mensagem: string; id?: string }> {
   const sessao = await sessaoBancoValida();
   if (!sessao) return { ok: false, mensagem: 'Entre na sua conta ParaLelo para publicar. Nada foi publicado.' };
+  if (!(await garantirMeuPerfilBanco())) return { ok: false, mensagem: 'Complete seu cadastro para publicar. Nada foi publicado.' };
+  const status = input.statusModeracao || 'liberado';
   const resp = await restBanco('forum_topics', {
     method: 'POST',
     headers: { Prefer: 'return=representation' },
@@ -3312,17 +3478,110 @@ export async function criarTopicoBanco(input: {
       author_id: sessao.usuarioId,
       title: input.titulo.trim(),
       content: input.texto.trim(),
+      image_url: input.foto || null,
       image_description: input.fotoDescricao?.trim() || null,
+      moderation_status: status,
     }),
   });
-  if (!resp?.ok) return { ok: false, mensagem: 'Não foi publicado agora. Tente novamente.' };
+  if (!resp?.ok) {
+    if (resp) await registrarDiagnosticoBancoResposta('criar-topico', resp);
+    return { ok: false, mensagem: status === 'retido'
+      ? 'Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'
+      : 'Não foi publicado agora. Tente novamente.' };
+  }
   const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
   const id = Array.isArray(linhas) ? linhas[0]?.id : undefined;
   if (!id) return { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
-  const volta = await linhasBanco<{ id: string }>(`forum_topics?select=id&id=eq.${encodeURIComponent(id)}`).catch(() => null);
-  return volta?.length
-    ? { ok: true, mensagem: 'Publicado e confirmado. ✓', id }
-    : { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+  const volta = await linhasBanco<Record<string, unknown>>(
+    `forum_topics?select=id,image_url,moderation_status&id=eq.${encodeURIComponent(id)}`,
+  ).catch(() => null);
+  if (!volta?.length || (input.foto && volta[0].image_url !== input.foto)) {
+    return { ok: false, mensagem: 'Não consegui confirmar a publicação. Tente novamente.' };
+  }
+  return { ok: true, mensagem: status === 'retido'
+    ? 'Foto guardada para verificação. O tópico só aparece depois da aprovação.'
+    : 'Publicado e confirmado. ✓', id };
+}
+
+// Tópicos reais do banco (liberados + retidos do próprio/Admin).
+export async function buscarTopicosBanco(): Promise<Topico[]> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return [];
+  const selects = [
+    'id,author_id,title,content,image_url,image_description,moderation_status,created_at,profiles(name,handle)',
+    'id,author_id,title,content,created_at,profiles(name,handle)',
+  ];
+  for (const select of selects) {
+    const linhas = await linhasBanco<Record<string, unknown>>(
+      `forum_topics?select=${select}&order=created_at.desc&limit=100`,
+    ).catch(() => null);
+    if (!linhas) continue;
+    return linhas
+      .filter((l) => String(l.moderation_status || 'liberado') !== 'rejeitado')
+      .map((l): Topico => ({
+        id: `banco-${String(l.id)}`, bancoId: String(l.id), autorId: String(l.author_id || ''),
+        autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+        titulo: String(l.title || ''), texto: String(l.content || ''), comunidade: null,
+        foto: typeof l.image_url === 'string' && l.image_url ? l.image_url : undefined,
+        fotoDescricao: typeof l.image_description === 'string' ? l.image_description : undefined,
+        moderacao: String(l.moderation_status || '') === 'retido'
+          ? { status: 'retido', motivo: 'moderacao-banco', criadoEm: Date.parse(String(l.created_at || '')) || Date.now() }
+          : undefined,
+        criadoEm: Date.parse(String(l.created_at || '')) || Date.now(),
+        respostas: [],
+      }));
+  }
+  return [];
+}
+
+// Fila de moderação REAL do banco: Admin aprova de qualquer aparelho
+// o que ficou retido (post/momento/tópico/mural), com foto/vídeo.
+export interface RetidosModeracaoBanco {
+  posts: Post[]; momentos: Momento[]; topicos: Topico[]; mural: PublicacaoMural[];
+}
+export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBanco> {
+  const vazio: RetidosModeracaoBanco = { posts: [], momentos: [], topicos: [], mural: [] };
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return vazio;
+  const [postsL, momentos, topicos, muralL] = await Promise.all([
+    linhasBanco<Record<string, unknown>>(
+      'posts?select=id,author_id,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
+    ).catch(() => null),
+    buscarMomentosBanco().catch(() => [] as Momento[]),
+    buscarTopicosBanco().catch(() => [] as Topico[]),
+    linhasBanco<Record<string, unknown>>(
+      'forum_mural?select=id,author_id,titulo,texto,foto_url,foto_descricao,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
+    ).catch(() => null),
+  ]);
+  return {
+    posts: (postsL || []).map((l): Post => ({
+      id: `banco-${String(l.id)}`, bancoId: String(l.id), autorId: String(l.author_id || ''),
+      autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+      autorUsuario: (l.profiles as { handle?: string } | null)?.handle
+        ? `@${String((l.profiles as { handle?: string }).handle).replace(/^@/, '')}` : undefined,
+      texto: String(l.content || ''), cor: 'verde', comunidade: (l.community_name as string) || null,
+      foto: typeof l.image_url === 'string' && l.image_url ? l.image_url : undefined,
+      video: typeof l.video_url === 'string' && l.video_url ? l.video_url : undefined,
+      fotoDescricao: typeof l.image_description === 'string' ? l.image_description : undefined,
+      visibilidade: (['publico', 'amigos', 'comunidade', 'so-eu'].includes(String(l.visibility))
+        ? String(l.visibility) : 'publico') as Post['visibilidade'],
+      moderacao: { status: 'retido', motivo: 'moderacao-banco', criadoEm: Date.parse(String(l.created_at || '')) || Date.now() },
+      criadoEm: Date.parse(String(l.created_at || '')) || Date.now(),
+      reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [],
+    })),
+    momentos: momentos.filter((m) => m.moderacao?.status === 'retido'),
+    topicos: topicos.filter((t) => t.moderacao?.status === 'retido'),
+    mural: (muralL || []).map((l): PublicacaoMural => ({
+      id: String(l.id), autorId: String(l.author_id || ''),
+      autor: (l.profiles as { name?: string } | null)?.name || 'ParaLelo',
+      titulo: typeof l.titulo === 'string' && l.titulo ? l.titulo : undefined,
+      texto: String(l.texto || ''),
+      foto: typeof l.foto_url === 'string' && l.foto_url ? l.foto_url : undefined,
+      fotoDescricao: typeof l.foto_descricao === 'string' ? l.foto_descricao : undefined,
+      criadoEm: Date.parse(String(l.created_at || '')) || Date.now(),
+      meu: String(l.author_id) === sessao.usuarioId, moderacao: 'retido',
+    })),
+  };
 }
 
 // ---------- Perfil público clicável (todos os perfis) ----------

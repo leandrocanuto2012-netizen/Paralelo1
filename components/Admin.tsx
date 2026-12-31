@@ -21,7 +21,7 @@ import type {
 import type { NumerosRede, TotaisRede } from '../lib/store';
 import { ROTULOS_MOTIVO_DENUNCIA } from '../lib/types';
 import type { Perfil } from '../lib/types';
-import type { EmpresaBanco } from '../lib/banco';
+import type { EmpresaBanco, PublicacaoMural } from '../lib/banco';
 import { statusValidacaoEmpresa } from '../lib/cadastro';
 import {
   EMAIL_ADMIN_CANONICO,
@@ -58,8 +58,9 @@ interface Props {
   momentos?: import('../lib/types').Momento[];
   topicos?: import('../lib/types').Topico[];
   grupos?: import('../lib/types').GrupoParaLelo[];
+  muralRetidos?: PublicacaoMural[];
   perfilFotoModeracao?: { foto: string; status: 'retido'; motivo: string; criadoEm: number };
-  onModerarMidia?: (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => void;
+  onModerarMidia?: (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil' | 'mural', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => void;
   amigos: Amigo[];
   familiares: Familiar[];
   convites: ConviteAmizade[];
@@ -523,11 +524,12 @@ export default function Admin(props: Props) {
         <h2>Moderação de fotos e vídeos</h2>
         <p className="card-sub">Foto/vídeo retido não está no ar. Aprove só o que pode publicar; rejeitar remove e registra reincidência. Dúvida clínica fica aqui para decisão humana.</p>
         {(() => {
-          const itens: { tipo: 'post'|'momento'|'topico'|'grupo'|'perfil'; id: string; grupoId?: string; titulo: string; foto?: string; video?: string; motivo: string }[] = [];
+          const itens: { tipo: 'post'|'momento'|'topico'|'grupo'|'perfil'|'mural'; id: string; grupoId?: string; titulo: string; foto?: string; video?: string; motivo: string }[] = [];
           posts.filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'post', id: x.id, titulo: `Post de ${x.autor || 'usuário'}: ${x.fotoDescricao || x.texto}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
           (props.momentos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'momento', id: x.id, titulo: `Momento: ${x.fotoDescricao || x.texto || 'vídeo'}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
           (props.topicos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'topico', id: x.id, titulo: `Fórum/comunidade: ${x.titulo}`, foto: x.foto, motivo: x.moderacao!.motivo }));
           (props.grupos || []).forEach((g) => g.publicacoes.filter((pub) => pub.moderacao?.status === 'retido').forEach((pub) => itens.push({ tipo: 'grupo', id: pub.id, grupoId: g.id, titulo: `Canal/comunidade ${g.nome}: ${pub.titulo || pub.texto}`, video: pub.url, motivo: pub.moderacao!.motivo })));
+          (props.muralRetidos || []).forEach((x) => itens.push({ tipo: 'mural', id: x.id, titulo: `Mural de ${x.autor}: ${x.fotoDescricao || x.titulo || x.texto}`, foto: x.foto, motivo: 'moderacao-banco' }));
           if (props.perfilFotoModeracao) itens.push({ tipo: 'perfil', id: 'perfil', titulo: 'Foto de perfil/profissional', foto: props.perfilFotoModeracao.foto, motivo: props.perfilFotoModeracao.motivo });
           if (!itens.length) return <p style={{ color: 'var(--muted)' }}>Nenhuma foto/vídeo aguardando moderação.</p>;
           return itens.map((item) => (

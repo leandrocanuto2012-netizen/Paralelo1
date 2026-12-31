@@ -169,6 +169,10 @@ import {
   bloquearUsuarioBanco,
   capturarSessaoBancoDaUrl,
   buscarPostsBanco,
+  buscarMomentosBanco,
+  buscarTopicosBanco,
+  buscarRetidosModeracaoBanco,
+  decidirModeracaoBanco,
   comentarPostBanco,
   excluirComentarioBanco,
   excluirMensagemDirectBanco,
@@ -203,7 +207,7 @@ import {
   entrarBanco,
   recuperacaoSenhaPendente,
 } from '../lib/banco';
-import type { EmpresaBanco, PerfilBanco } from '../lib/banco';
+import type { EmpresaBanco, PerfilBanco, PublicacaoMural } from '../lib/banco';
 import {
   empresaPodeUsarRede,
   resolverValidacaoEmpresa,
@@ -483,6 +487,7 @@ function App() {
   const [memberships, setMemberships] = useState<string[]>(membershipsPadrao());
   const [grupos, setGrupos] = useState<GrupoParaLelo[]>([]);
   const [topicos, setTopicos] = useState<Topico[]>([]);
+  const [muralRetidos, setMuralRetidos] = useState<PublicacaoMural[]>([]);
   const [conexoes, setConexoes] = useState<Conexoes>(conexoesPadrao());
   const [sessaoRedesBanco, setSessaoRedesBanco] = useState<SessaoRedesBanco | null>(null);
   const [externos, setExternos] = useState<LinkExterno[]>([]);
@@ -838,17 +843,40 @@ function App() {
   }, []);
 
 
-  // Semana 1 (banco de verdade): busca o feed gravado e junta
-  // com o local, sem duplicar. É isto que faz post de outro aparelho
-  // aparecer aqui. Sem banco/sem posts remotos, nada muda.
+  // Banco de verdade: feed, momentos, tópicos e (Admin) fila de
+  // moderação relidos do banco — F5/outro aparelho não depende do
+  // estado local. Retido do banco entra no estado para a fila do
+  // Admin, fora do feed público (filtro por status nas telas).
   useEffect(() => {
     if (!hidratado || restaurandoSessao) return;
-    void buscarPostsBanco()
-      .then((remotos) => {
-        if (!remotos.length) return;
-        setPosts((locais) => mesclarPostsBanco(locais, remotos));
-      })
-      .catch(() => undefined);
+    void Promise.all([
+      buscarPostsBanco().catch(() => []),
+      buscarMomentosBanco().catch(() => []),
+      buscarTopicosBanco().catch(() => []),
+      adminAutenticado ? buscarRetidosModeracaoBanco().catch(() => null) : Promise.resolve(null),
+    ]).then(([remotos, momentosBanco, topicosBanco, retidos]) => {
+      if (remotos.length || retidos?.posts.length) {
+        setPosts((locais) => {
+          const base = remotos.length ? mesclarPostsBanco(locais, remotos) : locais;
+          const ids = new Set(base.map((x) => x.bancoId).filter(Boolean));
+          const fila = (retidos?.posts || []).filter((x) => !ids.has(x.bancoId));
+          return [...fila, ...base];
+        });
+      }
+      if (momentosBanco.length) {
+        setMomentos((locais) => {
+          const ids = new Set(momentosBanco.map((x) => x.bancoId).filter(Boolean));
+          return [...momentosBanco, ...locais.filter((x) => !x.bancoId && x.moderacao?.status === 'retido' && !ids.has(x.bancoId))];
+        });
+      }
+      if (topicosBanco.length) {
+        setTopicos((locais) => {
+          const ids = new Set(topicosBanco.map((x) => x.bancoId).filter(Boolean));
+          return [...topicosBanco, ...locais.filter((x) => !x.bancoId && x.moderacao?.status === 'retido' && !ids.has(x.bancoId))];
+        });
+      }
+      if (retidos) setMuralRetidos(retidos.mural);
+    }).catch(() => undefined);
   }, [hidratado, tela, adminAutenticado, restaurandoSessao, falhaRestauracao]);
 
   // Persistir aqui é só preferência do aparelho. Chave da rede é
@@ -1340,21 +1368,26 @@ function App() {
         if (moderacao) {
           registrarMidia(input.comunidade ? 'comunidade' : 'post', moderacao.motivo);
           setAvisoErro('Foto/vídeo enviado para verificação. Ele só aparece depois da aprovação.');
-          void verificarMidia({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto || input.video })
-            .then((r) => {
-              if (r.decisao === 'liberar') {
-                setPosts((atuais) => {
-                  const liberados = atuais.map((x) => x.id === post.id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x);
-                  manterEstadoRede(CHAVES.posts, liberados);
-                  return liberados;
-                });
-                void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
-              } else if (r.decisao === 'bloquear') {
-                setPosts((atuais) => { const f = atuais.filter((x) => x.id !== post.id); manterEstadoRede(CHAVES.posts, f); return f; });
-                setAvisoErro(r.mensagem);
-              }
-            })
-            .catch(() => undefined);
+          // Retido GRAVA no banco já (foto/vídeo+descrição+status):
+          // Admin aprova de qualquer aparelho e F5 não some.
+          void (async () => {
+            const gravado = await publicarPostBanco(post, perfil, 'retido').catch(() => null);
+            if (!gravado) {
+              setAvisoErro('Não consegui guardar a foto/vídeo para verificação agora. Nada foi publicado; tente de novo.');
+              return;
+            }
+            setPosts((atuais) => atuais.map((x) => x.id === post.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
+            const r = await verificarMidia({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto || input.video }).catch(() => null);
+            if (r?.decisao === 'liberar') {
+              const ok = await decidirModeracaoBanco('post', gravado.bancoId, 'aprovar').catch(() => false);
+              if (ok) setPosts((atuais) => atuais.map((x) => x.bancoId === gravado.bancoId ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
+              else setAvisoErro('A foto/vídeo continua em verificação. Nada foi publicado ainda.');
+            } else if (r?.decisao === 'bloquear') {
+              await decidirModeracaoBanco('post', gravado.bancoId, 'rejeitar').catch(() => false);
+              setPosts((atuais) => atuais.filter((x) => x.bancoId !== gravado.bancoId));
+              setAvisoErro(r.mensagem);
+            }
+          })();
           alertarPerseguicao(post.texto);
           return null;
         }
@@ -1392,16 +1425,26 @@ function App() {
         if (moderacao) {
           registrarMidia('momento', moderacao.motivo);
           setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
-          void verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
-            .then((r) => {
-              if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.momentos, f); return f; });
-              else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
-            }).catch(() => undefined);
+          const momento = novos[0];
+          void (async () => {
+            const gravado = await publicarMomentoBanco(momento, perfil, 'retido').catch(() => null);
+            if (!gravado) { setAvisoErro('Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'); return; }
+            setMomentos((atuais) => atuais.map((x) => x.id === momento.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
+            const r = await verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
+            if (r?.decisao === 'liberar') {
+              const ok = await decidirModeracaoBanco('momento', gravado.bancoId, 'aprovar').catch(() => false);
+              if (ok) setMomentos((atuais) => atuais.map((x) => x.bancoId === gravado.bancoId ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
+            } else if (r?.decisao === 'bloquear') {
+              await decidirModeracaoBanco('momento', gravado.bancoId, 'rejeitar').catch(() => false);
+              setMomentos((atuais) => atuais.filter((x) => x.bancoId !== gravado.bancoId));
+              setAvisoErro(r.mensagem);
+            }
+          })();
           return null;
         }
         setMomentos(momentos);
-        void publicarMomentoBanco(novos[0], perfil).then((gravou) => {
-          if (gravou) setMomentos((atuais) => { const f = [novos[0], ...atuais]; manterEstadoRede(CHAVES.momentos, f); return f; });
+        void publicarMomentoBanco(novos[0], perfil).then((gravado) => {
+          if (gravado) setMomentos((atuais) => { const f = [{ ...novos[0], bancoId: gravado.bancoId, autorId: gravado.autorId }, ...atuais]; manterEstadoRede(CHAVES.momentos, f); return f; });
           else setAvisoErro('Não foi publicado agora. Tente novamente.');
         }).catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
         return null;
@@ -1422,11 +1465,21 @@ function App() {
         setMomentos(novos);
         registrarMidia('momento', moderacao.motivo);
         setAvisoErro('Vídeo enviado para verificação. Ele só aparece depois da aprovação.');
-        void verificarMidia({ tipo: 'video', contexto: 'momento', midia: video })
-          .then((r) => {
-            if (r.decisao === 'liberar') setMomentos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.momentos, f); return f; });
-            else if (r.decisao === 'bloquear') { setMomentos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.momentos, f); return f; }); setAvisoErro(r.mensagem); }
-          }).catch(() => undefined);
+        const momento = novos[0];
+        void (async () => {
+          const gravado = await publicarMomentoBanco(momento, perfil, 'retido').catch(() => null);
+          if (!gravado) { setAvisoErro('Não consegui guardar o vídeo para verificação agora. Nada foi publicado; tente de novo.'); return; }
+          setMomentos((atuais) => atuais.map((x) => x.id === momento.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
+          const r = await verificarMidia({ tipo: 'video', contexto: 'momento', midia: video }).catch(() => null);
+          if (r?.decisao === 'liberar') {
+            const ok = await decidirModeracaoBanco('momento', gravado.bancoId, 'aprovar').catch(() => false);
+            if (ok) setMomentos((atuais) => atuais.map((x) => x.bancoId === gravado.bancoId ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
+          } else if (r?.decisao === 'bloquear') {
+            await decidirModeracaoBanco('momento', gravado.bancoId, 'rejeitar').catch(() => false);
+            setMomentos((atuais) => atuais.filter((x) => x.bancoId !== gravado.bancoId));
+            setAvisoErro(r.mensagem);
+          }
+        })();
         return null;
       } catch (e) {
         return e instanceof Error ? e.message : 'Não consegui guardar o vídeo.';
@@ -1633,17 +1686,27 @@ function App() {
         if (moderacao) {
           registrarMidia('comunidade', moderacao.motivo);
           setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
-          void verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto })
-            .then((r) => {
-              if (r.decisao === 'liberar') setTopicos((atuais) => { const f = atuais.map((x) => x.id === novos[0].id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x); manterEstadoRede(CHAVES.topicos, f); return f; });
-              else if (r.decisao === 'bloquear') { setTopicos((atuais) => { const f = atuais.filter((x) => x.id !== novos[0].id); manterEstadoRede(CHAVES.topicos, f); return f; }); setAvisoErro(r.mensagem); }
-            }).catch(() => undefined);
+          const topico = novos[0];
+          void (async () => {
+            const gravado = await criarTopicoBanco({ titulo: input.titulo, texto: input.texto, foto: input.foto, fotoDescricao: input.fotoDescricao, statusModeracao: 'retido' }).catch(() => null);
+            if (!gravado?.ok || !gravado.id) { setAvisoErro(gravado?.mensagem || 'Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'); return; }
+            setTopicos((atuais) => atuais.map((x) => x.id === topico.id ? { ...x, bancoId: gravado.id } : x));
+            const r = await verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
+            if (r?.decisao === 'liberar') {
+              const ok = await decidirModeracaoBanco('topico', gravado.id, 'aprovar').catch(() => false);
+              if (ok) setTopicos((atuais) => atuais.map((x) => x.bancoId === gravado.id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
+            } else if (r?.decisao === 'bloquear') {
+              await decidirModeracaoBanco('topico', gravado.id, 'rejeitar').catch(() => false);
+              setTopicos((atuais) => atuais.filter((x) => x.bancoId !== gravado.id));
+              setAvisoErro(r.mensagem);
+            }
+          })();
           return null;
         }
         setTopicos(topicos);
         void criarTopicoBanco({ titulo: input.titulo, texto: input.texto, fotoDescricao: input.fotoDescricao })
           .then((r) => {
-            if (r.ok) setTopicos((atuais) => { const f = [novos[0], ...atuais]; manterEstadoRede(CHAVES.topicos, f); return f; });
+            if (r.ok) setTopicos((atuais) => { const f = [{ ...novos[0], bancoId: r.id }, ...atuais]; manterEstadoRede(CHAVES.topicos, f); return f; });
             else setAvisoErro(r.mensagem);
           })
           .catch(() => setAvisoErro('Não foi publicado agora. Tente novamente.'));
@@ -3027,21 +3090,75 @@ function App() {
 
 
   const moderarMidiaAcao = useCallback(
-    (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => {
+    (tipo: 'post' | 'momento' | 'topico' | 'grupo' | 'perfil' | 'mural', id: string, decisao: 'aprovar' | 'rejeitar', grupoId?: string) => {
       const agora = Date.now();
       const registro = decisao === 'aprovar' ? 'aprovou foto/vídeo retido' : 'rejeitou foto/vídeo retido (reincidência registrada)';
       registrarAcessoAcao(adminEmail || 'admin', `${registro}: ${tipo} ${id}`);
-      if (decisao === 'rejeitar') registrarMidia(tipo === 'perfil' ? 'perfil' : tipo === 'grupo' ? 'canal' : tipo === 'topico' ? 'comunidade' : tipo, 'rejeitado-admin');
+      if (decisao === 'rejeitar') registrarMidia(tipo === 'perfil' ? 'perfil' : tipo === 'grupo' ? 'canal' : tipo === 'topico' || tipo === 'mural' ? 'comunidade' : tipo, 'rejeitado-admin');
+      // Banco primeiro: só libera/remove na tela com gravação relida.
+      // Falhar mantém retido na fila e avisa — nunca some no F5 como
+      // se tivesse publicado, nem finge aprovação.
+      const falhou = () => setAvisoErro('Não consegui gravar a decisão agora. O item continua em verificação; tente aprovar de novo.');
       if (tipo === 'post') {
-        if (decisao === 'aprovar') {
-          const post = posts.find((x) => x.id === id);
-          setPosts((atuais) => { const f = atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x); manterEstadoRede(CHAVES.posts, f); return f; });
-          if (post) void publicarPostBanco({ ...post, moderacao: undefined }, perfil).catch(() => undefined);
-        } else setPosts((atuais) => { const f = atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.posts, f); return f; });
+        const post = posts.find((x) => x.id === id);
+        void (async () => {
+          if (post?.bancoId) {
+            const ok = await decidirModeracaoBanco('post', post.bancoId, decisao).catch(() => false);
+            if (!ok) { falhou(); return; }
+          } else if (decisao === 'aprovar' && post) {
+            // Legado só local: aprovar tenta gravar liberado de verdade.
+            const gravado = await publicarPostBanco({ ...post, moderacao: undefined }, perfil, 'liberado').catch(() => null);
+            if (!gravado) { falhou(); return; }
+            setPosts((atuais) => atuais.map((x) => x.id === id
+              ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } }
+              : x));
+            setAvisoErro('Aprovado e publicado no ParaLelo. ✓');
+            return;
+          }
+          if (decisao === 'aprovar') {
+            setPosts((atuais) => atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
+            setAvisoErro('Aprovado e publicado no ParaLelo. ✓');
+          } else setPosts((atuais) => atuais.filter((x) => x.id !== id));
+        })();
       } else if (tipo === 'momento') {
-        setMomentos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.momentos, f); return f; });
+        const momento = momentos.find((x) => x.id === id);
+        void (async () => {
+          if (momento?.bancoId) {
+            const ok = await decidirModeracaoBanco('momento', momento.bancoId, decisao).catch(() => false);
+            if (!ok) { falhou(); return; }
+          } else if (decisao === 'aprovar' && momento) {
+            const gravado = await publicarMomentoBanco({ ...momento, moderacao: undefined }, perfil, 'liberado').catch(() => null);
+            if (!gravado) { falhou(); return; }
+            setMomentos((atuais) => atuais.map((x) => x.id === id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
+            setAvisoErro('Aprovado e publicado no ParaLelo. ✓');
+            return;
+          }
+          if (decisao === 'aprovar') setMomentos((atuais) => atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
+          else setMomentos((atuais) => atuais.filter((x) => x.id !== id));
+        })();
       } else if (tipo === 'topico') {
-        setTopicos((atuais) => { const f = decisao === 'aprovar' ? atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x) : atuais.filter((x) => x.id !== id); manterEstadoRede(CHAVES.topicos, f); return f; });
+        const topico = topicos.find((x) => x.id === id);
+        void (async () => {
+          if (topico?.bancoId) {
+            const ok = await decidirModeracaoBanco('topico', topico.bancoId, decisao).catch(() => false);
+            if (!ok) { falhou(); return; }
+          } else if (decisao === 'aprovar' && topico) {
+            const gravado = await criarTopicoBanco({ titulo: topico.titulo, texto: topico.texto, foto: topico.foto, fotoDescricao: topico.fotoDescricao, statusModeracao: 'liberado' }).catch(() => null);
+            if (!gravado?.ok || !gravado.id) { falhou(); return; }
+            setTopicos((atuais) => atuais.map((x) => x.id === id ? { ...x, bancoId: gravado.id, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
+            setAvisoErro('Aprovado e publicado no ParaLelo. ✓');
+            return;
+          }
+          if (decisao === 'aprovar') setTopicos((atuais) => atuais.map((x) => x.id === id ? { ...x, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
+          else setTopicos((atuais) => atuais.filter((x) => x.id !== id));
+        })();
+      } else if (tipo === 'mural') {
+        void (async () => {
+          const ok = await decidirModeracaoBanco('mural', id, decisao).catch(() => false);
+          if (!ok) { falhou(); return; }
+          setMuralRetidos((atuais) => atuais.filter((x) => x.id !== id));
+          setAvisoErro(decisao === 'aprovar' ? 'Aprovado e publicado no mural. ✓' : 'Rejeitado e removido do mural.');
+        })();
       } else if (tipo === 'grupo') {
         setGrupos((atuais) => { const f = atuais.map((g) => g.id === grupoId ? { ...g, publicacoes: decisao === 'aprovar' ? g.publicacoes.map((pub) => pub.id === id ? { ...pub, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: pub.moderacao?.criadoEm || agora, decididoEm: agora } } : pub) : g.publicacoes.filter((pub) => pub.id !== id) } : g); manterEstadoRede(CHAVES.grupos, f); return f; });
       } else if (tipo === 'perfil') {
@@ -3053,7 +3170,7 @@ function App() {
         });
       }
     },
-    [posts, perfil, adminEmail, registrarMidia],
+    [posts, momentos, topicos, perfil, adminEmail, registrarMidia, registrarAcessoAcao],
   );
 
   const conteudoAba = useMemo(() => {
@@ -3308,6 +3425,7 @@ function App() {
             momentos={momentos}
             topicos={topicos}
             grupos={grupos}
+            muralRetidos={muralRetidos}
             perfilFotoModeracao={perfil.fotoModeracao}
             onModerarMidia={moderarMidiaAcao}
             amigos={amigos}

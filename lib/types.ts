@@ -142,8 +142,8 @@ export interface Post {
   autorId?: string; // id do autor no ParaLelo (auth.users/profiles)
   autorUsuario?: string; // @ do autor real, quando o banco traz
   bancoId?: string; // id na tabela posts; sem ele, o post é só local
-  foto?: string; // data URL (fica só no navegador; nunca vai ao Supabase)
-  video?: string; // data URL do vídeo (local, no aparelho; nunca vai ao Supabase)
+  foto?: string; // data URL gravada no banco (image_url) — F5/outro aparelho relê
+  video?: string; // data URL gravada no banco (video_url)
   fotoDescricao?: string; // descrição obrigatória quando há foto
   criadoEm: number;
   reacoes: Record<Reacao, number>;
@@ -155,6 +155,9 @@ export interface Post {
 export interface Momento {
   moderacao?: ModeracaoMidia;
   id: string;
+  bancoId?: string;
+  autorId?: string;
+  autor?: string;
   texto?: string;
   foto?: string;
   fotoDescricao?: string;
@@ -172,6 +175,9 @@ export interface RespostaForum {
 export interface Topico {
   moderacao?: ModeracaoMidia;
   id: string;
+  bancoId?: string;
+  autorId?: string;
+  autor?: string;
   titulo: string;
   texto: string;
   comunidade: string | null;

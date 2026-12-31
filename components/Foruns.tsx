@@ -135,14 +135,24 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
     setPublicando(true);
     try {
       if (foto) {
-      const filtro = await verificarMidia({ tipo: 'foto', contexto: 'mural', descricao: fotoDescricao, texto, midia: foto }).catch(() => null);
-      if (!filtro || filtro.decisao !== 'liberar') {
-        onMidiaRetida?.(filtro?.motivo || 'erro-filtro-retem');
-        setMsg(filtro?.mensagem || 'Foto enviada para verificação. Ela só aparece depois da aprovação.');
-        setPublicando(false);
-        return;
+        const filtro = await verificarMidia({ tipo: 'foto', contexto: 'mural', descricao: fotoDescricao, texto, midia: foto }).catch(() => null);
+        if (filtro?.decisao === 'bloquear') {
+          onMidiaRetida?.(filtro.motivo);
+          setMsg(filtro.mensagem);
+          setPublicando(false);
+          return;
+        }
+        if (!filtro || filtro.decisao !== 'liberar') {
+          // Retido GRAVA no banco: Admin aprova e republica de verdade.
+          const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao, statusModeracao: 'retido' })
+            .catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
+          onMidiaRetida?.(filtro?.motivo || 'erro-filtro-retem');
+          setMsg(r.mensagem);
+          if (r.ok) { setTitulo(''); setTexto(''); setFoto(undefined); setFotoDescricao(''); await carregar(); }
+          setPublicando(false);
+          return;
+        }
       }
-    }
     const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
       setMsg(r.mensagem); setEstado(r.ok ? 'ok' : 'erro');
       if (r.ok) {
@@ -175,7 +185,7 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
       {publicacoes.map((pub) => (
         <article key={pub.id} className="lista-item" style={{ flexWrap: 'wrap', marginTop: 10 }}>
           <div className="lista-item-corpo">
-            <div className="lista-item-titulo">{pub.titulo || 'Aviso no mural'}</div>
+            <div className="lista-item-titulo">{pub.titulo || 'Aviso no mural'}{pub.moderacao === 'retido' ? ' · aguardando aprovação' : ''}</div>
             <div className="lista-item-sub">
               {pub.autor}{pub.autorUsuario ? ` · ${pub.autorUsuario}` : ''} · {tempoRelativo(pub.criadoEm)}
             </div>
