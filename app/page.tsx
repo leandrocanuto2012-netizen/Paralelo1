@@ -452,6 +452,8 @@ function App() {
   // tela inicial NÃO decide login/cadastro por estado local apagado.
   const [restaurandoSessao, setRestaurandoSessao] = useState(true);
   const [falhaRestauracao, setFalhaRestauracao] = useState<string | null>(null);
+  const [mostrarSaidaRestauracao, setMostrarSaidaRestauracao] = useState(false);
+  const [cicloRestauracao, setCicloRestauracao] = useState(0);
   // Para onde voltar depois da tela de permissões (quem já usa o app
   // vê a configuração uma vez na abertura e segue para onde iria).
   const [voltarAposPermissoes, setVoltarAposPermissoes] = useState<Tela | null>(null);
@@ -553,6 +555,7 @@ function App() {
   const [avisoLoginRede, setAvisoLoginRede] = useState<string | null>(null);
   const oauthProcessado = useRef(false);
   const voltaLoginProcessada = useRef(false);
+  const tentativaRestauracaoEmCurso = useRef<number | null>(null);
   const destinoAposAutorizacao = useRef<Tela | null>(null);
   // Config do OAuth (IDs públicos — NEXT_PUBLIC_*; sem chaves, "a configurar").
   const oauthConfig: ConfigOAuth = useMemo(
@@ -754,6 +757,24 @@ function App() {
     () => pontuacaoConvidador(convitesLink, carimbos),
     [convitesLink, carimbos],
   );
+
+  // A conferência de entrada nunca prende a pessoa: em poucos
+  // segundos aparecem Tentar novamente/Sair mesmo carregando e, no
+  // prazo total, o carregando vira falha recuperável. Se a resposta
+  // chegar depois, ela ainda é aplicada e limpa a falha.
+  useEffect(() => {
+    if (!restaurandoSessao) {
+      setMostrarSaidaRestauracao(false);
+      return;
+    }
+    const mostrar = setTimeout(() => setMostrarSaidaRestauracao(true), 3000);
+    const prazo = setTimeout(() => {
+      setFalhaRestauracao('Não foi possível conferir sua entrada agora. Sua conta não foi fechada; toque em Tentar novamente.');
+      setRestaurandoSessao(false);
+      setMostrarSaidaRestauracao(true);
+    }, 8000);
+    return () => { clearTimeout(mostrar); clearTimeout(prazo); };
+  }, [restaurandoSessao, tentativaVoltaLogin, cicloRestauracao]);
 
   // Decide a tela inicial a partir do estado guardado (só depois de hidratar).
   useEffect(() => {
@@ -2585,8 +2606,12 @@ function App() {
   // do Leandro com Google, 29/12 noite). Agora nenhum caminho é
   // silencioso — ver lib/volta-login.ts.
   useEffect(() => {
-    if (!hidratado || voltaLoginProcessada.current) return;
+    if (!hidratado) return;
     if (adminAutenticado) { setRestaurandoSessao(false); setFalhaRestauracao(null); return; }
+    // Mudança de perfil/convite/consentimento durante a conferência
+    // não cancela a tentativa em curso: cancelar aqui prendia a tela
+    // em “Conferindo sua entrada…” para sempre.
+    if (tentativaRestauracaoEmCurso.current === tentativaVoltaLogin) return;
     // Convite só espera enquanto está conferindo. Se a conferência
     // falhou, quem já tem sessão/perfil restaura normalmente; conta
     // nova cai em criar-perfil com tentar de novo, sem travar no login.
@@ -2598,9 +2623,11 @@ function App() {
       return;
     }
     voltaLoginProcessada.current = true;
+    tentativaRestauracaoEmCurso.current = tentativaVoltaLogin;
+    setCicloRestauracao((n) => n + 1);
+    const tentativaAtual = tentativaVoltaLogin;
     setRestaurandoSessao(true);
     setFalhaRestauracao(null);
-    let vivo = true;
     resolverVoltaLoginBanco(volta, {
       perfilLocalExiste: perfilExiste,
       perfilLocalEmail: perfil.email || null,
@@ -2610,7 +2637,8 @@ function App() {
       conviteNaoConferido: Boolean(conviteToken && conferenciaConvite === 'falha'),
     })
       .then(async (r) => {
-        if (!vivo) return;
+        if (tentativaRestauracaoEmCurso.current !== tentativaAtual) return;
+        tentativaRestauracaoEmCurso.current = null;
         // Abertura comum, sem volta social: só administrador
         // reconhecido abre direto (comportamento anterior). Sessão
         // do ParaLelo esquecida no aparelho não abre a rede sozinha.
@@ -2740,12 +2768,12 @@ function App() {
         setTela('login');
       })
       .catch(() => {
-        if (vivo) {
+        if (tentativaRestauracaoEmCurso.current === tentativaAtual) {
+          tentativaRestauracaoEmCurso.current = null;
           setFalhaRestauracao('Não foi possível conferir sua entrada agora. Sua conta não foi fechada; toque em Tentar novamente.');
           setRestaurandoSessao(false);
         }
       });
-    return () => { vivo = false; };
   }, [
     hidratado,
     adminAutenticado,
@@ -3336,12 +3364,12 @@ function App() {
               <h1 className="tela-titulo">{falhaRestauracao ? 'Não consegui conferir sua entrada' : 'Conferindo sua entrada…'}</h1>
               <p className="tela-sub">{falhaRestauracao || 'Um instante: estamos confirmando sua conta e seu cadastro para você continuar de onde estava.'}</p>
             </div>
-            {falhaRestauracao && (
+            {(falhaRestauracao || mostrarSaidaRestauracao) && (
               <>
-                <button type="button" className="btn grande" onClick={() => { voltaLoginProcessada.current = false; setFalhaRestauracao(null); setRestaurandoSessao(true); setTentativaVoltaLogin((n) => n + 1); }}>
+                <button type="button" className="btn grande" onClick={() => { voltaLoginProcessada.current = false; tentativaRestauracaoEmCurso.current = null; setFalhaRestauracao(null); setMostrarSaidaRestauracao(false); setRestaurandoSessao(true); setTentativaVoltaLogin((n) => n + 1); }}>
                   Tentar novamente
                 </button>
-                <button type="button" className="btn secundario grande" style={{ marginTop: 12 }} onClick={() => { void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setFalhaRestauracao(null); setRestaurandoSessao(false); setTela('login'); }}>
+                <button type="button" className="btn secundario grande" style={{ marginTop: 12 }} onClick={() => { tentativaRestauracaoEmCurso.current = null; void sairBanco().catch(() => undefined); setSessaoRedesBanco(null); setAdminAutenticado(false); persistir(CHAVES.sessao, 'fora'); setFalhaRestauracao(null); setMostrarSaidaRestauracao(false); setRestaurandoSessao(false); setTela('login'); }}>
                   Sair / trocar conta
                 </button>
               </>

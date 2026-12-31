@@ -1869,11 +1869,29 @@ function prepararBancoVolta(cenario) {
       return json({ id: 'uid-' + token, email: token + '@exemplo.com' });
     }
     if (url.includes('/rpc/is_admin')) return json(token === 'admin');
+    if (url.includes('/rpc/meu_perfil')) {
+      if (cenario.rpcTimeout) {
+        return new Promise((_resolve, reject) => {
+          const erro = new Error('aborted'); erro.name = 'AbortError';
+          if (init.signal?.aborted) reject(erro);
+          else init.signal?.addEventListener('abort', () => reject(erro), { once: true });
+        });
+      }
+      if (cenario.rpcPerfil) {
+        if (token === 'admin') return json([{ id: 'uid-admin', name: 'Leandro', handle: 'leandro', account_type: 'pessoal', visivel_na_rede: true }]);
+        if (token === 'existente') return json([{ id: 'uid-existente', name: 'Maria', handle: 'maria', account_type: 'pessoal', visivel_na_rede: true }]);
+        if (token === 'tanko') return json([{ id: 'uid-tanko', name: 'Tanko', handle: 'tanko', account_type: 'pessoal', visivel_na_rede: true }]);
+        return json([]);
+      }
+      return json({ code: 'PGRST202', message: 'function meu_perfil does not exist' }, 404);
+    }
     if (url.includes('/rest/v1/profiles')) {
+      if (cenario.rpcPerfil) return json({ message: 'fallback nao devia ser usado' }, 403);
       if (cenario.erroPerfil) return json({ message: 'rls' }, 403);
       if (token === 'existente') return json([{ id: 'uid-existente', name: 'Maria', handle: 'maria', account_type: 'pessoal' }]);
       if (token === 'empresa') return json([{ id: 'uid-empresa', name: 'Clínica Boa', handle: 'clinica', account_type: 'empresarial', business_status: 'pendente', business_data: null }]);
       if (token === 'empresa-ok') return json([{ id: 'uid-empresa-ok', name: 'Clínica Boa', handle: 'clinica', account_type: 'empresarial', business_status: 'aprovada', business_data: null }]);
+      if (token === 'tanko') return json([{ id: 'uid-tanko', name: 'Tanko', handle: 'tanko', account_type: 'pessoal', visivel_na_rede: true }]);
       return json([]);
     }
     return json({}, 404);
@@ -1940,6 +1958,29 @@ test('volta social: admin, existente, nova sem convite, empresarial e erro (sequ
   eq(erroPerfil.destino, 'tentar-novamente');
   eq(erroPerfil.limparSessao, false, 'erro leitura perfil nao apaga sessao');
   ok(erroPerfil.aviso.includes('Não foi possível conferir seu cadastro'), 'erro do banco não vira falta de convite nem login');
+
+  // SQL de segurança depois: RPC meu_perfil responde e fallback direto
+  // nem é chamado. Admin 2012, comum e Tanko restauram pelo banco.
+  banco = prepararBancoVolta({ rpcPerfil: true });
+  eq((await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'admin'), contextoVolta)).destino, 'admin', 'Admin via RPC');
+  banco = prepararBancoVolta({ rpcPerfil: true });
+  eq((await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'existente'), contextoVolta)).destino, 'app', 'comum via RPC');
+  banco = prepararBancoVolta({ rpcPerfil: true });
+  const tankoRpc = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'tanko'), contextoVolta);
+  eq(tankoRpc.destino, 'app', 'Tanko via RPC'); eq(tankoRpc.perfilBanco.nome, 'Tanko');
+
+  // SQL ainda não rodado: RPC ausente cai uma vez no fallback direto.
+  banco = prepararBancoVolta({});
+  eq((await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'tanko'), contextoVolta)).destino, 'app', 'Tanko fallback pre-SQL');
+
+  // RPC travada: timeout curto libera tentar novamente, sem apagar
+  // sessao nem cair no login.
+  banco = prepararBancoVolta({ rpcTimeout: true });
+  const inicioTimeout = Date.now();
+  const timeoutRpc = await banco.resolverVoltaLoginBanco(voltarComToken(banco, 'tanko'), contextoVolta);
+  eq(timeoutRpc.destino, 'tentar-novamente', 'RPC travada nao prende tela');
+  eq(timeoutRpc.limparSessao, false, 'timeout RPC preserva sessao');
+  ok(Date.now() - inicioTimeout < 6000, 'timeout RPC curto');
 });
 test('volta social: decisão pura e aviso visível na tela de login', () => {
   eq(voltaLogin.decidirVoltaLogin({ sessaoConfirmada: true, ehAdmin: false, perfilBanco: null, perfilLocalCompativel: true, empresaLocalBloqueada: false, conviteValido: false }).destino, 'app', 'perfil local do mesmo e-mail entra');
@@ -2011,15 +2052,16 @@ test('banco sem anon: sem sessão não lê, com sessão lê autenticado, vencida
     accessToken: 'token-meta', refreshToken: 'refresh', expiraEm: Date.now() + 3600_000,
     usuarioId: 'uid-meta', email: 'meta@exemplo.com',
   }));
+  const usuarioMeta = {
+    id: 'uid-meta', email: 'meta@exemplo.com',
+    app_metadata: { provider: 'facebook', providers: ['facebook'] },
+    identities: [{ provider: 'facebook' }],
+    user_metadata: { full_name: 'Leandro Canuto' },
+  };
   responder = async () => ({
     ok: true, status: 200,
-    json: async () => ({
-      id: 'uid-meta', email: 'meta@exemplo.com',
-      app_metadata: { provider: 'facebook', providers: ['facebook'] },
-      identities: [{ provider: 'facebook' }],
-      user_metadata: { full_name: 'Leandro Canuto' },
-    }),
-    text: async () => '{}',
+    json: async () => usuarioMeta,
+    text: async () => JSON.stringify(usuarioMeta),
   });
   const sessaoMeta = await banco401.sessaoBancoValida();
   eq(sessaoMeta.provedores, ['facebook'], 'sessão antiga completa provedor Meta no banco');
@@ -2930,6 +2972,8 @@ test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restau
   eq(guardaStorage.chaveStoragePermitida('paralelo-banco-sessao-v1', 'sessionStorage'), true, 'access na aba/F5');
   const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
   ok(page.includes('Conferindo sua entrada') && page.includes('falhaRestauracao') && page.includes('paralelo-ultima-aba'), 'F5 loading/retry/aba');
+  ok(page.includes('mostrarSaidaRestauracao') && page.includes('tentativaRestauracaoEmCurso') && page.includes('cicloRestauracao'), 'conferencia nao trava: saida, tentativa e prazo');
+  ok(!page.includes('let vivo = true;\n    resolverVoltaLoginBanco'), 'mudanca de estado nao cancela conferencia');
   ok(!page.includes('postsPadrao()'), 'feed sem seed local');
   const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
   ok(banco.includes('sessaoBancoValidaDetalhada') && banco.includes('restaurar-sessao-f5') && banco.includes('CHAVE_REFRESH'), 'diagnostico Admin + refresh');

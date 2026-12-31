@@ -113,6 +113,30 @@ export async function fetchComTimeout(url: string, init: RequestInit = {}, ms = 
   }
 }
 
+// O timeout cobre também a leitura do corpo: resposta que chega nos
+// cabeçalhos e trava no JSON não pode prender a tela de entrada.
+export async function fetchJsonComTimeout(
+  url: string,
+  init: RequestInit = {},
+  ms = 4000,
+): Promise<{ resp: Response; dados: unknown; texto: string }> {
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(), ms);
+  try {
+    const resp = await fetch(url, { ...init, signal: controle.signal });
+    const texto = await resp.text();
+    let dados: unknown = null;
+    try { dados = texto ? JSON.parse(texto) : null; } catch { dados = null; }
+    return { resp, dados, texto };
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
+function erroTimeoutBanco(e: unknown): boolean {
+  return e instanceof Error && (e.name === 'AbortError' || /abort|timeout/i.test(e.message));
+}
+
 // Diagnóstico detalhado de login/perfil/Direct: só Admin validado vê.
 // Nunca guarda token, senha, contato nem conteúdo de mensagem.
 export interface DiagnosticoBancoAdmin {
@@ -346,7 +370,7 @@ export interface ResultadoSessaoBanco {
 // o app foi fechado/reaberto. Timeout/rede/5xx é TRANSITÓRIO: preserva
 // refresh e nunca deve cair no login nem apagar perfil/visibilidade.
 // Só refresh recusado (400/401) é sessão expirada de verdade.
-export async function sessaoBancoValidaDetalhada(): Promise<ResultadoSessaoBanco> {
+async function sessaoBancoValidaDetalhadaSemTrava(): Promise<ResultadoSessaoBanco> {
   const cfg = base();
   const sessao = lerSessaoBanco();
   const refreshGuardado = lerRefreshGuardado();
@@ -374,20 +398,20 @@ export async function sessaoBancoValidaDetalhada(): Promise<ResultadoSessaoBanco
     return { estado: 'ausente', sessao: null, mensagemUsuario: null };
   }
   try {
-    const resp = await fetchComTimeout(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+    const { resp, dados: dadosRefresh, texto: textoRefresh } = await fetchJsonComTimeout(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave),
       body: JSON.stringify({ refresh_token: refreshToken }),
-    }, 8000);
+    }, 4000);
     if (!resp.ok) {
-      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', resp);
+      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', new Response(textoRefresh, { status: resp.status }));
       if (resp.status === 400 || resp.status === 401) {
         gravarSessaoBanco(null);
         return { estado: 'expirada', sessao: null, mensagemUsuario: 'Sua entrada venceu. Entre de novo para continuar.' };
       }
       return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
     }
-    const dados = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    const dados = (dadosRefresh && typeof dadosRefresh === 'object' ? dadosRefresh : {}) as Record<string, unknown>;
     const nova = sessaoDe(dados);
     if (!nova) {
       registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: 'sessao', mensagemAdmin: 'Renovação respondeu sem usuário/token aproveitável; refresh preservado.', em: Date.now() });
@@ -401,6 +425,22 @@ export async function sessaoBancoValidaDetalhada(): Promise<ResultadoSessaoBanco
     registrarDiagnosticoBanco({ operacao: 'restaurar-sessao-f5', categoria: timeout ? 'timeout' : 'rede', mensagemAdmin: timeout ? 'Timeout renovando sessão; refresh preservado, sem cair no login.' : 'Falha de rede renovando sessão; refresh preservado, sem cair no login.', em: Date.now() });
     return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
   }
+}
+
+// Uma conferência/renovação por vez: Admin, perfil, Metaverso e F5
+// não disputam o mesmo refresh token em paralelo.
+let conferenciaSessaoEmCurso: Promise<ResultadoSessaoBanco> | null = null;
+export function sessaoBancoValidaDetalhada(): Promise<ResultadoSessaoBanco> {
+  if (!conferenciaSessaoEmCurso) {
+    conferenciaSessaoEmCurso = sessaoBancoValidaDetalhadaSemTrava()
+      .catch(() => ({
+        estado: 'transitoria' as const,
+        sessao: null,
+        mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.',
+      }))
+      .finally(() => { conferenciaSessaoEmCurso = null; });
+  }
+  return conferenciaSessaoEmCurso;
 }
 
 export async function sessaoBancoValida(): Promise<SessaoBanco | null> {
@@ -434,28 +474,61 @@ async function lerPropriaLinha(
   sessao: SessaoBanco,
 ): Promise<{ linha: Record<string, unknown> | null; erro: string | null }> {
   try {
-    const rpc = await fetchComTimeout(`${cfg.url}/rest/v1/rpc/meu_perfil`, {
+    // SQL de segurança rodado: RPC dono devolve a linha completa.
+    // SQL ainda não rodado: só a ausência da função (404/PGRST202)
+    // cai para a leitura direta antiga. Timeout/401/403/5xx NÃO
+    // tenta outra leitura em sequência nem finge perfil ausente.
+    const rpc = await fetchJsonComTimeout(`${cfg.url}/rest/v1/rpc/meu_perfil`, {
       method: 'POST',
-      headers: { ...cabecalhos(cfg.chave, sessao.accessToken), 'Content-Type': 'application/json' },
+      headers: cabecalhos(cfg.chave, sessao.accessToken),
       body: '{}',
-    }).catch(() => null);
-    if (rpc?.ok) {
-      const linhasRpc = (await rpc.json().catch(() => [])) as Record<string, unknown>[];
-      return { linha: Array.isArray(linhasRpc) && linhasRpc.length ? linhasRpc[0] : null, erro: null };
+    }, 3500).catch((e) => {
+      registrarDiagnosticoBanco({
+        operacao: 'ler-meu-perfil',
+        categoria: erroTimeoutBanco(e) ? 'timeout' : 'rede',
+        mensagemAdmin: erroTimeoutBanco(e)
+          ? 'Timeout curto na RPC meu_perfil; sessão preservada e fallback não empilhado.'
+          : 'Falha de rede na RPC meu_perfil; sessão preservada.',
+        em: Date.now(),
+      });
+      return null;
+    });
+    if (!rpc) return { linha: null, erro: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.' };
+    if (rpc.resp.ok) {
+      const linhasRpc = Array.isArray(rpc.dados) ? rpc.dados as Record<string, unknown>[] : [];
+      return { linha: linhasRpc.length ? linhasRpc[0] : null, erro: null };
     }
-    const resp = await fetchComTimeout(
-      `${cfg.url}/rest/v1/profiles?id=eq.${sessao.usuarioId}&select=id,name,handle,bio,avatar_url,created_at,account_type,business_data,business_status,business_validation,visivel_na_rede,mentor,mentor_area`,
+    const rpcAusente = rpc.resp.status === 404 || /PGRST202|meu_perfil|schema cache|does not exist/i.test(rpc.texto);
+    if (!rpcAusente) {
+      await registrarDiagnosticoBancoResposta('ler-meu-perfil', new Response(rpc.texto, { status: rpc.resp.status }));
+      return { linha: null, erro: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.' };
+    }
+    registrarDiagnosticoBanco({
+      operacao: 'ler-meu-perfil',
+      categoria: 'sql',
+      status: rpc.resp.status,
+      mensagemAdmin: 'RPC meu_perfil ausente (SQL de segurança ainda não rodado); usando fallback direto limitado.',
+      em: Date.now(),
+    });
+    const direta = await fetchJsonComTimeout(
+      `${cfg.url}/rest/v1/profiles?id=eq.${encodeURIComponent(sessao.usuarioId)}&select=id,name,handle,bio,avatar_url,created_at,account_type,business_status,visivel_na_rede,mentor,mentor_area`,
       { headers: cabecalhos(cfg.chave, sessao.accessToken) },
+      3500,
     );
-    if (!resp.ok)
-      return {
-        linha: null,
-        erro: 'Não foi possível carregar agora. Tente novamente.',
-      };
-    const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
-    return { linha: Array.isArray(linhas) && linhas.length ? linhas[0] : null, erro: null };
-  } catch {
-    return { linha: null, erro: 'Não foi possível conferir agora. Sua escolha anterior foi mantida.' };
+    if (!direta.resp.ok) {
+      await registrarDiagnosticoBancoResposta('ler-meu-perfil-fallback', new Response(direta.texto, { status: direta.resp.status }));
+      return { linha: null, erro: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.' };
+    }
+    const linhas = Array.isArray(direta.dados) ? direta.dados as Record<string, unknown>[] : [];
+    return { linha: linhas.length ? linhas[0] : null, erro: null };
+  } catch (e) {
+    registrarDiagnosticoBanco({
+      operacao: 'ler-meu-perfil',
+      categoria: erroTimeoutBanco(e) ? 'timeout' : 'rede',
+      mensagemAdmin: erroTimeoutBanco(e) ? 'Timeout curto lendo perfil próprio.' : 'Falha de rede lendo perfil próprio.',
+      em: Date.now(),
+    });
+    return { linha: null, erro: 'Não foi possível conferir seu cadastro agora. Sua conta não foi fechada; toque em Tentar novamente.' };
   }
 }
 
@@ -475,7 +548,7 @@ export interface PerfilBanco {
   visivelNaRede: boolean | null;
 }
 
-export async function buscarPerfilBanco(): Promise<{
+export async function buscarPerfilBanco(sessaoConferida?: SessaoBanco): Promise<{
   perfil: PerfilBanco | null;
   erro: string | null;
   sessao: SessaoBanco | null;
@@ -483,7 +556,9 @@ export async function buscarPerfilBanco(): Promise<{
 }> {
   const cfg = base();
   if (!cfg) return { perfil: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null, estadoSessao: temSessaoBancoParaRestaurar() ? 'transitoria' : 'ausente' };
-  const resultadoSessao = await sessaoBancoValidaDetalhada();
+  const resultadoSessao = sessaoConferida
+    ? { estado: 'valida' as const, sessao: sessaoConferida, mensagemUsuario: null }
+    : await sessaoBancoValidaDetalhada();
   const sessao = resultadoSessao.sessao;
   if (!sessao) return { perfil: null, erro: resultadoSessao.estado === 'transitoria' ? resultadoSessao.mensagemUsuario : null, sessao: null, estadoSessao: resultadoSessao.estado };
   const { linha, erro } = await lerPropriaLinha(cfg, sessao);
@@ -1086,7 +1161,7 @@ export interface AdminBanco {
   usuarioId: string;
 }
 
-export async function verificarAdminBanco(): Promise<{
+export async function verificarAdminBanco(sessaoConferida?: SessaoBanco): Promise<{
   admin: AdminBanco | null;
   erro: string | null;
   sessao: SessaoBanco | null;
@@ -1094,26 +1169,31 @@ export async function verificarAdminBanco(): Promise<{
 }> {
   const cfg = base();
   if (!cfg) return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao: null, ehAdmin: false };
-  const sessao = await sessaoBancoValida();
+  const sessao = sessaoConferida || await sessaoBancoValida();
   if (!sessao) return { admin: null, erro: null, sessao: null, ehAdmin: false };
   try {
-    const resp = await fetchComTimeout(`${cfg.url}/rest/v1/rpc/is_admin`, {
+    const { resp, dados, texto } = await fetchJsonComTimeout(`${cfg.url}/rest/v1/rpc/is_admin`, {
       method: 'POST',
       headers: cabecalhos(cfg.chave, sessao.accessToken),
       body: '{}',
-    });
+    }, 3500);
     if (!resp.ok) {
-      const texto = await resp.text().catch(() => '');
       if (/is_admin|PGRST202|schema cache|404/i.test(texto) || resp.status === 404)
         return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao, ehAdmin: false };
       return { admin: null, erro: 'Não foi possível carregar agora. Tente novamente.', sessao, ehAdmin: false };
     }
-    const ehAdmin = (await resp.json().catch(() => false)) === true;
+    const ehAdmin = dados === true;
     if (!ehAdmin)
       return { admin: null, erro: null, sessao, ehAdmin: false };
     return { admin: { email: sessao.email, usuarioId: sessao.usuarioId }, erro: null, sessao, ehAdmin: true };
-  } catch {
-    return { admin: null, erro: 'Sem conexão agora. Confira a internet e tente de novo.', sessao, ehAdmin: false };
+  } catch (e) {
+    registrarDiagnosticoBanco({
+      operacao: 'conferir-admin',
+      categoria: erroTimeoutBanco(e) ? 'timeout' : 'rede',
+      mensagemAdmin: erroTimeoutBanco(e) ? 'Timeout curto conferindo is_admin; sessão preservada.' : 'Falha de rede conferindo is_admin; sessão preservada.',
+      em: Date.now(),
+    });
+    return { admin: null, erro: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.', sessao, ehAdmin: false };
   }
 }
 
@@ -1443,11 +1523,11 @@ export async function completarSessaoBancoDetalhada(): Promise<ResultadoSessaoBa
     return { estado: 'valida', sessao, mensagemUsuario: null };
   }
   try {
-    const resp = await fetchComTimeout(`${cfg.url}/auth/v1/user`, {
+    const { resp, dados: dadosUsuario, texto: textoUsuario } = await fetchJsonComTimeout(`${cfg.url}/auth/v1/user`, {
       headers: cabecalhos(cfg.chave, sessao.accessToken),
-    }, 8000);
+    }, 4000);
     if (!resp.ok) {
-      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', resp);
+      await registrarDiagnosticoBancoResposta('restaurar-sessao-f5', new Response(textoUsuario, { status: resp.status }));
       if (sessao.usuarioId) return { estado: 'valida', sessao, mensagemUsuario: null };
       if (resp.status === 401 || resp.status === 403) {
         gravarSessaoBanco(null);
@@ -1455,7 +1535,7 @@ export async function completarSessaoBancoDetalhada(): Promise<ResultadoSessaoBa
       }
       return { estado: 'transitoria', sessao: null, mensagemUsuario: 'Não foi possível conferir sua entrada agora. Toque em Tentar novamente.' };
     }
-    const usuario = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    const usuario = (dadosUsuario && typeof dadosUsuario === 'object' ? dadosUsuario : {}) as Record<string, unknown>;
     if (!usuario.id) {
       return sessao.usuarioId
         ? { estado: 'valida', sessao, mensagemUsuario: null }
@@ -1494,7 +1574,7 @@ export interface ResultadoVoltaLoginBanco extends DecisaoVoltaLogin {
   ehAdmin: boolean;
 }
 
-export async function resolverVoltaLoginBanco(
+async function resolverVoltaLoginBancoSemPrazo(
   volta: { entrou: boolean; erro: string | null },
   contexto: {
     perfilLocalExiste: boolean;
@@ -1535,7 +1615,7 @@ export async function resolverVoltaLoginBanco(
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
-  const [admin, perfil] = await Promise.all([verificarAdminBanco(), buscarPerfilBanco()]);
+  const [admin, perfil] = await Promise.all([verificarAdminBanco(sessao), buscarPerfilBanco(sessao)]);
   const emailLocal = (contexto.perfilLocalEmail || '').trim().toLowerCase();
   const perfilLocalCompativel = Boolean(
     contexto.perfilLocalExiste && emailLocal && sessao.email && emailLocal === sessao.email.trim().toLowerCase(),
@@ -1570,6 +1650,49 @@ export async function resolverVoltaLoginBanco(
     };
   }
   return { ...d, sessao, perfilBanco: perfil.perfil, ehAdmin: admin.ehAdmin };
+}
+
+// Prazo total curto da conferência de entrada. Se estourar, a tela
+// sai do carregando com Tentar novamente/Sair e a sessão válida não
+// é apagada nem cai no login; diagnóstico detalhado só no Admin.
+export async function resolverVoltaLoginBanco(
+  volta: { entrou: boolean; erro: string | null },
+  contexto: {
+    perfilLocalExiste: boolean;
+    perfilLocalEmail?: string | null;
+    empresaLocalBloqueada: boolean;
+    conviteValido: boolean;
+    aceiteRegistrado?: boolean;
+    conviteNaoConferido?: boolean;
+  },
+): Promise<ResultadoVoltaLoginBanco> {
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      resolverVoltaLoginBancoSemPrazo(volta, contexto),
+      new Promise<ResultadoVoltaLoginBanco>((resolve) => {
+        relogio = setTimeout(() => {
+          registrarDiagnosticoBanco({
+            operacao: 'conferir-entrada',
+            categoria: 'timeout',
+            mensagemAdmin: 'Prazo total de 7s conferindo sessão/perfil/Admin; sessão preservada, tela liberada para tentar novamente ou sair.',
+            em: Date.now(),
+          });
+          const sessao = lerSessaoBanco();
+          resolve({
+            destino: 'tentar-novamente',
+            aviso: 'Não foi possível conferir sua entrada agora. Sua conta não foi fechada; toque em Tentar novamente.',
+            limparSessao: false,
+            sessao: sessao?.usuarioId ? sessao : null,
+            perfilBanco: null,
+            ehAdmin: false,
+          });
+        }, 7000);
+      }),
+    ]);
+  } finally {
+    if (relogio) clearTimeout(relogio);
+  }
 }
 
 // Confirmação de WhatsApp gravada NO BANCO (tabela

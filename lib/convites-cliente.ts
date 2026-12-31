@@ -66,9 +66,9 @@ export function mensagemMotivoConvite(motivo?: string | null): string {
   return 'Este convite não foi aceito. Peça um convite novo ou crie conta empresarial sem convite.';
 }
 
-async function postJson<T>(rota: string, corpo: Record<string, unknown>): Promise<T | null> {
+async function postJson<T>(rota: string, corpo: Record<string, unknown>, ms = 6000): Promise<T | null> {
   const controle = new AbortController();
-  const relogio = setTimeout(() => controle.abort(), 10000);
+  const relogio = setTimeout(() => controle.abort(), ms);
   try {
     const sessao = lerSessaoBanco();
     const resp = await fetch(rota, {
@@ -96,6 +96,7 @@ export async function validarConviteServidor(token: string, convidadoUsuario?: s
   const dados = await postJson<{ ok: boolean; estado?: string; erro?: string } & ResultadoValidacaoConvite>(
     '/api/convite-validar',
     { token, convidadoUsuario },
+    4000,
   );
   if (!dados || !dados.estado) {
     registrarDiagnosticoConvite({ operacao: 'validar-convite', motivo: dados?.erro || 'sem-resposta', em: Date.now() });
