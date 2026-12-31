@@ -13,6 +13,55 @@ alter table public.convites_revogados add column if not exists motivo text not n
 alter table public.communities add column if not exists publica boolean not null default true;
 alter table public.memberships add column if not exists status text not null default 'ativo';
 
+-- Correção 2026-12-30: saude_vinculos usa medico_id (não
+-- profissional_id) e as tabelas de apoio abaixo precisam existir
+-- antes das funções, senão o arquivo inteiro volta atrás e some até
+-- seg_bloqueio_entre. Criação idempotente, RLS ligada, anon sem acesso.
+create table if not exists public.direct_bloqueios (
+  bloqueador_id uuid not null references public.profiles(id) on delete cascade,
+  bloqueado_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  check (bloqueador_id <> bloqueado_id),
+  primary key (bloqueador_id, bloqueado_id)
+);
+create table if not exists public.direct_conversas (
+  id uuid primary key default gen_random_uuid(),
+  participante_a uuid not null references public.profiles(id) on delete cascade,
+  participante_b uuid not null references public.profiles(id) on delete cascade,
+  criada_por uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (participante_a < participante_b),
+  unique (participante_a, participante_b)
+);
+create table if not exists public.amizades (
+  solicitante_id uuid not null references public.profiles(id) on delete cascade,
+  amigo_id uuid not null references public.profiles(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  status text not null default 'aceita',
+  primary key (solicitante_id, amigo_id),
+  check (solicitante_id <> amigo_id)
+);
+alter table public.amizades add column if not exists status text not null default 'aceita';
+create table if not exists public.saude_vinculos (
+  id uuid primary key default gen_random_uuid(),
+  medico_id uuid not null references public.profiles(id) on delete cascade,
+  paciente_id uuid not null references public.profiles(id) on delete cascade,
+  solicitado_por uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pendente'
+    check (status in ('pendente','ativo','recusado','cancelado','desvinculado')),
+  criado_em timestamptz not null default now(),
+  respondido_em timestamptz,
+  check (medico_id <> paciente_id),
+  check (solicitado_por in (medico_id, paciente_id))
+);
+alter table public.direct_bloqueios enable row level security;
+alter table public.direct_conversas enable row level security;
+alter table public.amizades enable row level security;
+alter table public.saude_vinculos enable row level security;
+revoke all on table public.direct_bloqueios, public.direct_conversas,
+  public.amizades, public.saude_vinculos from anon, public;
+
 create or replace function public.seg_bloqueio_entre(p_a uuid, p_b uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists(select 1 from public.direct_bloqueios b
@@ -26,13 +75,13 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.seg_pode_ver_perfil(p_id uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select exists(select 1 from public.profiles p where p.id=p_id and (
+  select exists(select 1 from public.profiles p where p.id=p_id and not exists(select 1 from public.admins a where a.user_id=p.id) and (
     p.id=(select auth.uid()) or public.is_admin() or (
       not public.seg_bloqueio_entre((select auth.uid()),p.id) and (
         (p.visivel_na_rede and (coalesce(p.account_type,'pessoal')<>'empresarial' or p.business_status='aprovada'))
         or public.seg_amizade_aceita((select auth.uid()),p.id)
         or exists(select 1 from public.direct_conversas d where (d.participante_a=(select auth.uid()) and d.participante_b=p.id) or (d.participante_b=(select auth.uid()) and d.participante_a=p.id))
-        or exists(select 1 from public.saude_vinculos v where v.status='ativo' and ((v.paciente_id=(select auth.uid()) and v.profissional_id=p.id) or (v.profissional_id=(select auth.uid()) and v.paciente_id=p.id)))
+        or exists(select 1 from public.saude_vinculos v where v.status='ativo' and ((v.paciente_id=(select auth.uid()) and v.medico_id=p.id) or (v.medico_id=(select auth.uid()) and v.paciente_id=p.id)))
         or exists(select 1 from public.memberships m1 join public.memberships m2 on m2.community_id=m1.community_id
                   where m1.user_id=(select auth.uid()) and m1.status='ativo' and m2.user_id=p.id and m2.status='ativo')
       )
@@ -60,13 +109,13 @@ returns setof public.profiles language sql stable security definer set search_pa
 $$;
 create or replace function public.empresas_para_validacao()
 returns setof public.profiles language sql stable security definer set search_path = '' as $$
-  select * from public.profiles where public.is_admin() and account_type='empresarial' order by created_at asc;
+  select * from public.profiles p where public.is_admin() and p.account_type='empresarial' and not exists(select 1 from public.admins a where a.user_id=p.id) order by p.created_at asc;
 $$;
 create or replace function public.admin_perfis_resumo()
 returns table(id uuid,name text,handle text,account_type text,business_status text,visivel_na_rede boolean,created_at timestamptz)
 language sql stable security definer set search_path = '' as $$
   select p.id,p.name,p.handle,p.account_type,p.business_status,p.visivel_na_rede,p.created_at
-  from public.profiles p where public.is_admin() order by p.created_at asc limit 500;
+  from public.profiles p where public.is_admin() and not exists(select 1 from public.admins a where a.user_id=p.id) order by p.created_at asc limit 500;
 $$;
 create or replace function public.admin_aceites_convite()
 returns table(convidado_usuario text,convidado_nome text)
@@ -78,7 +127,7 @@ returns table(id uuid,name text,handle text,bio text,avatar_url text,account_typ
 language sql stable security definer set search_path = '' as $$
   select p.id,p.name,p.handle,p.bio,p.avatar_url,p.account_type,p.business_data,p.business_status
   from public.profiles p
-  where (select auth.uid()) is not null and p.account_type='empresarial'
+  where (select auth.uid()) is not null and not exists(select 1 from public.admins a where a.user_id=p.id) and p.account_type='empresarial'
     and p.business_status='aprovada' and p.visivel_na_rede
     and not public.seg_bloqueio_entre((select auth.uid()),p.id)
   order by p.name asc limit 100;

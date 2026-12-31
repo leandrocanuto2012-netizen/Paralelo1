@@ -16,6 +16,150 @@
 --     invisível, fora de busca, e a conferência no fim mostra.
 --     Perfil órfão sem login (seed antigo) não é tocado.
 -- Nunca apaga conta Auth, post, aceite de convite nem dado de comum.
+-- Correção 2026-12-30 (erro 42883 seg_bloqueio_entre): este arquivo
+-- agora cria antes, de forma idempotente, as funções/tabelas de apoio
+-- que usa (bloqueio/amizade/feed/Admin), sem abrir RLS e sem depender
+-- de a ordem 15 ter concluído. Também corrige saude_vinculos para a
+-- coluna real medico_id (não existe profissional_id nessa tabela).
+-- Se a tentativa anterior parou no meio, rerode ESTE arquivo inteiro.
+
+-- ---------- 0) Pré-requisitos reais, sem abrir RLS ----------
+alter table public.profiles
+  add column if not exists visivel_na_rede boolean not null default false;
+alter table public.profiles
+  add column if not exists account_type text not null default 'pessoal';
+alter table public.profiles
+  add column if not exists business_status text not null default 'pendente';
+alter table public.posts
+  add column if not exists visibility text not null default 'publico';
+alter table public.posts add column if not exists community_name text;
+alter table public.posts
+  add column if not exists moderation_status text not null default 'liberado';
+alter table public.communities
+  add column if not exists publica boolean not null default true;
+alter table public.memberships
+  add column if not exists status text not null default 'ativo';
+
+create table if not exists public.admins (
+  user_id uuid primary key,
+  created_at timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+revoke all on table public.admins from anon, public;
+
+create table if not exists public.direct_bloqueios (
+  bloqueador_id uuid not null references public.profiles(id) on delete cascade,
+  bloqueado_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  check (bloqueador_id <> bloqueado_id),
+  primary key (bloqueador_id, bloqueado_id)
+);
+create table if not exists public.direct_conversas (
+  id uuid primary key default gen_random_uuid(),
+  participante_a uuid not null references public.profiles(id) on delete cascade,
+  participante_b uuid not null references public.profiles(id) on delete cascade,
+  criada_por uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (participante_a < participante_b),
+  unique (participante_a, participante_b)
+);
+create table if not exists public.amizades (
+  solicitante_id uuid not null references public.profiles(id) on delete cascade,
+  amigo_id uuid not null references public.profiles(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  status text not null default 'aceita',
+  primary key (solicitante_id, amigo_id),
+  check (solicitante_id <> amigo_id)
+);
+alter table public.amizades
+  add column if not exists status text not null default 'aceita';
+create table if not exists public.saude_vinculos (
+  id uuid primary key default gen_random_uuid(),
+  medico_id uuid not null references public.profiles(id) on delete cascade,
+  paciente_id uuid not null references public.profiles(id) on delete cascade,
+  solicitado_por uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pendente'
+    check (status in ('pendente','ativo','recusado','cancelado','desvinculado')),
+  criado_em timestamptz not null default now(),
+  respondido_em timestamptz,
+  check (medico_id <> paciente_id),
+  check (solicitado_por in (medico_id, paciente_id))
+);
+alter table public.direct_bloqueios enable row level security;
+alter table public.direct_conversas enable row level security;
+alter table public.amizades enable row level security;
+alter table public.saude_vinculos enable row level security;
+revoke all on table public.direct_bloqueios, public.direct_conversas,
+  public.amizades, public.saude_vinculos from anon, public;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.admins a where a.user_id = (select auth.uid())
+  );
+$$;
+create or replace function public.seg_bloqueio_entre(p_a uuid, p_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.direct_bloqueios b
+    where (b.bloqueador_id = p_a and b.bloqueado_id = p_b)
+       or (b.bloqueador_id = p_b and b.bloqueado_id = p_a)
+  );
+$$;
+create or replace function public.feed_bloqueio_entre(p_a uuid, p_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public.seg_bloqueio_entre(p_a, p_b);
+$$;
+create or replace function public.seg_amizade_aceita(p_a uuid, p_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.amizades a
+    where a.status = 'aceita'
+      and ((a.solicitante_id = p_a and a.amigo_id = p_b)
+        or (a.solicitante_id = p_b and a.amigo_id = p_a))
+  );
+$$;
+create or replace function public.feed_amizade_aceita_entre(p_a uuid, p_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public.seg_amizade_aceita(p_a, p_b);
+$$;
+revoke all on function public.is_admin(),
+  public.seg_bloqueio_entre(uuid, uuid),
+  public.feed_bloqueio_entre(uuid, uuid),
+  public.seg_amizade_aceita(uuid, uuid),
+  public.feed_amizade_aceita_entre(uuid, uuid) from public, anon;
+grant execute on function public.is_admin(),
+  public.seg_bloqueio_entre(uuid, uuid),
+  public.feed_bloqueio_entre(uuid, uuid),
+  public.seg_amizade_aceita(uuid, uuid),
+  public.feed_amizade_aceita_entre(uuid, uuid)
+  to authenticated, service_role;
 
 -- ---------- 1) Post oficial sem autor comum ----------
 alter table public.posts
@@ -156,7 +300,7 @@ as $$
             (p.visivel_na_rede and (coalesce(p.account_type, 'pessoal') <> 'empresarial' or p.business_status = 'aprovada'))
             or public.seg_amizade_aceita((select auth.uid()), p.id)
             or exists (select 1 from public.direct_conversas d where (d.participante_a = (select auth.uid()) and d.participante_b = p.id) or (d.participante_b = (select auth.uid()) and d.participante_a = p.id))
-            or exists (select 1 from public.saude_vinculos v where v.status = 'ativo' and ((v.paciente_id = (select auth.uid()) and v.profissional_id = p.id) or (v.profissional_id = (select auth.uid()) and v.paciente_id = p.id)))
+            or exists (select 1 from public.saude_vinculos v where v.status = 'ativo' and ((v.paciente_id = (select auth.uid()) and v.medico_id = p.id) or (v.medico_id = (select auth.uid()) and v.paciente_id = p.id)))
             or exists (select 1 from public.memberships m1 join public.memberships m2 on m2.community_id = m1.community_id
                       where m1.user_id = (select auth.uid()) and m1.status = 'ativo' and m2.user_id = p.id and m2.status = 'ativo')
           )
@@ -339,4 +483,12 @@ select
     where exists (select 1 from public.admins a where a.user_id = p.id)
       and p.visivel_na_rede) as perfis_de_admin_visiveis,
   (select count(*) from public.posts where autor_oficial) as posts_oficiais,
-  (select count(*) from public.posts where not autor_oficial) as posts_comuns;
+  (select count(*) from public.posts where not autor_oficial) as posts_comuns,
+  to_regprocedure('public.seg_bloqueio_entre(uuid,uuid)') is not null
+    as seg_bloqueio_entre_existe,
+  to_regprocedure('public.seg_amizade_aceita(uuid,uuid)') is not null
+    as seg_amizade_aceita_existe,
+  to_regprocedure('public.seg_pode_ver_perfil(uuid)') is not null
+    as seg_pode_ver_perfil_existe;
+
+notify pgrst, 'reload schema';

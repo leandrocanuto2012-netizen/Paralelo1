@@ -15,7 +15,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
    sem erro.
 4. Não apague dados para “fazer passar”. Erro é sinal para parar e
    diagnosticar.
-5. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
+5. Se rerodar a ordem 13 ou 15 depois da 18, rerode a 18 em seguida para restaurar post oficial/Admin sem perfil.
+6. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
    não prova que foi executado no banco.
 
 ## Ordem para banco novo ou conferência histórica
@@ -36,10 +37,10 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 | 12 | `paralelo-convite-ciclo.sql` | Convite de 12h: expirado cancela, recusado libera, aceite permanece, revogar só antes | **Pendente de execução e reteste.** Também está anexado ao final de `paralelo-convites.sql`. |
 | 13 | `paralelo-feed-publico.sql` | Visibilidade e RLS do feed público/amigos/comunidade/privado | **Pendente de execução e reteste.** |
 | 14 | `paralelo-seguranca-protocolo.sql` | Rate limit post/comentário/momento/Direct, auditoria mínima e solicitação de exclusão | Rodado por Leandro em 30/12/2026; reteste negativo pendente. |
-| 15 | `paralelo-seguranca-checks.sql` | Profiles por coluna/RLS, convites por RPC sem enumeração anon, momentos/comunidades/fóruns seguros, auditoria RPC | Rodado por Leandro 30/12. |
+| 15 | `paralelo-seguranca-checks.sql` | Profiles por coluna/RLS, convites por RPC sem enumeração anon, momentos/comunidades/fóruns seguros, auditoria RPC | Tentativa 30/12 não concluiu no banco (seg_bloqueio_entre ausente depois); arquivo corrigido 30/12 noite: medico_id em saude_vinculos, tabelas de apoio antes das funções, Admin fora de perfil/busca/lista. Rerodar inteiro corrigido e registrar resultado. |
 | 16 | `paralelo-amizade-perfil-senha.sql` | Amizade pendente/aceite, meu_perfil p/ API, reload schema | **Pendente Leandro rodar e retestar amizade/perfil público.** |
 | 17 | `paralelo-moderacao-persistencia.sql` | Foto/vídeo retido grava no banco; aprovação Admin persiste post/momento/tópico/mural | **Pendente Leandro rodar e retestar post foto aprovado + F5.** |
-| 18 | `paralelo-admin-sem-perfil.sql` | ADM sem perfil: post oficial sem autor comum, Admin fora de busca/amigos/Direct/lista, desvincula perfil antigo só sem dependências | **Pendente Leandro rodar e retestar Admin F5/post oficial/comum convite/Tanko.** |
+| 18 | `paralelo-admin-sem-perfil.sql` | ADM sem perfil: post oficial sem autor comum, Admin fora de busca/amigos/Direct/lista, desvincula perfil antigo só sem dependências | Tentativa 30/12 parou com 42883 seg_bloqueio_entre; arquivo corrigido 30/12 noite cria pré-requisitos idempotentes antes do uso e usa medico_id. **Rerodar o arquivo inteiro corrigido** e retestar Admin F5/post oficial/comum convite/Tanko. |
 | 19 | `paralelo-audiodescricao-video.sql` | Audiodescrição de vídeo no post: cues com tempo + faixa gravada, dois áudios simultâneos/dois fones | **Pendente Leandro rodar e retestar com fones (vídeo+AD, lados, misturado, volumes, F5).** |
 
 ## Regras de manutenção
