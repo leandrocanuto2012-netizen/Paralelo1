@@ -9,6 +9,9 @@ import type {
   AlertaAdmin,
   Amigo,
   ConviteAmizade,
+  ConviteLink,
+  CorPost,
+  VisibilidadePost,
   Denuncia,
   EventoConvite,
   Familiar,
@@ -46,6 +49,19 @@ import {
   type UsuarioRedeAdmin,
 } from '../lib/volta-login';
 import IconeRede from './IconeRede';
+import { urlConvite, validarFoto } from '../lib/store';
+import { validarVideo } from '../lib/paravivo';
+import { analisarCuesAudiodescricao, validarAudioAudiodescricao } from '../lib/audiodescricao';
+import { adminLiberarHandleBanco, adminReservarHandleBanco } from '../lib/banco';
+
+function lerArquivoAdmin(arquivo: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result));
+    leitor.onerror = () => reject(new Error('Não consegui ler o arquivo.'));
+    leitor.readAsDataURL(arquivo);
+  });
+}
 
 interface Props {
   adminEmail: string | null;
@@ -95,6 +111,12 @@ interface Props {
   onCancelarConvite: (id: string) => string | null;
   onMarcarAlertasLidos: () => void;
   onTrocarSenhaAdmin: (input: { senhaAtual: string; novaSenha: string; confirmar: string }) => Promise<string | null>;
+  // Post oficial e convite oficial nascem DENTRO da Área Admin
+  // (ADM só Admin: sem abrir feed/amigos para publicar/convidar).
+  onCriarPostOficial?: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: VisibilidadePost }) => string | null;
+  convitesLink?: ConviteLink[];
+  onCriarConviteLink?: (apresentacao: string) => Promise<string | null>;
+  onRevogarConviteLink?: (id: string) => Promise<string | null>;
 }
 
 function dataHora(ts: number): string {
@@ -148,6 +170,20 @@ export default function Admin(props: Props) {
   const [bloquearNome, setBloquearNome] = useState('');
   const [bloquearMotivo, setBloquearMotivo] = useState('');
   const [avisoLink, setAvisoLink] = useState<string | null>(null);
+  // Post oficial (dentro do Admin).
+  const [oficialTexto, setOficialTexto] = useState('');
+  const [oficialFoto, setOficialFoto] = useState<string | undefined>();
+  const [oficialVideo, setOficialVideo] = useState<string | undefined>();
+  const [oficialDescricao, setOficialDescricao] = useState('');
+  const [oficialAdTexto, setOficialAdTexto] = useState('');
+  const [oficialAdAudio, setOficialAdAudio] = useState<string | undefined>();
+  const [oficialMsg, setOficialMsg] = useState<string | null>(null);
+  // Convite oficial + @ reservado para conta comum.
+  const [conviteApresentacao, setConviteApresentacao] = useState('');
+  const [conviteMsg, setConviteMsg] = useState<string | null>(null);
+  const [handleReserva, setHandleReserva] = useState('');
+  const [emailReserva, setEmailReserva] = useState('');
+  const [handleMsg, setHandleMsg] = useState<string | null>(null);
   const [usuariosRede, setUsuariosRede] = useState<UsuarioRedeAdmin[]>([]);
   const [convitesRede, setConvitesRede] = useState<ConviteAdminResumo[]>([]);
   const [buscaUsuarioRede, setBuscaUsuarioRede] = useState('');
@@ -340,13 +376,53 @@ export default function Admin(props: Props) {
     );
   }
 
+  const escolherMidiaOficial = async (arquivo: File | undefined, tipo: 'foto' | 'video' | 'ad') => {
+    if (!arquivo) return;
+    try {
+      const dataUrl = await lerArquivoAdmin(arquivo);
+      const erroMidia = tipo === 'foto' ? validarFoto(dataUrl) : tipo === 'video' ? validarVideo(dataUrl) : validarAudioAudiodescricao(dataUrl);
+      if (erroMidia) { setOficialMsg(erroMidia); return; }
+      if (tipo === 'foto') { setOficialFoto(dataUrl); setOficialVideo(undefined); }
+      if (tipo === 'video') { setOficialVideo(dataUrl); setOficialFoto(undefined); }
+      if (tipo === 'ad') setOficialAdAudio(dataUrl);
+      setOficialMsg(null);
+    } catch { setOficialMsg('Não consegui ler o arquivo. Tente outro.'); }
+  };
+  const publicarOficial = () => {
+    if (!props.onCriarPostOficial) { setOficialMsg('Post oficial indisponível nesta tela.'); return; }
+    let adCues: Post['adCues'];
+    if (oficialVideo && oficialAdTexto.trim()) {
+      const analise = analisarCuesAudiodescricao(oficialAdTexto);
+      if (analise.erro) { setOficialMsg(analise.erro); return; }
+      adCues = analise.cues.length ? analise.cues : undefined;
+    }
+    const msg = props.onCriarPostOficial({
+      texto: oficialTexto, cor: 'verde', comunidade: null,
+      foto: oficialFoto, fotoDescricao: oficialFoto || oficialVideo ? oficialDescricao : undefined,
+      video: oficialVideo, adCues, adAudio: oficialVideo ? oficialAdAudio : undefined,
+      visibilidade: 'publico',
+    });
+    if (msg) { setOficialMsg(msg); return; }
+    setOficialMsg(oficialFoto || oficialVideo
+      ? 'Post oficial enviado para verificação. Aprove na fila de moderação abaixo; só aparece depois da aprovação gravada.'
+      : 'Post oficial enviado. Confira em Posts abaixo e no feed da conta comum.');
+    setOficialTexto(''); setOficialFoto(undefined); setOficialVideo(undefined);
+    setOficialDescricao(''); setOficialAdTexto(''); setOficialAdAudio(undefined);
+  };
+  const criarConviteOficial = async () => {
+    if (!props.onCriarConviteLink) { setConviteMsg('Convite oficial indisponível nesta tela.'); return; }
+    const msg = await props.onCriarConviteLink(conviteApresentacao);
+    setConviteMsg(msg || 'Convite oficial criado. Copie o link abaixo e envie para a pessoa (vale 12 horas).');
+    if (!msg) setConviteApresentacao('');
+  };
+
   // ---------- painel ----------
   return (
     <div>
       <div className="card">
         <h2>Área Admin {naoLidos > 0 && <span className="chip" style={{ background: '#c0392b', color: '#fff' }}>{naoLidos} alertas</span>}</h2>
         <p className="card-sub">
-          Painel de administração da rede (administrador confirmado) — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {amigos.length + familiares.length} pessoas, {bloqueados.length} bloqueados.
+          Painel de administração da rede (administrador confirmado) — {denuncias.length} denúncias, {alertas.length} alertas, {acessos.length} acessos registrados, {posts.length} posts, {bloqueados.length} bloqueados.
         </p>
         {erro && <div className="erro" role="alert">{erro}</div>}
         {aviso && <div className="sucesso" role="status">{aviso}</div>}
@@ -375,6 +451,69 @@ export default function Admin(props: Props) {
             <button type="button" className="btn" onClick={() => void trocar()}>Salvar senha nova</button>
           </div>
         )}
+      </div>
+
+      <div className="card">
+        <h2>Post oficial — ParaLelo · Admin</h2>
+        <p className="card-sub">Publica como ParaLelo · Admin, sem perfil de pessoa e sem abrir o feed. Foto/vídeo exige descrição e passa pela moderação abaixo.</p>
+        <div className="campo">
+          <label htmlFor="oficial-texto">Texto do post oficial</label>
+          <textarea id="oficial-texto" value={oficialTexto} onChange={(e) => setOficialTexto(e.target.value)} rows={4} />
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <label className="btn secundario pequeno">Foto<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'foto')} /></label>
+          <label className="btn secundario pequeno">Vídeo<input type="file" accept="video/mp4,video/webm,video/ogg,video/quicktime" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'video')} /></label>
+          {(oficialFoto || oficialVideo) && <button type="button" className="btn secundario pequeno" onClick={() => { setOficialFoto(undefined); setOficialVideo(undefined); setOficialAdAudio(undefined); }}>Tirar mídia</button>}
+        </div>
+        {oficialFoto && <img src={oficialFoto} alt={oficialDescricao || 'Foto escolhida para o post oficial'} style={{ maxWidth: '100%', borderRadius: 12, marginTop: 10 }} />}
+        {oficialVideo && <video src={oficialVideo} controls style={{ maxWidth: '100%', borderRadius: 12, marginTop: 10 }} aria-label="Vídeo escolhido para o post oficial" />}
+        {(oficialFoto || oficialVideo) && (
+          <div className="campo" style={{ marginTop: 10 }}>
+            <label htmlFor="oficial-descricao">Descrição da foto/vídeo (obrigatória)</label>
+            <textarea id="oficial-descricao" value={oficialDescricao} onChange={(e) => setOficialDescricao(e.target.value)} rows={2} />
+          </div>
+        )}
+        {oficialVideo && (
+          <>
+            <div className="campo">
+              <label htmlFor="oficial-ad">Audiodescrição com tempos (opcional, uma linha: 0:05 descrição)</label>
+              <textarea id="oficial-ad" value={oficialAdTexto} onChange={(e) => setOficialAdTexto(e.target.value)} rows={3} />
+            </div>
+            <label className="btn secundario pequeno">Faixa de audiodescrição gravada<input type="file" accept="audio/*" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'ad')} /></label>
+            {oficialAdAudio && <audio src={oficialAdAudio} controls aria-label="Pré-visualização da faixa de audiodescrição" style={{ display: 'block', marginTop: 8 }} />}
+          </>
+        )}
+        {oficialMsg && <p role="status" style={{ marginTop: 10 }}>{oficialMsg}</p>}
+        <button type="button" className="btn" style={{ marginTop: 12 }} onClick={publicarOficial}>Publicar post oficial</button>
+      </div>
+
+      <div className="card">
+        <h2>Convite oficial e @ da conta comum</h2>
+        <p className="card-sub">Convite sai como ParaLelo · Admin, sem limite de pendentes, vale 12 horas. Para a conta comum separada (ex.: @leandro), reserve o @ para o e-mail dela: ela cria a conta com o convite usando outro @ inicial e reivindica o @ reservado em Perfil. Perfil antigo sem login não é apagado; o @ dele vira arquivo e o histórico fica.</p>
+        <div className="campo">
+          <label htmlFor="convite-apresentacao">Apresentação do convite</label>
+          <input id="convite-apresentacao" type="text" value={conviteApresentacao} onChange={(e) => setConviteApresentacao(e.target.value)} placeholder="Ex.: Convite oficial do ParaLelo" />
+        </div>
+        <button type="button" className="btn" onClick={() => void criarConviteOficial()}>Criar convite oficial</button>
+        {conviteMsg && <p role="status" style={{ marginTop: 10 }}>{conviteMsg}</p>}
+        {(props.convitesLink || []).filter((c) => !c.revogado && c.expiraEm > Date.now()).slice(0, 10).map((c) => (
+          <div key={c.id} className="lista-item">
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo" style={{ wordBreak: 'break-all' }}>{urlConvite(c.token)}</div>
+              <div className="lista-item-sub">expira {dataHora(c.expiraEm)} · {c.usos} uso(s)</div>
+            </div>
+            <button type="button" className="btn secundario pequeno" onClick={() => { void navigator.clipboard?.writeText(urlConvite(c.token)).then(() => setConviteMsg('Link copiado.')).catch(() => setConviteMsg('Não consegui copiar; selecione o link e copie.')); }}>Copiar link</button>
+            {props.onRevogarConviteLink && <button type="button" className="btn perigo pequeno" onClick={() => void props.onRevogarConviteLink?.(c.id).then((m) => setConviteMsg(m || 'Convite revogado.'))}>Revogar</button>}
+          </div>
+        ))}
+        <h3 style={{ margin: '18px 0 6px' }}>Reservar @ para conta comum</h3>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input type="text" value={handleReserva} onChange={(e) => setHandleReserva(e.target.value)} placeholder="@ desejado" aria-label="@ desejado" style={{ flex: 1, minWidth: 140, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+          <input type="email" value={emailReserva} onChange={(e) => setEmailReserva(e.target.value)} placeholder="E-mail da conta comum (não o do Admin)" aria-label="E-mail da conta comum" style={{ flex: 2, minWidth: 200, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
+          <button type="button" className="btn pequeno" onClick={() => void adminReservarHandleBanco(handleReserva, emailReserva).then((r) => setHandleMsg(r.mensagem))}>Reservar @</button>
+          <button type="button" className="btn secundario pequeno" onClick={() => void adminLiberarHandleBanco(handleReserva).then((r) => setHandleMsg(r.mensagem))}>Liberar @ de perfil sem login</button>
+        </div>
+        {handleMsg && <p role="status" style={{ marginTop: 10 }}>{handleMsg}</p>}
       </div>
 
       <div className="card">
@@ -465,14 +604,14 @@ export default function Admin(props: Props) {
           <button type="button" className="btn secundario pequeno" onClick={() => setDetalheTotal(null)} style={{marginBottom:10}}>Fechar lista</button>
           {detalheTotal === 'usuarios' && (usuariosRede.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum usuário carregado ainda.</p> : usuariosRede.map((u) => (
             <div key={u.id} className="lista-item"><div className="lista-item-corpo">
-              <button type="button" className="lista-item-titulo" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit',textAlign:'left'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:u.id}))}>{u.nome}{u.usuario ? ` · ${u.usuario}` : ''}</button>
+              <span className="lista-item-titulo">{u.nome}{u.usuario ? ` · ${u.usuario}` : ''}</span>
               <div className="lista-item-sub">{u.tipoConta} · {u.perfilExiste ? 'perfil no banco' : 'login sem perfil'} · {u.postagensBanco} postagens{u.criadoEm ? ` · desde ${new Date(u.criadoEm).toLocaleDateString('pt-BR')}` : ''}</div>
             </div></div>
           )))}
           {detalheTotal === 'posts' && (!totaisBanco ? <p>Carregando posts do banco…</p> : totaisBanco.posts.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum post no banco ainda.</p> : totaisBanco.posts.map((x) => (
             <div key={x.id} className="lista-item"><div className="lista-item-corpo">
               <div className="lista-item-titulo">“{x.texto || '(sem texto)'}”</div>
-              <div className="lista-item-sub">por <button type="button" style={{background:'none',border:0,padding:0,cursor:'pointer',font:'inherit',color:'inherit',textDecoration:'underline'}} onClick={() => window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil',{detail:x.autorId}))}>{x.autor}</button> · {x.visibilidade} · {x.criadoEm ? new Date(x.criadoEm).toLocaleString('pt-BR') : ''}</div>
+              <div className="lista-item-sub">por {x.autor} · {x.visibilidade} · {x.criadoEm ? new Date(x.criadoEm).toLocaleString('pt-BR') : ''}</div>
             </div></div>
           )))}
           {detalheTotal === 'comentarios' && (!totaisBanco ? <p>Carregando comentários do banco…</p> : totaisBanco.comentarios.length === 0 ? <p style={{color:'var(--muted)'}}>Nenhum comentário no banco ainda.</p> : totaisBanco.comentarios.map((x) => (
@@ -803,40 +942,8 @@ export default function Admin(props: Props) {
       </div>
 
       <div className="card">
-        <h2>Usuários — pessoas da rede</h2>
-        <h3 style={{ margin: '10px 0 6px' }}>Amigos ({amigos.length})</h3>
-        {amigos.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum amigo.</p>}
-        {amigos.map((a) => (
-          <div key={a.id} className="lista-item">
-            <div className="lista-item-corpo">
-              <div className="lista-item-titulo">{a.nome}</div>
-              {a.lugar && <div className="lista-item-sub">📍 {a.lugar}</div>}
-            </div>
-            <button type="button" className="btn secundario pequeno" onClick={() => props.onBloquear(a.nome, 'Bloqueado pelo admin')}>
-              Bloquear
-            </button>
-            <button type="button" className="btn perigo pequeno" onClick={() => props.onRemoverPessoa('amigo', a.id)}>
-              Remover
-            </button>
-          </div>
-        ))}
-        <h3 style={{ margin: '18px 0 6px' }}>Familiares ({familiares.length})</h3>
-        {familiares.length === 0 && <p style={{ color: 'var(--muted)' }}>Nenhum familiar.</p>}
-        {familiares.map((f) => (
-          <div key={f.id} className="lista-item">
-            <div className="lista-item-corpo">
-              <div className="lista-item-titulo">{f.nome}</div>
-              <div className="lista-item-sub">{f.parentesco}{f.lugar ? ` · 📍 ${f.lugar}` : ''}</div>
-            </div>
-            <button type="button" className="btn secundario pequeno" onClick={() => props.onBloquear(f.nome, 'Bloqueado pelo admin')}>
-              Bloquear
-            </button>
-            <button type="button" className="btn perigo pequeno" onClick={() => props.onRemoverPessoa('familiar', f.id)}>
-              Remover
-            </button>
-          </div>
-        ))}
-        <h3 style={{ margin: '18px 0 6px' }}>Bloquear alguém</h3>
+        <h2>Bloquear usuário</h2>
+        <h3 style={{ margin: '10px 0 6px' }}>Bloquear alguém</h3>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             type="text"

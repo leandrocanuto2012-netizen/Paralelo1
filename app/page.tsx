@@ -143,6 +143,7 @@ import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
 import { descricaoDaAba } from '../lib/telas';
+import { MENSAGEM_ADMIN_SO_ADMIN, abaDestinoSessao, filtrarAbasSessao } from '../lib/admin-sessao';
 import { centroFicaColorido, conexoesComSessaoBanco, redesDoMetaverso } from '../lib/metaverso';
 import type { SessaoRedesBanco } from '../lib/metaverso';
 import type { ChaveRede } from '../lib/metaverso';
@@ -768,15 +769,16 @@ function App() {
   // Admin confirmado: aba/botão só aparecem para quem o
   // banco reconheceu como administrador (is_admin).
   const adminVisivel = abaAdminVisivel({ autenticado: adminAutenticado });
-  // ADM não tem perfil: sem abas de perfil social/amigos/Direct/
-  // família/receituário na sessão Admin. Área Admin separada; Início
-  // fica para post oficial ParaLelo · Admin e moderação do feed.
-  const ABAS_PERFIL_SOCIAL: Aba[] = ['perfil', 'amigos', 'direct', 'familia', 'receituario'];
+  // ADM só Admin (Leandro, 30/12): não é só sem perfil/ícone — na
+  // sessão Admin só existem as funções de Admin. Sem feed social,
+  // perfil, amigos, Direct, família, comunidades/fóruns como usuário,
+  // momentos, receituário, busca social, reagir/comentar como pessoa.
+  // Post oficial e convite oficial nascem dentro da Área Admin.
   const abasVisiveis = useMemo(
-    () => ABAS.filter((a) => (a.id !== 'admin' || adminVisivel) && !(adminAutenticado && ABAS_PERFIL_SOCIAL.includes(a.id))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => filtrarAbasSessao(ABAS, { adminAutenticado, adminVisivel }),
     [adminVisivel, adminAutenticado],
   );
+  const abaEfetiva: Aba = adminAutenticado ? 'admin' : aba;
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
   // Conta empresarial abre aguardando o administrador validar a
@@ -1511,6 +1513,7 @@ function App() {
 
   const reagir = useCallback(
     (postId: string, reacao: Reacao) => {
+      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const post = posts.find((p) => p.id === postId);
       if (!post) return;
       const novos = alternarReacao(posts, postId, reacao);
@@ -1526,11 +1529,12 @@ function App() {
       setPosts(novos);
       manterEstadoRede(CHAVES.posts, novos);
     },
-    [posts, persistir],
+    [posts, persistir, adminAutenticado],
   );
 
   const comentar = useCallback(
     (postId: string, texto: string) => {
+      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const post = posts.find((p) => p.id === postId);
       if (!post || !texto.trim()) return;
       if (post.bancoId) {
@@ -1558,6 +1562,7 @@ function App() {
 
   const salvar = useCallback(
     (postId: string) => {
+      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const novos = alternarSalvar(posts, postId);
       setPosts(novos);
       manterEstadoRede(CHAVES.posts, novos);
@@ -1594,6 +1599,7 @@ function App() {
 
   const alternarMembershipAcao = useCallback(
     (comunidade: string) => {
+      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const novos = alternarMembership(memberships, comunidade);
       setMemberships(novos);
       manterEstadoRede(CHAVES.memberships, novos);
@@ -1604,6 +1610,7 @@ function App() {
   // Comunidades e Canais criados pela pessoa.
   const aplicarGrupos = useCallback(
     (fn: () => GrupoParaLelo[]): string | null => {
+      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         const novos = fn();
         setGrupos(novos);
@@ -1696,7 +1703,8 @@ function App() {
 
   const criarTopicoAcao = useCallback(
     (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string }): string | null => {
-      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
+      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
+      if (gateBanco !== 'liberado') return gateMensagem;
       try {
         const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: `${input.titulo} ${input.texto}` }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('comunidade', avaliacao.motivo); return avaliacao.mensagem; }
@@ -1741,6 +1749,7 @@ function App() {
 
   const responderAcao = useCallback(
     (topicoId: string, texto: string): string | null => {
+      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         const novos = responderTopico(topicos, topicoId, texto);
         setTopicos(novos);
@@ -1832,13 +1841,17 @@ function App() {
       const texto = apresentacao.trim();
       if (texto.length < 3) return 'Escreva uma apresentação curta para o convite (mínimo 3 caracteres).';
       if (texto.length > 200) return 'A apresentação pode ter no máximo 200 caracteres.';
-      if (!perfil.nome.trim()) return 'Não consegui identificar quem está convidando.';
+      // Convite oficial do Admin nasce dentro da Área Admin, como
+      // ParaLelo · Admin, sem perfil de pessoa. Comum convida como ela.
+      const nomeConvidador = adminAutenticado ? NOME_AUTOR_OFICIAL : perfil.nome;
+      const usuarioConvidador = adminAutenticado ? '' : perfil.usuario;
+      if (!nomeConvidador.trim()) return 'Não consegui identificar quem está convidando.';
       // Só convite assinado, com sessão da conta e registro no ParaLelo.
       // Sem isso, erro honesto — nenhum link simples é criado.
       const assinado = await criarConviteAssinado({
         apresentacao: texto,
-        convidadorNome: perfil.nome,
-        convidadorUsuario: perfil.usuario,
+        convidadorNome: nomeConvidador,
+        convidadorUsuario: usuarioConvidador,
       }).catch(() => ({ erro: 'sem-resposta', mensagem: undefined }));
       if ('erro' in assinado) {
         return (
@@ -1853,9 +1866,9 @@ function App() {
         criadoEm: assinado.criadoEm,
         expiraEm: assinado.expiraEm,
         apresentacao: texto,
-        convidadorNome: perfil.nome,
-        convidadorUsuario: perfil.usuario,
-        convidadorFoto: perfil.foto,
+        convidadorNome: nomeConvidador,
+        convidadorUsuario: usuarioConvidador,
+        convidadorFoto: adminAutenticado ? undefined : perfil.foto,
       });
       setConvitesLink(novos);
       manterEstadoRede(CHAVES.convitesLink, novos);
@@ -2003,6 +2016,7 @@ function App() {
 
   const adicionarAmigoAcao = useCallback(
     (input: { nome: string; lugar?: string }): string | null => {
+      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         empilharAmizade();
         const novos = adicionarAmigo(amigos, input);
@@ -2315,14 +2329,18 @@ function App() {
     [orientacoesMentor, persistir],
   );
 
-  const irParaAba = useCallback((nova: Aba) => {
+  const irParaAba = useCallback((novaPedida: Aba) => {
+    // ADM só Admin: qualquer caminho (menu, logo, voz, Metaverso,
+    // link) tentando aba social volta para o Admin com aviso honesto.
+    const nova: Aba = adminAutenticado && novaPedida !== 'admin' ? 'admin' : novaPedida;
+    if (nova !== novaPedida) setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN);
     setAba(nova);
     // Recarregar a página volta para esta aba (sessionStorage: só nesta
     // sessão do navegador; abertura nova continua no Metaverso).
     try { localStorage.setItem('paralelo-ultima-aba', nova); sessionStorage.setItem('paralelo-ultima-aba', nova); } catch { /* sem storage, segue */ }
     const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({ top: 0, behavior: reduzMovimento ? 'auto' : 'smooth' });
-  }, []);
+  }, [adminAutenticado]);
 
   // F5/reabrir já dentro do app: volta à última aba. Admin só volta
   // depois que o banco valida o administrador (efeito da volta).
@@ -2363,12 +2381,24 @@ function App() {
   // Guarda da aba Admin: usuário convencional nunca fica nela — se
   // cair aqui sem is_admin confirmado (URL, voz, estado
   // salvo), sai com aviso honesto e nunca abre o painel.
+  // E o inverso: Admin confirmado nunca fica em aba social (F5 com
+  // última aba salva, ?aba=, estado antigo) — volta e fica no Admin.
   useEffect(() => {
-    if (tela === 'app' && aba === 'admin' && !adminVisivel) {
+    if (tela !== 'app') return;
+    if (adminAutenticado && aba !== 'admin') {
+      setAba('admin');
+      try { localStorage.setItem('paralelo-ultima-aba', 'admin'); sessionStorage.setItem('paralelo-ultima-aba', 'admin'); } catch { /* ok */ }
+      return;
+    }
+    if (aba === 'admin' && !adminVisivel) {
       setAvisoLoginRede('A área do administrador é só para quem é confirmado como administrador.');
       irParaAba(ABA_ABERTURA);
     }
-  }, [tela, aba, adminVisivel, irParaAba]);
+  }, [tela, aba, adminVisivel, adminAutenticado, irParaAba]);
+  // Perfil público social não abre na sessão Admin.
+  useEffect(() => {
+    if (adminAutenticado && perfilPublicoId) setPerfilPublicoId(null);
+  }, [adminAutenticado, perfilPublicoId]);
 
   // ---------- Privacidade e Segurança + filtro do feed ----------
   const salvarPrivacidadeAcao = useCallback(
@@ -2697,6 +2727,8 @@ function App() {
       if (!r.admin) return r.erro || 'Não consegui validar o administrador.';
       setAdminEmail(r.admin.email);
       setAdminAutenticado(true);
+      setAba('admin');
+      setTela('app');
       registrarAcessoAcao(r.admin.email, 'entrou na área Admin (confirmado)');
       void carregarFilasAdminBanco().catch(() => undefined);
       return null;
@@ -2826,7 +2858,7 @@ function App() {
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(r.sessao.email);
-          setAba(abaParam && ABAS_VALIDAS.has(abaParam) ? abaParam : abaSalva && ABAS_VALIDAS.has(abaSalva) ? abaSalva : 'admin');
+          setAba(abaDestinoSessao({ adminAutenticado: true, abaPedida: abaParam, abaSalva, abaAbertura: ABA_ABERTURA, abasValidas: ABAS_VALIDAS }) as Aba);
           setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);
           return;
@@ -2935,6 +2967,7 @@ function App() {
 
   const sairAdminAcao = useCallback(() => {
     setAdminAutenticado(false);
+    try { localStorage.removeItem('paralelo-ultima-aba'); sessionStorage.removeItem('paralelo-ultima-aba'); } catch { /* ok */ }
     setAba(ABA_ABERTURA);
   }, []);
 
@@ -2968,7 +3001,7 @@ function App() {
   // Descrição da tela atual, para o ParaTela ler com a voz robótica.
   const descricaoTelaAtual = useMemo(
     () =>
-      descricaoDaAba(aba, {
+      descricaoDaAba(adminAutenticado ? 'admin' : aba, {
         posts: posts.length,
         topicos: topicos.length,
         amigos: amigos.length,
@@ -2986,7 +3019,7 @@ function App() {
         meusCanais: grupos.filter((g) => g.tipo === 'canal').length,
         redesConectadas: redesDoMetaverso(conexoesEfetivas).filter((p) => p.conectado).length,
       }),
-    [aba, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, convenios, grupos, mentor, conexoesEfetivas, externos],
+    [aba, adminAutenticado, posts, topicos, amigos, familiares, medicos, farmacias, terapias, receituario, dicas, convenios, grupos, mentor, conexoesEfetivas, externos],
   );
 
   // Executa o comando de voz do ParaFala. A resposta falada é a voz de
@@ -2994,6 +3027,7 @@ function App() {
   const executarComandoAcao = useCallback(
     (acao: AcaoComando) => {
       if (acao.acao === 'ir-aba') {
+        if (adminAutenticado && acao.aba !== 'admin') { void falar(MENSAGEM_ADMIN_SO_ADMIN, config); irParaAba('admin'); return; }
         void falar(acao.resposta, config);
         irParaAba(acao.aba);
         return;
@@ -3004,6 +3038,7 @@ function App() {
         return;
       }
       if (acao.acao === 'ler-post') {
+        if (adminAutenticado) { void falar(MENSAGEM_ADMIN_SO_ADMIN, config); return; }
         void falar(acao.resposta, config);
         const primeiro = posts[0];
         void descrever(
@@ -3235,7 +3270,7 @@ function App() {
         </div>
       );
     }
-    switch (aba) {
+    switch (adminAutenticado ? 'admin' : aba) {
       case 'inicio':
         return (
           <Inicio
@@ -3477,6 +3512,10 @@ function App() {
             onCancelarConvite={cancelarConviteAcao}
             onMarcarAlertasLidos={marcarAlertasLidosAcao}
             onTrocarSenhaAdmin={trocarSenhaAdminAcao}
+            onCriarPostOficial={criarPostAcao}
+            convitesLink={convitesLink}
+            onCriarConviteLink={criarConviteLinkAcao}
+            onRevogarConviteLink={revogarConviteLinkAcao}
           />
         );
     }
@@ -3511,7 +3550,7 @@ function App() {
   // cadastro e autorização — antes só era desenhado dentro do app,
   // então quem caía no login não via motivo nenhum.
   const modaisGlobais = (<>
-    {perfilPublicoId && <PerfilPublico perfilId={perfilPublicoId} onFechar={() => setPerfilPublicoId(null)} />}
+    {!adminAutenticado && perfilPublicoId && <PerfilPublico perfilId={perfilPublicoId} onFechar={() => setPerfilPublicoId(null)} />}
     {mostrarRecuperarSenha && <RecuperarSenha onFechar={() => setMostrarRecuperarSenha(false)} />}
   </>);
   const avisoVoltaLogin = (<>{modaisGlobais}{avisoLoginRede ? (
@@ -3829,7 +3868,7 @@ function App() {
     <>
       <header className="header">
         <div className="header-inner">
-          <button type="button" className="logo logo-canto" onClick={() => irParaAba('inicio')} aria-label="ParaLelo — ir para o Início">
+          <button type="button" className="logo logo-canto" onClick={() => irParaAba(adminAutenticado ? 'admin' : 'inicio')} aria-label={adminAutenticado ? 'ParaLelo — Área Admin' : 'ParaLelo — ir para o Início'}>
             <img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span>
           </button>
           <span className="header-spacer" />
@@ -3837,7 +3876,7 @@ function App() {
         </div>
       </header>
 
-      <Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />
+      {!adminAutenticado && <Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />}
 
       {avisoVoltaLogin}
 
@@ -3863,12 +3902,13 @@ function App() {
         <aside className="sidebar" aria-label="Navegação principal">
           <nav className="sidebar-card">
             {abasVisiveis.map((a) => (
-              <button key={a.id} type="button" className={`nav-item ${aba === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={aba === a.id ? 'page' : undefined}>
+              <button key={a.id} type="button" className={`nav-item ${abaEfetiva === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={abaEfetiva === a.id ? 'page' : undefined}>
                 {a.icone}
                 {a.nome}
               </button>
             ))}
           </nav>
+          {!adminAutenticado && (<>
           <div className="sidebar-card" style={{ marginTop: 16 }}>
             <MinhaAcessibilidade nome={perfil.nome} descricao={descricaoAcessibilidade} compacto onIrPerfil={() => irParaAba('perfil')} />
           </div>
@@ -3885,11 +3925,13 @@ function App() {
               <IconeRede rede="whatsapp" /> Falar com alguém no WhatsApp
             </button>
           </div>
+          </>)}
           <div className="rodape-lateral">{TEXTO_RODAPE} · <a href="/privacidade">Política de Privacidade</a></div>
         </aside>
 
         <main className="main-col">{conteudoAba}</main>
 
+        {!adminAutenticado && (
         <aside className="right-rail" aria-label="Comunidades e atalhos">
           <div className="card" style={{ marginBottom: 0 }}>
             <h3 style={{ marginBottom: 10 }}>Comunidades</h3>
@@ -3919,6 +3961,7 @@ function App() {
             </button>
           </div>
         </aside>
+        )}
       </div>
 
       {modaisGlobais}
@@ -3926,7 +3969,7 @@ function App() {
       <nav className="bottom-nav" aria-label="Navegação principal">
         <div className="bottom-nav-itens">
           {abasVisiveis.map((a) => (
-            <button key={a.id} type="button" className={`bottom-nav-item ${aba === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={aba === a.id ? 'page' : undefined}>
+            <button key={a.id} type="button" className={`bottom-nav-item ${abaEfetiva === a.id ? 'ativo' : ''}`} onClick={() => irParaAba(a.id)} aria-current={abaEfetiva === a.id ? 'page' : undefined}>
               {a.icone}
               {a.nome}
             </button>

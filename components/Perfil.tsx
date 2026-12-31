@@ -11,6 +11,7 @@ import { CHAVES, gravarJson } from '../lib/store';
 import { registroPermissoes } from '../lib/permissoes';
 import ContaBanco from './ContaBanco';
 import { statusValidacaoEmpresa, validarCadastroEmpresarial } from '../lib/cadastro';
+import { reivindicarHandleBanco } from '../lib/banco';
 
 const ROTULOS_VISIBILIDADE: { valor: Visibilidade; rotulo: string }[] = [
   { valor: 'publico', rotulo: 'Público (todo mundo)' },
@@ -83,6 +84,7 @@ export default function Perfil({
   const [cidade, setCidade] = useState(perfil.cidade);
   const [foto, setFoto] = useState<string | undefined>(perfil.foto);
   const [erroPerfil, setErroPerfil] = useState<string | null>(null);
+  const [msgHandle, setMsgHandle] = useState<string | null>(null);
   const [vozes, setVozes] = useState<SpeechSynthesisVoice[]>([]);
   const inputFoto = useRef<HTMLInputElement>(null);
   // Troca de senha (Segurança).
@@ -337,6 +339,15 @@ export default function Perfil({
             <div className="campo">
               <label htmlFor="perfil-usuario">Usuário (@)</label>
               <input id="perfil-usuario" type="text" value={usuario} onChange={(e) => setUsuario(e.target.value)} />
+              <p style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>
+                @ reservado pelo administrador para o seu e-mail (ex.: @leandro da conta comum, separado do Admin):
+                escreva o @ acima e toque em Reivindicar @. @ de outra pessoa com login nunca é tomado.
+              </p>
+              <button type="button" className="btn secundario pequeno" onClick={() => void reivindicarHandleBanco(usuario).then((r) => {
+                setMsgHandle(r.mensagem);
+                if (r.ok && r.handle) { setUsuario(r.handle); onSalvarPerfil({ ...perfil, usuario: r.handle }); }
+              })}>Reivindicar @</button>
+              {msgHandle && <p role="status" style={{ marginTop: 8 }}>{msgHandle}</p>}
             </div>
             <div className="campo">
               <label htmlFor="perfil-bio">Sobre você</label>

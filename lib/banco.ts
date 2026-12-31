@@ -1109,35 +1109,68 @@ export async function publicarPostBanco(
     headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
     body: JSON.stringify(corpo),
   });
+  // Variantes sem colunas opcionais VAZIAS: post oficial de foto sem
+  // audiodescrição não pode cair porque o SQL 19 (ad_cues/ad_audio_url)
+  // ainda não rodou — era o defeito provado 30/12 (retido não guardava,
+  // aprovar não gravava, F5 fila vazia/total 0). Coluna com dado nunca
+  // é descartada: AD/vídeo/retido/privado/oficial sem a coluna dele
+  // recusa honesto em vez de perder conteúdo ou vazar.
+  const variantes: Record<string, unknown>[] = [corpoNovo];
+  const semAd: Record<string, unknown> = { ...corpoNovo };
+  if (!post.adCues?.length && !post.adAudio) { delete semAd.ad_cues; delete semAd.ad_audio_url; variantes.push(semAd); }
+  const semVideo: Record<string, unknown> = { ...semAd };
+  if (!post.video) { delete semVideo.video_url; variantes.push(semVideo); }
+  const semComunidade: Record<string, unknown> = { ...semVideo };
+  if (!post.comunidade) { delete semComunidade.community_name; variantes.push(semComunidade); }
+  if (!ehAdmin && visibilidade === 'publico' && statusModeracao === 'liberado' && !post.video) {
+    const legado: Record<string, unknown> = { ...semComunidade };
+    delete legado.visibility; delete legado.moderation_status;
+    variantes.push(legado);
+  }
   try {
-    let resp = await tentar(corpoNovo);
-    if (!resp.ok) {
+    let resp: Response | null = null;
+    for (let i = 0; i < variantes.length; i++) {
+      resp = await tentar(variantes[i]);
+      if (resp.ok) break;
       const texto = await resp.clone().text().catch(() => '');
-      const colunaAusente = /visibility|community_name|moderation_status|video_url|ad_cues|ad_audio_url|PGRST204|schema cache/i.test(texto);
-      // Sem as colunas novas, só grava legado se nada se perder: post
-      // retido/vídeo/privado sem coluna vazaria ou sumiria — recusa
-      // honesta e a tentativa fica retida para aprovar de novo.
-      // Com audiodescrição e sem as colunas dela, publicar sem AD
-      // seria perder a descrição em silêncio: recusa honesta até o
-      // SQL da audiodescrição rodar.
-      if (ehAdmin || !colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video || (post.adCues && post.adCues.length) || post.adAudio) {
-        await registrarDiagnosticoBancoResposta('publicar-post', resp);
+      const colunaAusente = /visibility|community_name|moderation_status|video_url|ad_cues|ad_audio_url|autor_oficial|PGRST204|schema cache/i.test(texto);
+      if (!colunaAusente || i === variantes.length - 1) {
+        await registrarDiagnosticoBancoResposta(ehAdmin ? 'publicar-post-oficial' : 'publicar-post', resp);
         return null;
       }
-      const { visibility: _v, community_name: _c, moderation_status: _m, video_url: _vid, ad_cues: _adc, ad_audio_url: _ada, ...legado } = corpoNovo;
-      resp = await tentar(legado);
-      if (!resp.ok) { await registrarDiagnosticoBancoResposta('publicar-post-legado', resp); return null; }
     }
+    if (!resp?.ok) return null;
     const linhas = (await resp.json().catch(() => [])) as { id?: string; autor_oficial?: boolean; author_id?: string | null }[];
     const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
-    if (!bancoId) return null;
-    if (ehAdmin && (linhas[0]?.autor_oficial !== true || linhas[0]?.author_id)) return null;
+    if (!bancoId) {
+      registrarDiagnosticoBanco({ operacao: 'publicar-post-sem-id', categoria: 'banco', mensagemAdmin: 'Insert de post respondeu sem id; nada confirmado.', em: Date.now() });
+      return null;
+    }
+    if (ehAdmin && (linhas[0]?.autor_oficial !== true || linhas[0]?.author_id)) {
+      registrarDiagnosticoBanco({ operacao: 'publicar-post-oficial-autor', categoria: 'permissao', mensagemAdmin: 'Post do Admin não voltou autor_oficial sem author_id; confira SQL 18/20. Nada dado como publicado.', em: Date.now() });
+      return null;
+    }
     // Relê conferindo foto/vídeo/status: gravado de verdade, não só 201.
-    const volta = await linhasBanco<Record<string, unknown>>(
-      `posts?select=id,image_url,video_url,ad_cues,ad_audio_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
-    ).catch(() => null);
-    const linha = volta?.[0];
-    if (!linha) return null;
+    // A relê também degrada sem colunas opcionais vazias (SQL 19).
+    const selectsVolta = [
+      'id,image_url,video_url,ad_cues,ad_audio_url,moderation_status,autor_oficial,author_id',
+      'id,image_url,video_url,moderation_status,autor_oficial,author_id',
+      'id,image_url,moderation_status,autor_oficial,author_id',
+      'id,image_url,moderation_status',
+    ];
+    let linha: Record<string, unknown> | undefined;
+    for (const select of selectsVolta) {
+      const volta = await linhasBanco<Record<string, unknown>>(
+        `posts?select=${select}&id=eq.${encodeURIComponent(bancoId)}`,
+      ).catch(() => null);
+      if (volta?.[0]) { linha = volta[0]; break; }
+      if (volta && volta.length === 0) break;
+    }
+    if (!linha) {
+      registrarDiagnosticoBanco({ operacao: 'publicar-post-releitura', categoria: 'banco', mensagemAdmin: 'Post inserido mas relê não achou a linha (RLS/schema); não confirmado.', em: Date.now() });
+      return null;
+    }
+    if (ehAdmin && 'autor_oficial' in linha && linha.autor_oficial !== true) return null;
     if (post.foto && linha.image_url !== post.foto) return null;
     if (post.video && linha.video_url !== post.video) return null;
     if (post.adAudio && linha.ad_audio_url !== post.adAudio) return null;
@@ -1178,7 +1211,10 @@ export async function decidirModeracaoBanco(
     return false;
   }
   const linhas = (await resp.json().catch(() => [])) as Record<string, unknown>[];
-  if (!Array.isArray(linhas) || !linhas.length) return false;
+  if (!Array.isArray(linhas) || !linhas.length) {
+    registrarDiagnosticoBanco({ operacao: `moderar-${tipo}-sem-linha`, categoria: 'permissao', mensagemAdmin: 'PATCH de moderação respondeu sem linha: RLS filtrou ou id não existe. Decisão NÃO gravada.', em: Date.now() });
+    return false;
+  }
   const volta = await linhasBanco<Record<string, unknown>>(
     `${tabela}?select=id,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
   ).catch(() => null);
@@ -3603,6 +3639,8 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
       'posts?select=id,author_id,autor_oficial,content,image_url,video_url,ad_cues,ad_audio_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
     ).catch(() => null).then(async (comAd) => comAd ?? linhasBanco<Record<string, unknown>>(
       'posts?select=id,author_id,autor_oficial,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
+    ).catch(() => null)).then(async (comOficial) => comOficial ?? linhasBanco<Record<string, unknown>>(
+      'posts?select=id,author_id,content,image_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
     ).catch(() => null)),
     buscarMomentosBanco().catch(() => [] as Momento[]),
     buscarTopicosBanco().catch(() => [] as Topico[]),
@@ -3709,4 +3747,38 @@ export async function listarAdminTotaisBanco(): Promise<AdminTotaisBanco> {
     comentarios: (comentariosL || []).map((x) => ({ id: String(x.id), texto: String(x.content || ''), autor: nomes.get(String(x.author_id))?.nome || 'Pessoa do ParaLelo', autorId: String(x.author_id || ''), postTexto: postTexto.get(String(x.post_id)) || '', criadoEm: String(x.created_at || '') })),
     acessos: (acessosL || []).map((x) => ({ id: String(x.id), usuario: String(x.usuario || ''), acao: String(x.acao || ''), criadoEm: String(x.created_at || '') })),
   };
+}
+
+// ---------- @ reivindicável sem roubar de ninguém ----------
+// Conta comum convidada (separada do ADM) reivindica um @ livre ou
+// preso em perfil órfão sem login, desde que o Admin tenha reservado
+// esse @ para o e-mail dela. Perfil órfão não é apagado: o @ dele
+// vira @<handle>-arquivo-<id> e o histórico fica. @ de pessoa real
+// (com login) nunca é tomado. Admin não reivindica: ADM sem perfil.
+export interface ResultadoHandle { ok: boolean; mensagem: string; handle?: string }
+async function rpcHandle(nome: string, corpo: Record<string, unknown>): Promise<ResultadoHandle> {
+  const sessao = await sessaoBancoValida();
+  if (!sessao) return { ok: false, mensagem: 'Entre na sua conta ParaLelo e tente de novo.' };
+  const resp = await restBanco(`rpc/${nome}`, { method: 'POST', body: JSON.stringify(corpo) }).catch(() => null);
+  if (!resp) return { ok: false, mensagem: 'Sem conexão agora. Nada foi alterado; tente de novo.' };
+  if (!resp.ok) {
+    await registrarDiagnosticoBancoResposta(nome, resp);
+    return { ok: false, mensagem: 'Não consegui concluir agora. Se o SQL novo ainda não rodou, o administrador precisa rodar e você tenta de novo.' };
+  }
+  const dados = (await resp.json().catch(() => null)) as { ok?: boolean; mensagem?: string; handle?: string } | null;
+  if (!dados) return { ok: false, mensagem: 'Não consegui confirmar agora. Confira seu @ e tente de novo.' };
+  return { ok: dados.ok === true, mensagem: dados.mensagem || (dados.ok ? 'Pronto.' : 'Não foi possível.'), handle: dados.handle };
+}
+export async function reivindicarHandleBanco(handle: string): Promise<ResultadoHandle> {
+  const sessao = await sessaoBancoValida();
+  if (sessao && (await sessaoEhAdminBanco(sessao))) {
+    return { ok: false, mensagem: 'Administrador não tem perfil nem @. Entre com a conta comum convidada para reivindicar o @.' };
+  }
+  return rpcHandle('reivindicar_handle', { p_handle: handle });
+}
+export async function adminReservarHandleBanco(handle: string, email: string): Promise<ResultadoHandle> {
+  return rpcHandle('admin_reservar_handle', { p_handle: handle, p_email: email });
+}
+export async function adminLiberarHandleBanco(handle: string): Promise<ResultadoHandle> {
+  return rpcHandle('admin_liberar_handle', { p_handle: handle });
 }

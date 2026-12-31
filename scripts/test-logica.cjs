@@ -54,6 +54,7 @@ const feedPublico = require('/tmp/paralelo-test/feed-publico.js');
 const seguranca = require('/tmp/paralelo-test/seguranca.js');
 const senhaLib = require('/tmp/paralelo-test/senha.js');
 const audiodescricao = require('/tmp/paralelo-test/audiodescricao.js');
+const adminSessao = require('/tmp/paralelo-test/admin-sessao.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -3236,7 +3237,7 @@ test('ADM sem perfil: nao cria/vincula, post oficial sem autor comum, comum ve n
   const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
   ok(bancoSrc.includes('ADM não tem perfil') && bancoSrc.includes('perfil: null'), 'volta/F5 Admin sem perfil social');
   const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
-  ok(page.includes('ABAS_PERFIL_SOCIAL') && page.includes('NOME_AUTOR_OFICIAL'), 'tela Admin separada, post oficial');
+  ok(page.includes('filtrarAbasSessao') && page.includes('NOME_AUTOR_OFICIAL'), 'tela Admin separada, post oficial');
   const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-admin-sem-perfil.sql'), 'utf8');
   ok(sql.includes('autor_oficial') && sql.includes('guard_admin_sem_perfil') && sql.includes('guard_admin_sem_relacao'), 'SQL oficial + trigger perfil/amizade/Direct');
   ok(sql.includes('v_deps = 0') && sql.includes('nada apagado'), 'desvincula so sem dependencias');
@@ -3339,4 +3340,102 @@ test('audiodescricao video: grava no banco retido, aprova e F5 rele cues+faixa; 
   const recusado = await bancoMod.publicarPostBanco({ ...post, id: 'local-ad-2' }, undefined, 'retido');
   eq(recusado, null, 'sem SQL recusa em vez de perder a AD');
   eq(posts.length, antes, 'nada gravado sem AD');
+});
+
+
+test('ADM so Admin: abas, F5/link e acao social barrados; comum/Tanko normais', () => {
+  const abas = ['inicio','novidades','explorar','comunidades','canais','foruns','redes','amigos','direct','familia','medicos','farmacias','clinicas','terapias','receituario','dicas','convenios','mentor','metaverso','servicos','salvos','perfil','admin'].map((id) => ({ id }));
+  eq(adminSessao.filtrarAbasSessao(abas, { adminAutenticado: true, adminVisivel: true }).map((a) => a.id), ['admin'], 'Admin ve somente Admin');
+  eq(adminSessao.filtrarAbasSessao(abas, { adminAutenticado: false, adminVisivel: false }).some((a) => a.id === 'admin'), false, 'comum nao ve Admin');
+  ok(adminSessao.filtrarAbasSessao(abas, { adminAutenticado: false, adminVisivel: false }).length === abas.length - 1, 'comum/Tanko mantem abas sociais');
+  const validas = new Set(abas.map((a) => a.id));
+  eq(adminSessao.abaDestinoSessao({ adminAutenticado: true, abaPedida: 'inicio', abaSalva: 'amigos', abaAbertura: 'metaverso', abasValidas: validas }), 'admin', 'F5/link social do Admin volta Admin');
+  eq(adminSessao.abaDestinoSessao({ adminAutenticado: false, abaPedida: 'admin', abaSalva: 'direct', abaAbertura: 'metaverso', abasValidas: validas }), 'direct', 'comum nao cai Admin, F5 mantem aba');
+  eq(adminSessao.acaoSocialPermitida(true), false, 'Admin nao reage/comenta/amigo/Direct');
+  eq(adminSessao.acaoSocialPermitida(false), true, 'comum age normal');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes("switch (adminAutenticado ? 'admin' : aba)"), 'conteudo Admin sempre Area Admin');
+  ok(page.includes('MENSAGEM_ADMIN_SO_ADMIN') && page.includes('abaDestinoSessao'), 'guarda navegacao/voz/F5');
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'components', 'Admin.tsx'), 'utf8');
+  ok(admin.includes('Post oficial — ParaLelo · Admin') && admin.includes('Convite oficial e @ da conta comum'), 'post/convite oficiais dentro do Admin');
+  ok(!admin.includes('paralelo-abrir-perfil') && !admin.includes('Familiares ('), 'sem perfil social/familia no Admin');
+});
+
+test('post oficial foto sem SQL19: retido grava, aprova grava, F5 relê; @ reivindicavel seguro', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+  global.fetch = async (url, init = {}) => {
+    const u = decodeURIComponent(url);
+    const token = ((init.headers && init.headers.Authorization) || '').replace('Bearer ', '');
+    if (u.includes('/rpc/is_admin')) return json(token === 'token-admin');
+    if (u.includes('/rpc/reivindicar_handle')) {
+      return token === 'token-admin'
+        ? json({ ok: false, mensagem: 'Administrador não tem perfil nem @.' })
+        : json({ ok: true, handle: '@leandro', mensagem: 'Pronto: seu @ agora é @leandro.' });
+    }
+    if (u.includes('/rpc/admin_reservar_handle')) return json({ ok: true, handle: '@leandro', mensagem: 'Reservado.' });
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      // Banco sem SQL 19: coluna de audiodescrição não existe.
+      if ('ad_cues' in corpo || 'ad_audio_url' in corpo) {
+        return json({ code: 'PGRST204', message: "Could not find the 'ad_cues' column of 'posts' in the schema cache" }, 400);
+      }
+      const linha = { id: 'p-oficial-foto', ...corpo, created_at: new Date().toISOString(), profiles: null };
+      posts = [linha, ...posts];
+      return json([{ id: linha.id, autor_oficial: corpo.autor_oficial === true, author_id: corpo.author_id }], 201);
+    }
+    if (u.includes('/rest/v1/posts') && init.method === 'PATCH') {
+      posts = posts.map((x) => ({ ...x, ...JSON.parse(init.body) }));
+      return json(posts);
+    }
+    if (u.includes('/rest/v1/posts')) {
+      if (u.includes('ad_cues') || u.includes('ad_audio_url')) return json({ code: 'PGRST204', message: 'ad_cues schema cache' }, 400);
+      if (u.includes('id=eq.')) return json(posts.filter((x) => x.id === u.split('id=eq.')[1].split('&')[0]));
+      if (u.includes('moderation_status=eq.retido')) return json(posts.filter((x) => x.moderation_status === 'retido'));
+      return json(posts);
+    }
+    if (u.includes('forum_mural') || u.includes('/rest/v1/momentos') || u.includes('/rest/v1/forum_topics')) return json([]);
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments')) return json([]);
+    return json({}, 404);
+  };
+  global.localStorage.clear(); global.sessionStorage.clear();
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-admin', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'uid-admin', email: 'admin@exemplo.com',
+  }));
+  const post = { id: 'local-oficial-foto', texto: 'texto exato do post oficial', cor: 'verde', comunidade: null,
+    foto: 'data:image/png;base64,AAA', fotoDescricao: 'Logo LC verde do ParaLelo', visibilidade: 'publico',
+    moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() },
+    criadoEm: Date.now(), reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  const gravado = await bancoMod.publicarPostBanco(post, undefined, 'retido');
+  ok(gravado && gravado.bancoId === 'p-oficial-foto', 'oficial foto retido grava mesmo sem SQL19');
+  eq(posts[0].moderation_status, 'retido', 'retido no banco');
+  eq(posts[0].autor_oficial, true, 'oficial no banco');
+  eq(posts[0].author_id, null, 'sem autor comum');
+  const fila = await bancoMod.buscarRetidosModeracaoBanco();
+  eq(fila.posts.map((x) => x.bancoId), ['p-oficial-foto'], 'fila Admin relê retido (F5 nao esvazia)');
+  eq(fila.posts[0].autor, 'ParaLelo · Admin', 'fila mostra oficial');
+  eq(await bancoMod.decidirModeracaoBanco('post', 'p-oficial-foto', 'aprovar'), true, 'aprovar grava e relê');
+  eq(posts[0].moderation_status, 'liberado', 'liberado no banco');
+  // Comum convidada separada reivindica @leandro; Admin nao.
+  eq((await bancoMod.reivindicarHandleBanco('@leandro')).ok, false, 'Admin nao reivindica @');
+  eq((await bancoMod.adminReservarHandleBanco('@leandro', 'comum@exemplo.com')).ok, true, 'Admin reserva @ p/ conta comum');
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-comum', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'uid-comum', email: 'comum@exemplo.com',
+  }));
+  const reivindicado = await bancoMod.reivindicarHandleBanco('@leandro');
+  eq(reivindicado.ok, true, 'comum reivindica @leandro');
+  eq(reivindicado.handle, '@leandro', 'handle gravado');
+  const feed = await bancoMod.buscarPostsBanco();
+  eq(feed.map((x) => x.bancoId), ['p-oficial-foto'], 'F5 comum ve oficial liberado com foto');
+  eq(feed[0].fotoDescricao, 'Logo LC verde do ParaLelo', 'descricao relida');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-admin-so-admin-handle.sql'), 'utf8');
+  ok(sql.includes('reivindicar_handle') && sql.includes('admin_reservar_handle') && sql.includes('-arquivo-'), 'SQL reserva/reivindica preservando orfao');
+  ok(sql.includes('tem_login') && sql.includes('nunca é tomado') || sql.includes('Não pode ser liberado nem tomado'), 'SQL nao rouba @ de pessoa real');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL sem nome forcado');
 });

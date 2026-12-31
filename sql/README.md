@@ -42,6 +42,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 | 17 | `paralelo-moderacao-persistencia.sql` | Foto/vídeo retido grava no banco; aprovação Admin persiste post/momento/tópico/mural | **Pendente Leandro rodar e retestar post foto aprovado + F5.** |
 | 18 | `paralelo-admin-sem-perfil.sql` | ADM sem perfil: post oficial sem autor comum, Admin fora de busca/amigos/Direct/lista, desvincula perfil antigo só sem dependências | Tentativa 30/12 parou com 42883 seg_bloqueio_entre; arquivo corrigido 30/12 noite cria pré-requisitos idempotentes antes do uso e usa medico_id. **Rerodar o arquivo inteiro corrigido** e retestar Admin F5/post oficial/comum convite/Tanko. |
 | 19 | `paralelo-audiodescricao-video.sql` | Audiodescrição de vídeo no post: cues com tempo + faixa gravada, dois áudios simultâneos/dois fones | **Pendente Leandro rodar e retestar com fones (vídeo+AD, lados, misturado, volumes, F5).** |
+| 20 | `paralelo-admin-so-admin-handle.sql` | ADM só Admin: post oficial persiste (colunas/políticas/grants), @ reservável pelo Admin p/ conta comum e reivindicável sem apagar órfão/histórico, @ de pessoa real nunca tomado | **Pendente Leandro rodar inteiro e retestar: Admin só Admin, post oficial foto retido→aprovar→F5, reserva @leandro p/ conta comum e reivindicação em Perfil.** |
 
 ## Regras de manutenção
 
