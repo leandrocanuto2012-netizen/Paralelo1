@@ -1,6 +1,8 @@
 // Estado em memória da tela + preferências do aparelho.
 // A rede de verdade vive na conta confirmada; storage não é rede.
 
+import { validarAudioAudiodescricao, validarCuesAudiodescricao } from './audiodescricao';
+
 import {
   Acessibilidade,
   AlertaAdmin,
@@ -349,7 +351,7 @@ export function validarVideo(videoDataUrl: string | undefined): string | null {
 }
 export function criarPost(
   posts: Post[],
-  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; autorOficial?: boolean; video?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
+  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; autorOficial?: boolean; video?: string; adCues?: Post['adCues']; adAudio?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
 ): Post[] {
   const erro = validarPost(input);
   if (erro) throw new Error(erro);
@@ -357,6 +359,16 @@ export function criarPost(
     const erroVideo = validarVideo(input.video);
     if (erroVideo) throw new Error(erroVideo);
   }
+  // Audiodescrição só faz sentido com vídeo; inválida recusa o post
+  // inteiro em vez de publicar o vídeo sem a descrição prometida.
+  const temAd = Boolean((input.adCues && input.adCues.length) || input.adAudio);
+  if (temAd && !input.video) {
+    throw new Error('Audiodescrição é para vídeo: escolha o vídeo ou remova a audiodescrição.');
+  }
+  const cuesValidados = validarCuesAudiodescricao(input.adCues);
+  if (cuesValidados.erro) throw new Error(cuesValidados.erro);
+  const erroAudioAd = validarAudioAudiodescricao(input.adAudio);
+  if (erroAudioAd) throw new Error(erroAudioAd);
   const post: Post = {
     id: novoId(),
     texto: input.texto.trim(),
@@ -369,6 +381,8 @@ export function criarPost(
     foto: input.foto,
     video: input.video,
     fotoDescricao: input.fotoDescricao?.trim(),
+    adCues: cuesValidados.cues.length ? cuesValidados.cues : undefined,
+    adAudio: input.adAudio || undefined,
     moderacao: input.moderacao,
     criadoEm: Date.now(),
     reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },

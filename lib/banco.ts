@@ -16,6 +16,7 @@ import { SEGMENTOS_POR_AREA_SAUDE, tipoAcessoSaude, type AcessoSaude, type Modal
 import type { DecisaoVoltaLogin } from './volta-login';
 import { ordenarFeedPublico } from './feed-publico';
 import { validarSenhaCadastro, forcaSenha } from './senha';
+import { validarCuesAudiodescricao } from './audiodescricao';
 export { validarSenhaCadastro, forcaSenha } from './senha';
 
 // Regra do Leandro (30/12): ADM não tem perfil. Login reconhecido em
@@ -899,6 +900,8 @@ interface PostBanco {
   content: string;
   image_url?: string | null;
   video_url?: string | null;
+  ad_cues?: unknown;
+  ad_audio_url?: string | null;
   image_description: string | null;
   created_at: string;
   visibility?: string | null;
@@ -959,12 +962,13 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
       idsBloqueadosBanco(sessao.usuarioId).catch(() => new Set<string>()),
       comunidadesMembroBanco(sessao.usuarioId),
     ]);
-    const selectNovo = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,autor_oficial,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectNovo = 'id,author_id,content,image_url,video_url,ad_cues,ad_audio_url,image_description,created_at,visibility,community_name,moderation_status,autor_oficial,profiles(name,handle,visivel_na_rede,account_type,business_status)';
+    const selectSemAd = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,autor_oficial,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectSemOficial = 'id,author_id,content,image_url,video_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectSemVideo = 'id,author_id,content,image_url,image_description,created_at,visibility,community_name,moderation_status,profiles(name,handle,visivel_na_rede,account_type,business_status)';
     const selectLegado = 'id,author_id,content,image_description,created_at,profiles(name,handle)';
     const buscar = async (filtroAutor: string, max: number): Promise<PostBanco[] | null> => {
-      for (const select of [selectNovo, selectSemOficial, selectSemVideo, selectLegado]) {
+      for (const select of [selectNovo, selectSemAd, selectSemOficial, selectSemVideo, selectLegado]) {
         const resp = await fetchComTimeout(
           `${cfg.url}/rest/v1/posts?select=${select}${filtroAutor}&order=created_at.desc&limit=${max}`,
           { headers: cabecalhos(cfg.chave, sessao.accessToken) },
@@ -1017,6 +1021,8 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
         comunidade,
         foto: l.image_url || undefined,
         video: l.video_url || undefined,
+        adCues: (() => { const v = validarCuesAudiodescricao(l.ad_cues); return !v.erro && v.cues.length ? v.cues : undefined; })(),
+        adAudio: l.ad_audio_url || undefined,
         fotoDescricao: l.image_description || undefined,
         criadoEm: Date.parse(l.created_at) || Date.now(),
         reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 },
@@ -1091,6 +1097,8 @@ export async function publicarPostBanco(
     content: post.texto,
     image_url: post.foto || null,
     video_url: post.video || null,
+    ad_cues: post.adCues && post.adCues.length ? post.adCues : null,
+    ad_audio_url: post.adAudio || null,
     image_description: post.fotoDescricao || null,
     visibility: visibilidade,
     community_name: post.comunidade || null,
@@ -1105,15 +1113,18 @@ export async function publicarPostBanco(
     let resp = await tentar(corpoNovo);
     if (!resp.ok) {
       const texto = await resp.clone().text().catch(() => '');
-      const colunaAusente = /visibility|community_name|moderation_status|video_url|PGRST204|schema cache/i.test(texto);
+      const colunaAusente = /visibility|community_name|moderation_status|video_url|ad_cues|ad_audio_url|PGRST204|schema cache/i.test(texto);
       // Sem as colunas novas, só grava legado se nada se perder: post
       // retido/vídeo/privado sem coluna vazaria ou sumiria — recusa
       // honesta e a tentativa fica retida para aprovar de novo.
-      if (ehAdmin || !colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video) {
+      // Com audiodescrição e sem as colunas dela, publicar sem AD
+      // seria perder a descrição em silêncio: recusa honesta até o
+      // SQL da audiodescrição rodar.
+      if (ehAdmin || !colunaAusente || visibilidade !== 'publico' || statusModeracao !== 'liberado' || post.video || (post.adCues && post.adCues.length) || post.adAudio) {
         await registrarDiagnosticoBancoResposta('publicar-post', resp);
         return null;
       }
-      const { visibility: _v, community_name: _c, moderation_status: _m, video_url: _vid, ...legado } = corpoNovo;
+      const { visibility: _v, community_name: _c, moderation_status: _m, video_url: _vid, ad_cues: _adc, ad_audio_url: _ada, ...legado } = corpoNovo;
       resp = await tentar(legado);
       if (!resp.ok) { await registrarDiagnosticoBancoResposta('publicar-post-legado', resp); return null; }
     }
@@ -1123,12 +1134,17 @@ export async function publicarPostBanco(
     if (ehAdmin && (linhas[0]?.autor_oficial !== true || linhas[0]?.author_id)) return null;
     // Relê conferindo foto/vídeo/status: gravado de verdade, não só 201.
     const volta = await linhasBanco<Record<string, unknown>>(
-      `posts?select=id,image_url,video_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
+      `posts?select=id,image_url,video_url,ad_cues,ad_audio_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
     ).catch(() => null);
     const linha = volta?.[0];
     if (!linha) return null;
     if (post.foto && linha.image_url !== post.foto) return null;
     if (post.video && linha.video_url !== post.video) return null;
+    if (post.adAudio && linha.ad_audio_url !== post.adAudio) return null;
+    if (post.adCues && post.adCues.length) {
+      const voltaCues = validarCuesAudiodescricao(linha.ad_cues);
+      if (voltaCues.erro || JSON.stringify(voltaCues.cues) !== JSON.stringify(post.adCues)) return null;
+    }
     if (linha.moderation_status && linha.moderation_status !== statusModeracao) return null;
     return { bancoId, autorId: ehAdmin ? AUTOR_OFICIAL_PARALELO : sessao.usuarioId };
   } catch {
@@ -3584,8 +3600,10 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
   if (!sessao) return vazio;
   const [postsL, momentos, topicos, muralL] = await Promise.all([
     linhasBanco<Record<string, unknown>>(
+      'posts?select=id,author_id,autor_oficial,content,image_url,video_url,ad_cues,ad_audio_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
+    ).catch(() => null).then(async (comAd) => comAd ?? linhasBanco<Record<string, unknown>>(
       'posts?select=id,author_id,autor_oficial,content,image_url,video_url,image_description,visibility,community_name,created_at,profiles(name,handle)&moderation_status=eq.retido&order=created_at.desc&limit=100',
-    ).catch(() => null),
+    ).catch(() => null)),
     buscarMomentosBanco().catch(() => [] as Momento[]),
     buscarTopicosBanco().catch(() => [] as Topico[]),
     linhasBanco<Record<string, unknown>>(
@@ -3603,6 +3621,8 @@ export async function buscarRetidosModeracaoBanco(): Promise<RetidosModeracaoBan
       texto: String(l.content || ''), cor: 'verde', comunidade: (l.community_name as string) || null,
       foto: typeof l.image_url === 'string' && l.image_url ? l.image_url : undefined,
       video: typeof l.video_url === 'string' && l.video_url ? l.video_url : undefined,
+      adCues: (() => { const v = validarCuesAudiodescricao(l.ad_cues); return !v.erro && v.cues.length ? v.cues : undefined; })(),
+      adAudio: typeof l.ad_audio_url === 'string' && l.ad_audio_url ? l.ad_audio_url : undefined,
       fotoDescricao: typeof l.image_description === 'string' ? l.image_description : undefined,
       visibilidade: (['publico', 'amigos', 'comunidade', 'so-eu'].includes(String(l.visibility))
         ? String(l.visibility) : 'publico') as Post['visibilidade'],

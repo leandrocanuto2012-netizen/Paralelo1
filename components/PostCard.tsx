@@ -5,6 +5,7 @@ import { descreverAteFim, pararFala } from '../lib/voz';
 import Denunciar from './Denunciar';
 import { lerSessaoBanco } from '../lib/banco';
 import IconeRede from './IconeRede';
+import VideoAudiodescricao from './VideoAudiodescricao';
 
 interface Props {
   post: Post;
@@ -98,9 +99,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
       )}
 
       {post.video && (
-        <figure className="post-foto">
-          <video src={post.video} controls playsInline style={{ maxWidth: '100%', borderRadius: 12 }} aria-label="Vídeo do post" />
-        </figure>
+        <VideoAudiodescricao video={post.video} adCues={post.adCues} adAudio={post.adAudio} config={config} />
       )}
 
       <div className="reacoes" role="group" aria-label="Reações — só três opções">

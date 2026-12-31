@@ -122,6 +122,14 @@ export interface Comentario {
 
 export type VisibilidadePost = 'publico' | 'amigos' | 'comunidade' | 'so-eu';
 
+// Trecho de audiodescrição de vídeo: no segundo `inicio` do vídeo, a
+// descrição `texto` é falada SEM parar o áudio original (dois áudios
+// simultâneos; modo dois fones separa os ouvidos).
+export interface CueAudiodescricao {
+  inicio: number; // segundos desde o começo do vídeo
+  texto: string;
+}
+
 export interface Post {
   moderacao?: ModeracaoMidia;
   // Quem pode ver no feed. Ausente em post antigo/local = público
@@ -146,6 +154,8 @@ export interface Post {
   foto?: string; // data URL gravada no banco (image_url) — F5/outro aparelho relê
   video?: string; // data URL gravada no banco (video_url)
   fotoDescricao?: string; // descrição obrigatória quando há foto
+  adCues?: CueAudiodescricao[]; // audiodescrição em texto com tempos (banco: ad_cues)
+  adAudio?: string; // faixa de audiodescrição gravada, data URL (banco: ad_audio_url)
   criadoEm: number;
   reacoes: Record<Reacao, number>;
   minhaReacao: Reacao | null;

@@ -53,6 +53,7 @@ const guardaStorage = require('/tmp/paralelo-test/guarda-storage.js');
 const feedPublico = require('/tmp/paralelo-test/feed-publico.js');
 const seguranca = require('/tmp/paralelo-test/seguranca.js');
 const senhaLib = require('/tmp/paralelo-test/senha.js');
+const audiodescricao = require('/tmp/paralelo-test/audiodescricao.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -3240,4 +3241,102 @@ test('ADM sem perfil: nao cria/vincula, post oficial sem autor comum, comum ve n
   ok(sql.includes('autor_oficial') && sql.includes('guard_admin_sem_perfil') && sql.includes('guard_admin_sem_relacao'), 'SQL oficial + trigger perfil/amizade/Direct');
   ok(sql.includes('v_deps = 0') && sql.includes('nada apagado'), 'desvincula so sem dependencias');
   ok(!/leandrocanuto|tanko/i.test(sql), 'SQL sem nome forcado');
+});
+
+test('audiodescricao video: cues com tempo, pan dois fones/misturado e sincronia sem pausar', () => {
+  const analise = audiodescricao.analisarCuesAudiodescricao('0:00 Uma pessoa entra na sala\n0:07 Ela acena para a camera\n1:02:03 Fim da cena');
+  eq(analise.erro, null, 'cues validos');
+  eq(analise.cues.map((c) => c.inicio), [0, 7, 3723], 'tempos em segundos');
+  ok(audiodescricao.analisarCuesAudiodescricao('sem tempo aqui').erro, 'linha sem tempo recusa com linha apontada');
+  ok(audiodescricao.analisarCuesAudiodescricao('0:05 oi').erro, 'texto curto recusa');
+  ok(audiodescricao.analisarCuesAudiodescricao('0:05 Primeira descricao\n0:05 Segunda descricao').erro, 'mesmo segundo recusa');
+  eq(audiodescricao.cueNoTempo(analise.cues, 8).texto, 'Ela acena para a camera', 'cue do tempo atual');
+  eq(audiodescricao.cueNoTempo(analise.cues, -1), null, 'antes do primeiro cue nada fala');
+  // Dois fones: video num ouvido, AD no outro, de verdade (pan -1/+1).
+  eq(audiodescricao.pansAudiodescricao('dois-fones', 'video-esquerda'), { video: -1, ad: 1 }, 'video esquerda, AD direita');
+  eq(audiodescricao.pansAudiodescricao('dois-fones', 'video-direita'), { video: 1, ad: -1 }, 'video direita, AD esquerda');
+  eq(audiodescricao.pansAudiodescricao('misturado', 'video-esquerda'), { video: 0, ad: 0 }, 'misturado centro');
+  // Sincronia: desvio pequeno nao mexe; desvio grande realinha a AD
+  // ao relogio do video sem pausar nenhum dos dois.
+  eq(audiodescricao.realinharAudioAd(10, 10.2), null, 'junto nao realinha');
+  eq(audiodescricao.realinharAudioAd(10, 8), 10, 'desviou realinha');
+  ok(audiodescricao.validarAudioAudiodescricao('data:image/png;base64,AAA'), 'faixa nao-audio recusa');
+  eq(audiodescricao.validarAudioAudiodescricao('data:audio/mpeg;base64,AAA'), null, 'faixa mp3 aceita');
+  // Post: AD so com video; cues invalidos recusam o post inteiro.
+  const video = 'data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAAAAAAAAAAAAAAAAAA==';
+  let recusou = false;
+  try { store.criarPost([], { texto: 'teste', cor: 'verde', comunidade: null, adCues: analise.cues }); } catch { recusou = true; }
+  ok(recusou, 'AD sem video recusa');
+  const posts = store.criarPost([], { texto: 'video com AD', cor: 'verde', comunidade: null, video, adCues: analise.cues, adAudio: 'data:audio/mpeg;base64,AAA' });
+  eq(posts[0].adCues.length, 3, 'post guarda cues');
+  ok(posts[0].adAudio, 'post guarda faixa gravada');
+  // Player: controles acessiveis + limite do TTS declarado na tela.
+  const player = fs.readFileSync(path.join(__dirname, '..', 'components', 'VideoAudiodescricao.tsx'), 'utf8');
+  ok(player.includes('createStereoPanner') && player.includes('aria-pressed'), 'pan real + toggle acessivel');
+  ok(player.includes('Dois fones') && player.includes('Misturado') && player.includes('Volume da audiodescrição'), 'modo/lado/volumes na tela');
+  ok(player.includes('não pode ir para um ouvido só'), 'limite TTS honesto na tela');
+  ok(!/videoRef\.current\.pause\(\)/.test(player), 'player nunca pausa o video para narrar');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-audiodescricao-video.sql'), 'utf8');
+  ok(sql.includes('ad_cues') && sql.includes('ad_audio_url') && sql.includes('posts_ad_exige_video_check'), 'SQL colunas + AD exige video');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL sem nome forcado');
+});
+
+test('audiodescricao video: grava no banco retido, aprova e F5 rele cues+faixa; sem SQL recusa sem perder AD', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  let semColunasAd = false;
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+  global.fetch = async (url, init = {}) => {
+    const u = decodeURIComponent(url);
+    if (u.includes('/rpc/is_admin')) return json(false);
+    if (u.includes('/rpc/meu_perfil')) return json([{ id: 'uid-autor', name: 'Autora', handle: 'autora', account_type: 'pessoal', visivel_na_rede: true }]);
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts') && init.method === 'POST') {
+      const corpo = JSON.parse(init.body);
+      if (semColunasAd && ('ad_cues' in corpo || 'ad_audio_url' in corpo)) {
+        return json({ code: 'PGRST204', message: "Could not find the 'ad_cues' column of 'posts' in the schema cache" }, 400);
+      }
+      const linha = { id: 'p-ad', ...corpo, created_at: new Date().toISOString(), profiles: { name: 'Autora', handle: 'autora', visivel_na_rede: true, account_type: 'pessoal' } };
+      posts = [linha, ...posts];
+      return json([{ id: 'p-ad', autor_oficial: false, author_id: corpo.author_id }], 201);
+    }
+    if (u.includes('/rest/v1/posts') && init.method === 'PATCH') {
+      posts = posts.map((x) => ({ ...x, ...JSON.parse(init.body) }));
+      return json(posts);
+    }
+    if (u.includes('/rest/v1/posts')) {
+      if (u.includes('id=eq.')) return json(posts.filter((x) => x.id === u.split('id=eq.')[1].split('&')[0]));
+      return json(posts);
+    }
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments')) return json([]);
+    return json({}, 404);
+  };
+  global.localStorage.clear(); global.sessionStorage.clear();
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-autor', refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: 'uid-autor', email: 'autora@exemplo.com',
+  }));
+  const cues = [{ inicio: 0, texto: 'Uma pessoa entra na sala' }, { inicio: 7, texto: 'Ela acena para a camera' }];
+  const post = { id: 'local-ad', texto: 'video acessivel', cor: 'verde', comunidade: null,
+    video: 'data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAAAAAAAAAAAAAAAAAA==', adCues: cues, adAudio: 'data:audio/mpeg;base64,AAA',
+    visibilidade: 'publico', moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() },
+    criadoEm: Date.now(), reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [] };
+  const gravado = await bancoMod.publicarPostBanco(post, undefined, 'retido');
+  ok(gravado && gravado.bancoId === 'p-ad', 'video+AD retido gravou no banco');
+  eq(posts[0].ad_cues, cues, 'cues gravados');
+  eq(posts[0].ad_audio_url, post.adAudio, 'faixa gravada');
+  eq(await bancoMod.decidirModeracaoBanco('post', 'p-ad', 'aprovar'), true, 'aprovacao gravou e releu');
+  const feed = await bancoMod.buscarPostsBanco();
+  eq(feed.map((x) => x.bancoId), ['p-ad'], 'F5: post com AD continua no feed');
+  eq(feed[0].adCues, cues, 'F5: cues relidos do banco');
+  eq(feed[0].adAudio, post.adAudio, 'F5: faixa relida do banco');
+  // Sem as colunas (SQL nao rodado): recusa honesta, nao publica sem AD.
+  semColunasAd = true;
+  const antes = posts.length;
+  const recusado = await bancoMod.publicarPostBanco({ ...post, id: 'local-ad-2' }, undefined, 'retido');
+  eq(recusado, null, 'sem SQL recusa em vez de perder a AD');
+  eq(posts.length, antes, 'nada gravado sem AD');
 });

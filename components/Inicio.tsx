@@ -8,13 +8,14 @@ import { validarVideo } from '../lib/paravivo';
 import type { FiltroFeed, Amigo } from '../lib/types';
 import PostCard from './PostCard';
 import { descrever, falar } from '../lib/voz';
+import { analisarCuesAudiodescricao, validarAudioAudiodescricao } from '../lib/audiodescricao';
 
 interface Props {
   perfil: Perfil;
   posts: Post[];
   momentos: Momento[];
   config: Acessibilidade;
-  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; visibilidade: VisibilidadePost }) => string | null;
+  onCriarPost: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: VisibilidadePost }) => string | null;
   onCriarMomento: (input: { texto?: string; foto?: string; fotoDescricao?: string }) => string | null;
   onReagir: (postId: string, reacao: Reacao) => void;
   onComentar: (postId: string, texto: string) => void;
@@ -76,6 +77,9 @@ export default function Inicio({
   const [foto, setFoto] = useState<string | undefined>();
   const [fotoDescricao, setFotoDescricao] = useState('');
   const [videoPost, setVideoPost] = useState<string | undefined>();
+  const [adTexto, setAdTexto] = useState('');
+  const [adAudio, setAdAudio] = useState<string | undefined>();
+  const inputAdAudio = useRef<HTMLInputElement>(null);
   const [mostrarGravadorPost, setMostrarGravadorPost] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [descrevendo, setDescrevendo] = useState(false);
@@ -141,10 +145,32 @@ export default function Inicio({
     }
   };
 
+  const escolherAudioAd = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    try {
+      const dataUrl = await lerArquivoComoDataUrl(arquivo);
+      const erroAudio = validarAudioAudiodescricao(dataUrl);
+      if (erroAudio) { setErro(erroAudio); return; }
+      setAdAudio(dataUrl);
+      setErro(null);
+    } catch {
+      setErro('Não consegui ler a faixa de audiodescrição. Tente outro arquivo de áudio.');
+    }
+  };
+
   const publicar = () => {
     if (visibilidade === 'comunidade' && !comunidade) {
       setErro('Escolha a comunidade para publicar só nela.');
       return;
+    }
+    // Audiodescrição do vídeo: trechos com tempo e/ou faixa gravada.
+    // Erro de formato barra aqui, com a linha apontada, sem publicar
+    // o vídeo sem a descrição que o autor escreveu.
+    let adCues: Post['adCues'];
+    if (videoPost && adTexto.trim()) {
+      const analise = analisarCuesAudiodescricao(adTexto);
+      if (analise.erro) { setErro(analise.erro); return; }
+      adCues = analise.cues.length ? analise.cues : undefined;
     }
     const msg = onCriarPost({
       texto,
@@ -153,6 +179,8 @@ export default function Inicio({
       foto,
       fotoDescricao: foto ? fotoDescricao : undefined,
       video: videoPost,
+      adCues,
+      adAudio: videoPost ? adAudio : undefined,
       visibilidade,
     });
     if (msg) {
@@ -164,6 +192,8 @@ export default function Inicio({
     setFoto(undefined);
     setFotoDescricao('');
     setVideoPost(undefined);
+    setAdTexto('');
+    setAdAudio(undefined);
     setMostrarGravadorPost(false);
     setComunidade('');
     setVisibilidade('publico');
@@ -296,7 +326,44 @@ export default function Inicio({
           <div style={{ marginTop: 12 }}>
             <video src={videoPost} controls playsInline style={{ borderRadius: 12, maxHeight: 240, maxWidth: '100%' }} aria-label="Pré-visualização do vídeo do post" />
             <p className="ajuda">Vídeo guardado no seu aparelho. A descrição do post é obrigatória (mínimo 3 caracteres).</p>
-            <button type="button" className="btn secundario pequeno" onClick={() => setVideoPost(undefined)}>
+            <div className="campo" style={{ marginTop: 10 }}>
+              <label htmlFor="ad-texto">Audiodescrição do vídeo em texto com tempos (opcional)</label>
+              <textarea
+                id="ad-texto"
+                value={adTexto}
+                onChange={(e) => setAdTexto(e.target.value)}
+                rows={4}
+                placeholder={'Uma descrição por linha, com o tempo do vídeo:\n0:00 Uma pessoa entra na sala\n0:07 Ela acena para a câmera'}
+                aria-describedby="ad-ajuda"
+              />
+              <p className="ajuda" id="ad-ajuda">
+                Quem é cego ouve a descrição junto com o som do vídeo, sem o vídeo parar.
+                No modo dois fones, o vídeo vai num ouvido e a audiodescrição no outro.
+              </p>
+            </div>
+            <div className="campo" style={{ marginTop: 10 }}>
+              <label htmlFor="ad-audio">Faixa de audiodescrição gravada (opcional)</label>
+              <input
+                id="ad-audio"
+                ref={inputAdAudio}
+                type="file"
+                accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/aac"
+                onChange={(e) => void escolherAudioAd(e.target.files?.[0])}
+              />
+              <p className="ajuda">
+                Grave a descrição com a sua voz, no ritmo do vídeo. É a faixa gravada que separa
+                de verdade nos dois fones: vídeo num ouvido, audiodescrição no outro.
+              </p>
+              {adAudio && (
+                <>
+                  <audio src={adAudio} controls aria-label="Pré-visualização da faixa de audiodescrição" />
+                  <button type="button" className="btn secundario pequeno" onClick={() => setAdAudio(undefined)}>
+                    Remover faixa de audiodescrição
+                  </button>
+                </>
+              )}
+            </div>
+            <button type="button" className="btn secundario pequeno" onClick={() => { setVideoPost(undefined); setAdTexto(''); setAdAudio(undefined); }}>
               Remover vídeo
             </button>
           </div>

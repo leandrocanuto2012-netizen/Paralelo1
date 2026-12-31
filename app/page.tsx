@@ -1364,7 +1364,7 @@ function App() {
   }, [perfil.nome]);
 
   const criarPostAcao = useCallback(
-    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; visibilidade: Post['visibilidade'] }): string | null => {
+    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: Post['visibilidade'] }): string | null => {
       if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
       try {
         const temMidia = Boolean(input.foto || input.video);
