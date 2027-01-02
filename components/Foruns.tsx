@@ -5,6 +5,7 @@ import { descrever, falar } from '../lib/voz';
 import { verificarMidia } from '../lib/filtro-midia';
 import IconeRede from './IconeRede';
 import Denunciar from './Denunciar';
+import BotaoDescricaoMeta from './BotaoDescricaoMeta';
 import {
   buscarForunsBanco, entrarForumBanco, listarMuralBanco, publicarMuralBanco, excluirMuralBanco,
   type ForumBusca, type TopicoBusca, type PublicacaoMural,
@@ -249,6 +250,7 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
                 onChange={(e) => setFotoDescricao(e.target.value)}
                 placeholder="Descreva a foto para quem não pode ver" />
             </div>
+            <BotaoDescricaoMeta tipo="foto" midia={foto} aoReceber={setFotoDescricao} />
           </>
         )}
       </div>
@@ -350,6 +352,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
                 <label htmlFor="topico-foto-descricao">Descrição da foto (obrigatória)</label>
                 <input id="topico-foto-descricao" type="text" value={fotoDescricao} onChange={(e) => setFotoDescricao(e.target.value)} placeholder="Descreva a foto para quem não pode ver" />
               </div>
+              <BotaoDescricaoMeta tipo="foto" midia={foto} aoReceber={setFotoDescricao} />
             </>
           )}
         </div>

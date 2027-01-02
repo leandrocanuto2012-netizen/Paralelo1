@@ -15,7 +15,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
    sem erro.
 4. Não apague dados para “fazer passar”. Erro é sinal para parar e
    diagnosticar.
-5. Se rerodar a ordem 13 ou 15 depois da 18, rerode a 18 em seguida para restaurar post oficial/Admin sem perfil. Se rerodar 13, 15, 18, 20, 21 ou 22 depois da 23, rerode a 23 em seguida: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila; a 23 limpa policies desconhecidas de `posts` e restaura as RPCs só-Admin do post oficial.
+5. Se rerodar a ordem 13 ou 15 depois da 18, rerode a 18 em seguida para restaurar post oficial/Admin sem perfil. Se rerodar 13, 15, 18, 20, 21 ou 22 depois da 24, rerode a 24 em seguida: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila; a 23 limpa policies desconhecidas de `posts` e restaura as RPCs só-Admin do post oficial.
 6. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
    não prova que foi executado no banco.
 
@@ -47,6 +47,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 
 | 22 | `paralelo-convite-admin.sql` | Convite oficial do Admin sem limite (12h), lista no banco com estado real e link recuperável só por RPC is_admin, revogar pelo Admin | Rodado por Leandro em 31/12/2026; convite oficial gerado/listado no F5 confirmado. |
 | 23 | `paralelo-post-oficial-rpc-admin.sql` | Post oficial por RPC só-Admin (criar/moderar/fila/lista) + limpeza de todas as policies/checks de `posts` e recriação do conjunto conhecido | **Pendente Leandro rodar inteiro (depois da 22) e retestar: oficial foto retido na fila→aprovar→F5 total/posts da rede, comum vê liberado, retido só Admin, comum/anon sem RPC.** |
+| 24 | `paralelo-publicacao-midia-descricao.sql` | Inclui a 23 (oficial) + publicação comum foto/vídeo e momento por RPC (retido com mídia, conferência por tamanho sem ecoar data URL) + moderação Admin momento/tópico/mural | **Pendente Leandro rodar inteiro depois da 22 (substitui a 23) e retestar: comum foto e vídeo separados retido→fila Admin→aprovar→F5 feed outro aparelho; oficial idem.** |
 
 ## Regras de manutenção
 

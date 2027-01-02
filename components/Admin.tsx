@@ -53,6 +53,8 @@ import { urlConvite, validarFoto } from '../lib/store';
 import { validarVideo } from '../lib/paravivo';
 import { analisarCuesAudiodescricao, validarAudioAudiodescricao } from '../lib/audiodescricao';
 import { adminLiberarHandleBanco, adminReservarHandleBanco } from '../lib/banco';
+import BotaoDescricaoMeta from './BotaoDescricaoMeta';
+import { diagnosticarDescricaoMeta, type DiagnosticoDescricaoMeta } from '../lib/descricao-cliente';
 
 function lerArquivoAdmin(arquivo: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -178,6 +180,8 @@ export default function Admin(props: Props) {
   const [oficialAdTexto, setOficialAdTexto] = useState('');
   const [oficialAdAudio, setOficialAdAudio] = useState<string | undefined>();
   const [oficialMsg, setOficialMsg] = useState<string | null>(null);
+  const [diagDescricaoMeta, setDiagDescricaoMeta] = useState<DiagnosticoDescricaoMeta | null>(null);
+  const [testandoDescricaoMeta, setTestandoDescricaoMeta] = useState(false);
   // Convite oficial + @ reservado para conta comum.
   const [conviteApresentacao, setConviteApresentacao] = useState('Convite oficial do ParaLelo — rede social acessível');
   const [conviteParaQuem, setConviteParaQuem] = useState('');
@@ -598,6 +602,7 @@ export default function Admin(props: Props) {
           <div className="campo" style={{ marginTop: 10 }}>
             <label htmlFor="oficial-descricao">Descrição da foto/vídeo (obrigatória)</label>
             <textarea id="oficial-descricao" value={oficialDescricao} onChange={(e) => setOficialDescricao(e.target.value)} rows={2} />
+            {oficialFoto && <BotaoDescricaoMeta tipo="foto" midia={oficialFoto} aoReceber={setOficialDescricao} mostrarDetalheAdmin />}
           </div>
         )}
         {oficialVideo && (
@@ -605,6 +610,7 @@ export default function Admin(props: Props) {
             <div className="campo">
               <label htmlFor="oficial-ad">Audiodescrição com tempos (opcional, uma linha: 0:05 descrição)</label>
               <textarea id="oficial-ad" value={oficialAdTexto} onChange={(e) => setOficialAdTexto(e.target.value)} rows={3} />
+              <BotaoDescricaoMeta tipo="video" midia={oficialVideo} aoReceber={setOficialAdTexto} mostrarDetalheAdmin />
             </div>
             <label className="btn secundario pequeno">Faixa de audiodescrição gravada<input type="file" accept="audio/*" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'ad')} /></label>
             {oficialAdAudio && <audio src={oficialAdAudio} controls aria-label="Pré-visualização da faixa de audiodescrição" style={{ display: 'block', marginTop: 8 }} />}
@@ -646,6 +652,44 @@ export default function Admin(props: Props) {
         ) : (
           <p style={{ color: 'var(--muted)' }}>Nenhuma falha do Direct registrada nesta sessão. Toque em atualizar depois de reproduzir.</p>
         )}
+      </div>
+
+      <div className="card">
+        <h2>Descrição automática (Meta AI) — só Admin</h2>
+        <p className="card-sub">
+          Botão “Descrever com Meta AI” de foto/vídeo. Sem a chave conectada, a tela do usuário
+          diz que ainda não está conectada e a descrição manual obrigatória continua valendo.
+          A sugestão da IA sempre passa por revisão de quem publica.
+        </p>
+        <button
+          type="button"
+          className="btn secundario pequeno"
+          disabled={testandoDescricaoMeta}
+          onClick={() => {
+            setTestandoDescricaoMeta(true);
+            void diagnosticarDescricaoMeta()
+              .then(setDiagDescricaoMeta)
+              .catch(() => setDiagDescricaoMeta({ ok: false, mensagem: 'Não consegui conferir agora.' }))
+              .finally(() => setTestandoDescricaoMeta(false));
+          }}
+        >
+          {testandoDescricaoMeta ? 'Conferindo na Meta…' : 'Testar conexão com a Meta'}
+        </button>
+        {diagDescricaoMeta && (
+          <p className="card-sub" role="status" style={{ marginTop: 10 }}>
+            {diagDescricaoMeta.configurado
+              ? `Configurada${diagDescricaoMeta.chaveAceita ? ' e chave aceita pela Meta' : ', mas a chave não foi aceita'}. Modelo: ${diagDescricaoMeta.modelo || 'padrão'}.`
+              : `Ainda não conectada. Falta: ${(diagDescricaoMeta.faltando || []).join(', ') || 'configuração'}.`}
+            {diagDescricaoMeta.detalheAdmin ? <><br />{diagDescricaoMeta.detalheAdmin}</> : null}
+            {diagDescricaoMeta.mensagem ? <><br />{diagDescricaoMeta.mensagem}</> : null}
+          </p>
+        )}
+        <p className="card-sub" style={{ marginTop: 10 }}>
+          Para conectar: crie a chave da Meta Model API em dev.meta.ai, abra o serviço
+          paralelo1 no Render → Environment → adicione META_AI_API_KEY com a chave
+          (nunca cole a chave no chat), salve, aguarde o deploy e toque em
+          “Testar conexão com a Meta” aqui.
+        </p>
       </div>
 
       <div className="card">

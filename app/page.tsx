@@ -1388,7 +1388,7 @@ function App() {
         const post = novos[0];
         if (moderacao) {
           registrarMidia(input.comunidade ? 'comunidade' : 'post', moderacao.motivo);
-          setAvisoErro('Foto/vídeo enviado para verificação. Ele só aparece depois da aprovação.');
+          setAvisoErro('Foto/vídeo guardando para verificação. Ele só aparece no feed depois da aprovação — acompanhe em “Meus posts em verificação”.');
           // Retido GRAVA no banco já (foto/vídeo+descrição+status):
           // Admin aprova de qualquer aparelho e F5 não some.
           void (async () => {
@@ -1512,6 +1512,22 @@ function App() {
     },
     [momentos, persistir, espelhar],
   );
+
+
+  // Reenvia post retido que não guardou no servidor (foto/vídeo):
+  // mesma mídia/descrição, sem duplicar o que já tem bancoId.
+  const reenviarRetidoAcao = useCallback((post: Post) => {
+    if (post.bancoId) return;
+    setAvisoErro('Reenviando para verificação…');
+    void publicarPostBanco(post, perfil, 'retido').then((gravado) => {
+      if (gravado) {
+        setPosts((atuais) => atuais.map((x) => x.id === post.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
+        setAvisoErro('Guardado no servidor, aguardando aprovação da verificação.');
+      } else {
+        setAvisoErro('Não consegui guardar no servidor agora. Nada foi publicado; tente de novo em instantes.');
+      }
+    }).catch(() => setAvisoErro('Não consegui guardar no servidor agora. Nada foi publicado; tente de novo em instantes.'));
+  }, [perfil]);
 
   const reagir = useCallback(
     (postId: string, reacao: Reacao) => {
@@ -3299,6 +3315,8 @@ function App() {
             bloqueadosNomes={bloqueados.map((b) => b.usuario)}
             onAlternarFeedAmigos={alternarFeedAmigosAcao}
             onPublicarParaVivo={publicarParaVivoAcao}
+            meusRetidos={posts.filter((x) => x.moderacao?.status === 'retido' && sessaoRedesBanco?.usuarioId && x.autorId === sessaoRedesBanco.usuarioId)}
+            onReenviarRetido={reenviarRetidoAcao}
             verificado={verificado}
             descricaoAcessibilidade={descricaoAcessibilidade}
             onIrPerfil={() => irParaAba('perfil')}

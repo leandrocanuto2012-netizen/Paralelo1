@@ -963,7 +963,7 @@ async function comunidadesMembroBanco(meuId: string): Promise<Set<string>> {
 // sumir atrás de muitos posts recentes de não amigos. RLS do SQL do
 // feed é a barreira principal; o filtro aqui é defesa em profundidade
 // enquanto o SQL novo não foi rodado.
-export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
+export async function buscarPostsBanco(limite = 60): Promise<Post[]> {
   const cfg = base();
   if (!cfg) return [];
   const sessao = await sessaoBancoValida();
@@ -984,7 +984,7 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
         const resp = await fetchComTimeout(
           `${cfg.url}/rest/v1/posts?select=${select}${filtroAutor}&order=created_at.desc&limit=${max}`,
           { headers: cabecalhos(cfg.chave, sessao.accessToken) },
-          8000,
+          30000,
         ).catch(() => null);
         if (resp?.ok) {
           const linhas = (await resp.json().catch(() => [])) as PostBanco[];
@@ -994,14 +994,12 @@ export async function buscarPostsBanco(limite = 250): Promise<Post[]> {
       }
       return null;
     };
-    const autoresPrioritarios = [sessao.usuarioId, ...amigosIds];
-    const [prioritarios, todos] = await Promise.all([
-      buscar(`&author_id=in.(${autoresPrioritarios.join(',')})`, limite),
-      buscar('', limite),
-    ]);
-    const porId = new Map<string, PostBanco>();
-    for (const linha of [...(prioritarios || []), ...(todos || [])]) porId.set(linha.id, linha);
-    const linhas = [...porId.values()];
+    // Uma consulta só: a antiga buscava prioritários + todos e
+    // baixava foto/vídeo em data URL duas vezes, estourando o
+    // timeout e voltando feed vazio. Amigos primeiro é ordenação
+    // no cliente (ordenarFeedPublico), não precisa de 2ª consulta.
+    const todos = await buscar('', limite);
+    const linhas = todos || [];
     if (!linhas.length) return [];
     const postsSemInteracao: Post[] = linhas.map((l) => {
       const visibilidadeBruta = String(l.visibility || 'publico');
@@ -1133,7 +1131,7 @@ function diagnosticoRpcAdmin(operacao: string, r: ResultadoRpcAdmin): void {
     status: r.status || undefined,
     codigo: r.codigo || undefined,
     mensagemAdmin: r.ausente
-      ? 'RPC do post oficial não existe no banco: rode o SQL 23 inteiro (ordem 23) no Supabase do ParaLelo e tente de novo. Nada dado como gravado.'
+      ? 'RPC de publicação/moderação não existe no banco: rode o SQL 24 inteiro (ordem 24, inclui a 23) no Supabase do ParaLelo e tente de novo. Nada dado como gravado.'
       : (r.texto || `HTTP ${r.status}`),
     em: Date.now(),
   });
@@ -1187,7 +1185,41 @@ export async function publicarPostBanco(
     }
     diagnosticoRpcAdmin('publicar-post-oficial-rpc', rpc);
     if (!rpc.ausente) return null;
-    // Sem SQL 23: segue para o insert direto antigo abaixo.
+    // Sem SQL 24: segue para o insert direto antigo abaixo.
+  } else {
+    // Comum foto/vídeo pela RPC do SQL 24: grava como dono, força
+    // retido com mídia e devolve id/status/tamanhos sem ecoar a
+    // mídia — relê baixando data URL inteiro com timeout curto era
+    // um dos motivos de "não está publicando" (31/12).
+    const rpc = await rpcAdminPostOficial('post_criar_midia', {
+      p_content: post.texto,
+      p_image_url: post.foto || null,
+      p_image_description: post.fotoDescricao || null,
+      p_video_url: post.video || null,
+      p_ad_cues: post.adCues && post.adCues.length ? post.adCues : null,
+      p_ad_audio_url: post.adAudio || null,
+      p_visibility: visibilidade,
+      p_community_name: post.comunidade || null,
+    }, sessao, 60000);
+    if (rpc.ok) {
+      const linha = (rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados))
+        ? rpc.dados as Record<string, unknown> : null;
+      const bancoId = typeof linha?.id === 'string' ? linha.id : '';
+      const fotoConfere = !post.foto || Number(linha?.image_url_tamanho) === post.foto.length;
+      const videoConfere = !post.video || Number(linha?.video_url_tamanho) === post.video.length;
+      const statusEsperado = post.foto || post.video ? 'retido' : 'liberado';
+      if (bancoId && linha?.author_id === sessao.usuarioId && linha?.autor_oficial !== true
+        && linha?.moderation_status === statusEsperado && fotoConfere && videoConfere) {
+        return { bancoId, autorId: sessao.usuarioId };
+      }
+      registrarDiagnosticoBanco({ operacao: 'publicar-post-rpc-divergencia', categoria: 'banco', status: rpc.status, mensagemAdmin: 'RPC de publicação comum respondeu sem confirmar id/autor/status/tamanho da mídia; nada dado como publicado.', em: Date.now() });
+      return null;
+    }
+    if (!rpc.ausente) {
+      diagnosticoRpcAdmin('publicar-post-rpc', rpc);
+      return null;
+    }
+    // Sem SQL 24: insert direto abaixo, com timeout maior p/ mídia.
   }
   const corpoNovo: Record<string, unknown> = {
     author_id: ehAdmin ? null : sessao.usuarioId,
@@ -1208,7 +1240,7 @@ export async function publicarPostBanco(
     method: 'POST',
     headers: { ...cabecalhos(cfg.chave, sessao.accessToken), Prefer: 'return=representation' },
     body: JSON.stringify(corpo),
-  });
+  }, 60000);
   // Variantes sem colunas opcionais VAZIAS: post oficial de foto sem
   // audiodescrição não pode cair porque o SQL 19 (ad_cues/ad_audio_url)
   // ainda não rodou — era o defeito provado 30/12 (retido não guardava,
@@ -1259,7 +1291,7 @@ export async function publicarPostBanco(
     let linha: Record<string, unknown> | undefined;
     for (const select of selectsVolta) {
       const volta = await linhasBanco<Record<string, unknown>>(
-        `posts?select=${select}&id=eq.${encodeURIComponent(bancoId)}`,
+        `posts?select=${select}&id=eq.${encodeURIComponent(bancoId)}`, 60000,
       ).catch(() => null);
       if (volta?.[0]) { linha = volta[0]; break; }
       if (volta && volta.length === 0) break;
@@ -1320,7 +1352,23 @@ export async function decidirModeracaoBanco(
     }
     diagnosticoRpcAdmin('moderar-post-rpc', rpc);
     if (!rpc.ausente) return false;
-    // Sem SQL 23: segue para o PATCH direto antigo abaixo.
+    // Sem SQL 24: segue para o PATCH direto antigo abaixo.
+  }
+  if (tipo !== 'post' && (await sessaoEhAdminBanco(sessao))) {
+    const rpc = await rpcAdminPostOficial('admin_moderar_midia', {
+      p_tipo: tipo, p_id: bancoId, p_moderation_status: status,
+    }, sessao);
+    if (rpc.ok) {
+      const linha = (rpc.dados && typeof rpc.dados === 'object' && !Array.isArray(rpc.dados))
+        ? rpc.dados as Record<string, unknown> : null;
+      if (linha?.id === bancoId && linha?.moderation_status === status) return true;
+      registrarDiagnosticoBanco({ operacao: `moderar-${tipo}-rpc-divergencia`, categoria: 'banco', status: rpc.status, mensagemAdmin: 'RPC de moderação respondeu sem confirmar id/status; decisão NÃO dada como gravada.', em: Date.now() });
+      return false;
+    }
+    if (!rpc.ausente) {
+      diagnosticoRpcAdmin(`moderar-${tipo}-rpc`, rpc);
+      return false;
+    }
   }
   const resp = await restBanco(`${tabela}?select=id,moderation_status&id=eq.${encodeURIComponent(bancoId)}`, {
     method: 'PATCH',
@@ -1433,6 +1481,28 @@ export async function publicarMomentoBanco(
   if (!(await garantirMeuPerfilBanco())) return null;
   void perfil;
   const midia = momento.foto || momento.video || null;
+  const rpcMomento = await rpcAdminPostOficial('momento_criar_midia', {
+    p_media_url: midia,
+    p_description: momento.fotoDescricao || momento.texto || null,
+  }, sessao, 60000);
+  if (rpcMomento.ok) {
+    const linha = (rpcMomento.dados && typeof rpcMomento.dados === 'object' && !Array.isArray(rpcMomento.dados))
+      ? rpcMomento.dados as Record<string, unknown> : null;
+    const bancoId = typeof linha?.id === 'string' ? linha.id : '';
+    const midiaConfere = !midia || Number(linha?.media_url_tamanho) === midia.length;
+    const statusEsperado = midia ? 'retido' : 'liberado';
+    if (bancoId && linha?.author_id === sessao.usuarioId
+      && linha?.moderation_status === statusEsperado && midiaConfere) {
+      return { bancoId, autorId: sessao.usuarioId };
+    }
+    registrarDiagnosticoBanco({ operacao: 'publicar-momento-rpc-divergencia', categoria: 'banco', status: rpcMomento.status, mensagemAdmin: 'RPC do momento respondeu sem confirmar id/autor/status/tamanho; nada dado como publicado.', em: Date.now() });
+    return null;
+  }
+  if (!rpcMomento.ausente) {
+    diagnosticoRpcAdmin('publicar-momento-rpc', rpcMomento);
+    return null;
+  }
+  // Sem SQL 24: caminho direto abaixo.
   const corpo: Record<string, unknown> = {
     author_id: sessao.usuarioId,
     media_url: midia,
@@ -1441,7 +1511,7 @@ export async function publicarMomentoBanco(
   };
   let resp = await restBanco('momentos', {
     method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(corpo),
-  }).catch(() => null);
+  }, undefined, 60000).catch(() => null);
   if (!resp?.ok) {
     const texto = resp ? await resp.clone().text().catch(() => '') : '';
     // Sem a coluna de moderação, momento retido NÃO grava liberado.
@@ -1452,14 +1522,14 @@ export async function publicarMomentoBanco(
     const { moderation_status: _m, ...legado } = corpo;
     resp = await restBanco('momentos', {
       method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(legado),
-    }).catch(() => null);
+    }, undefined, 60000).catch(() => null);
     if (!resp?.ok) return null;
   }
   const linhas = (await resp.json().catch(() => [])) as { id?: string }[];
   const bancoId = Array.isArray(linhas) ? linhas[0]?.id : undefined;
   if (!bancoId) return null;
   const volta = await linhasBanco<Record<string, unknown>>(
-    `momentos?select=id,media_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`,
+    `momentos?select=id,media_url,moderation_status&id=eq.${encodeURIComponent(bancoId)}`, 60000,
   ).catch(() => null);
   const linha = volta?.[0];
   if (!linha || (midia && linha.media_url !== midia)) return null;
@@ -1478,7 +1548,7 @@ export async function buscarMomentosBanco(): Promise<Momento[]> {
   ];
   for (const select of selects) {
     const linhas = await linhasBanco<Record<string, unknown>>(
-      `momentos?select=${select}&order=created_at.desc&limit=100`,
+      `momentos?select=${select}&order=created_at.desc&limit=50`, 30000,
     ).catch(() => null);
     if (!linhas) continue;
     const agora = Date.now();
@@ -1595,7 +1665,7 @@ export async function trocarSenhaAdminBanco(input: { senhaAtual: string; novaSen
 // (tabelas do SQL v2). Leitura/gestão só do administrador (RLS);
 // denúncia/alerta qualquer logado cria. Sem tabela (SQL v2 não
 // rodado), devolve erro real — nada de sucesso fingido nem local.
-async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: string): Promise<Response | null> {
+async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: string, timeoutMs = 10000): Promise<Response | null> {
   const cfg = base();
   const sessao = await sessaoBancoValida();
   if (!cfg || !sessao) {
@@ -1611,7 +1681,7 @@ async function restBanco(caminho: string, init?: RequestInit, operacaoDirect?: s
     const resp = await fetchComTimeout(`${cfg.url}/rest/v1/${caminho}`, {
       ...init,
       headers: { ...cabecalhos(cfg.chave, sessao.accessToken), ...(init?.headers || {}) },
-    }, 10000);
+    }, timeoutMs);
     if (operacaoDirect && !resp.ok) {
       const dados = (await (resp.clone ? resp.clone() : resp).json().catch(() => null)) as Record<string, unknown> | null;
       const codigo = String(dados?.code || '');
@@ -2089,8 +2159,8 @@ export async function gravarConfirmacaoWhatsAppBanco(numeroMascarado: string): P
 // funções devolvem vazio/null/false e a tela avisa — nada fingido.
 import type { CategoriaErroDirect, ClienteDirect, DiagnosticoDirect, MensagemDirect, PessoaDirect } from './direct';
 
-async function linhasBanco<T>(caminho: string): Promise<T[] | null> {
-  const resp = await restBanco(caminho);
+async function linhasBanco<T>(caminho: string, timeoutMs = 10000): Promise<T[] | null> {
+  const resp = await restBanco(caminho, undefined, undefined, timeoutMs);
   if (!resp || !resp.ok) return null;
   const dados = (await resp.json().catch(() => null)) as T[] | null;
   return Array.isArray(dados) ? dados : null;

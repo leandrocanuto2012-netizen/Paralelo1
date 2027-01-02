@@ -101,7 +101,14 @@ Copie `.env.example` para `.env.local` ou configure no Render
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 - `CONVITE_SECRET` — só servidor, assina convites. Sem ele, convite não
   é criado/validado como assinado.
-- Opcionais conforme o recurso: Meta AI para descrição, TURN para live,
+- `META_AI_API_KEY` — só servidor (Render Environment, nunca no chat):
+  chave da Meta Model API (dev.meta.ai) para o botão "Descrever com
+  Meta AI" de foto/vídeo. Sem ela, a tela diz que ainda não está
+  conectada e a descrição manual obrigatória continua valendo.
+  Opcionais: `META_AI_MODELO` (padrão `muse-spark-1.3`) e
+  `META_AI_BASE_URL` (padrão `https://api.meta.ai/v1`). Conferir em
+  Área Admin → Descrição automática (Meta AI) → Testar conexão.
+- Opcionais conforme o recurso: TURN para live,
   WhatsApp Business/OTP e filtro de mídia. Sem configuração, a tela
   declara pendente/retido em vez de fingir sucesso.
 - LinkedIn não usa variável neste app: Client ID/Secret ficam direto no

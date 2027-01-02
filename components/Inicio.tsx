@@ -9,6 +9,7 @@ import type { FiltroFeed, Amigo } from '../lib/types';
 import PostCard from './PostCard';
 import { descrever, falar } from '../lib/voz';
 import { analisarCuesAudiodescricao, validarAudioAudiodescricao } from '../lib/audiodescricao';
+import BotaoDescricaoMeta from './BotaoDescricaoMeta';
 
 interface Props {
   perfil: Perfil;
@@ -36,6 +37,8 @@ interface Props {
   verificado?: boolean;
   descricaoAcessibilidade?: DescricaoAcessibilidade | null;
   onIrPerfil?: () => void;
+  meusRetidos?: Post[];
+  onReenviarRetido?: (post: Post) => void;
 }
 
 function lerArquivoComoDataUrl(arquivo: File): Promise<string> {
@@ -69,6 +72,8 @@ export default function Inicio({
   verificado = false,
   descricaoAcessibilidade = null,
   onIrPerfil,
+  meusRetidos = [],
+  onReenviarRetido,
 }: Props) {
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState<CorPost>('verde');
@@ -82,7 +87,6 @@ export default function Inicio({
   const inputAdAudio = useRef<HTMLInputElement>(null);
   const [mostrarGravadorPost, setMostrarGravadorPost] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [descrevendo, setDescrevendo] = useState(false);
   const [filtro, setFiltro] = useState<string>('Tudo');
   const [momentoAberto, setMomentoAberto] = useState(false);
   const [momentoTexto, setMomentoTexto] = useState('');
@@ -126,22 +130,6 @@ export default function Inicio({
       setVideoPost(dataUrl);
     } catch {
       setErro('Não consegui ler o vídeo. Tente outro arquivo.');
-    }
-  };
-
-  const descreverComMetaAI = async () => {
-    if (!foto) return;
-    setDescrevendo(true);
-    try {
-      const resp = await fetch('/api/descrever', { method: 'POST' });
-      const dados = await resp.json();
-      if (!resp.ok) {
-        setErro(dados.erro || 'A descrição automática não está disponível agora.');
-      }
-    } catch {
-      setErro('Não consegui falar com a descrição automática agora. Escreva a descrição à mão.');
-    } finally {
-      setDescrevendo(false);
     }
   };
 
@@ -255,6 +243,7 @@ export default function Inicio({
                   <label htmlFor="momento-descricao">Descrição da foto (obrigatória)</label>
                   <input id="momento-descricao" type="text" value={momentoDescricao} onChange={(e) => setMomentoDescricao(e.target.value)} placeholder="Descreva a foto para quem não pode ver" />
                 </div>
+                <BotaoDescricaoMeta tipo="foto" midia={momentoFoto} aoReceber={setMomentoDescricao} />
               </>
             )}
           </div>
@@ -286,6 +275,35 @@ export default function Inicio({
         </div>
       )}
 
+
+      {meusRetidos.length > 0 && (
+        <section className="card" aria-label="Meus posts em verificação">
+          <h2>Meus posts em verificação</h2>
+          <p className="card-sub">
+            Foto/vídeo passa pela verificação antes de ir ao ar. Enquanto está aqui,
+            ainda não foi publicado no feed — depois da aprovação ele aparece para a rede.
+          </p>
+          {meusRetidos.map((post) => (
+            <div key={post.id} style={{ marginTop: 12 }}>
+              {post.foto && <img src={post.foto} alt={post.fotoDescricao || 'Foto em verificação'} style={{ borderRadius: 12, maxHeight: 200 }} />}
+              {post.video && <video src={post.video} controls playsInline style={{ borderRadius: 12, maxHeight: 200, maxWidth: '100%' }} aria-label="Vídeo em verificação" />}
+              <p style={{ marginTop: 8 }}>{post.texto}</p>
+              {post.fotoDescricao && <p className="ajuda">Descrição: {post.fotoDescricao}</p>}
+              <p className="ajuda" role="status">
+                {post.bancoId
+                  ? 'Guardado no servidor, aguardando aprovação da verificação.'
+                  : 'Ainda não guardou no servidor. Toque em reenviar — nada foi publicado.'}
+              </p>
+              {!post.bancoId && onReenviarRetido && (
+                <button type="button" className="btn secundario pequeno" onClick={() => onReenviarRetido(post)}>
+                  Reenviar para verificação
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
       <ParaVivo modo="momento" aoGravar={onPublicarParaVivo} onFalar={(t) => void falar(t, config)} />
 
       <section className="composer" aria-label="Criar post">
@@ -314,9 +332,7 @@ export default function Inicio({
               />
               <p className="ajuda">A descrição é obrigatória por acessibilidade. Mínimo de 3 caracteres.</p>
             </div>
-            <button type="button" className="btn secundario pequeno" onClick={descreverComMetaAI} disabled={descrevendo}>
-              {descrevendo ? 'Descrevendo…' : 'Descrever com Meta AI'}
-            </button>{' '}
+            <BotaoDescricaoMeta tipo="foto" midia={foto} aoReceber={setFotoDescricao} />{' '}
             <button type="button" className="btn secundario pequeno" onClick={() => { setFoto(undefined); setFotoDescricao(''); }}>
               Remover foto
             </button>
@@ -340,6 +356,8 @@ export default function Inicio({
                 Quem é cego ouve a descrição junto com o som do vídeo, sem o vídeo parar.
                 No modo dois fones, o vídeo vai num ouvido e a audiodescrição no outro.
               </p>
+              <BotaoDescricaoMeta tipo="video" midia={videoPost} aoReceber={setAdTexto} />
+              <p className="ajuda">A sugestão da Meta AI entra no campo acima com os tempos. Confira e corrija antes de publicar.</p>
             </div>
             <div className="campo" style={{ marginTop: 10 }}>
               <label htmlFor="ad-audio">Faixa de audiodescrição gravada (opcional)</label>

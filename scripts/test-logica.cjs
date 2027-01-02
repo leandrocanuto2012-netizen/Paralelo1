@@ -55,6 +55,7 @@ const seguranca = require('/tmp/paralelo-test/seguranca.js');
 const senhaLib = require('/tmp/paralelo-test/senha.js');
 const audiodescricao = require('/tmp/paralelo-test/audiodescricao.js');
 const adminSessao = require('/tmp/paralelo-test/admin-sessao.js');
+const descricaoMeta = require('/tmp/paralelo-test/descricao-meta.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -2958,7 +2959,7 @@ test('feed publico: amigos primeiro, recentes no grupo, privado/invisivel/bloque
   const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-feed-publico.sql'), 'utf8');
   ok(sql.includes('posts_leitura_feed_publico') && sql.includes("post.visibility = 'amigos'") && sql.includes('autor.visivel_na_rede'), 'RLS feed publico/privado/invisivel');
   const banco = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
-  ok(banco.includes('autoresPrioritarios') && banco.includes('idsAmigosAceitosBanco'), 'busca amigos separados nao perde amigo antigo');
+  ok(banco.includes('idsAmigosAceitosBanco') && banco.includes('Uma consulta só'), 'feed uma consulta (midia nao baixa 2x), amigos primeiro na ordenacao');
 });
 
 test('F5/reabrir: timeout nao cai login, expirado sim, perfil/admin/comum restauram, refresh guardado', () => {
@@ -3730,4 +3731,157 @@ test('post oficial SQL23: RPC is_admin cria/moderar/fila/lista mesmo com RLS dir
   ok(!/leandrocanuto|tanko/i.test(sql), 'SQL23 sem nome forcado');
   const indice = fs.readFileSync(path.join(__dirname, '..', 'sql', 'README.md'), 'utf8');
   ok(indice.includes('paralelo-post-oficial-rpc-admin.sql'), 'indice ordem 23');
+});
+
+
+// ---------- Descrição Meta + publicação foto/vídeo (31/12) ----------
+test('descricao Meta: sem chave nao inventa, com chave monta pedido real foto/video', () => {
+  const sem = descricaoMeta.configDescricaoMeta({});
+  eq(sem.configurado, false, 'sem chave nao configurado');
+  eq(sem.faltando, ['META_AI_API_KEY'], 'nomeia variavel que falta');
+  const erro = descricaoMeta.erroNaoConfiguradoMeta(sem);
+  ok(/ainda não está conectada/.test(erro.mensagem) && /à mão/.test(erro.mensagem), 'aviso simples manual');
+  ok(/META_AI_API_KEY/.test(erro.detalheAdmin) && /dev\.meta\.ai/.test(erro.detalheAdmin), 'detalhe Admin passo exato');
+  const com = descricaoMeta.configDescricaoMeta({ META_AI_API_KEY: 'chave-teste' });
+  eq(com.configurado, true, 'com chave configurado');
+  eq(com.modelo, 'muse-spark-1.3', 'modelo padrao Meta');
+  eq(com.baseUrl, 'https://api.meta.ai/v1', 'base Meta');
+  const foto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+  eq(descricaoMeta.validarEntradaDescricaoMeta({ tipo: 'foto', midia: foto }), null, 'foto valida');
+  ok(descricaoMeta.validarEntradaDescricaoMeta({ tipo: 'foto', midia: '' }).codigo === 'sem-midia', 'sem midia recusa (botao antigo)');
+  ok(descricaoMeta.validarEntradaDescricaoMeta({ tipo: 'video', midia: VIDEO_PEQUENO }).codigo === 'formato-video-nao-suportado', 'webm manual honesto');
+  const pedidoFoto = descricaoMeta.montarPedidoMeta({ tipo: 'foto', midia: foto }, com.modelo);
+  eq(pedidoFoto.input[0].content[1], { type: 'input_image', image_url: foto }, 'pedido foto leva imagem');
+  const videoMp4 = 'data:video/mp4;base64,AAAAIGZ0eXBpc29t';
+  const pedidoVideo = descricaoMeta.montarPedidoMeta({ tipo: 'video', midia: videoMp4, duracaoSegundos: 20 }, com.modelo);
+  eq(pedidoVideo.input[0].content[1], { type: 'input_video', video_url: videoMp4 }, 'pedido video leva video');
+  ok(/0:05/.test(pedidoVideo.input[0].content[0].text), 'prompt video pede cues com tempo');
+  eq(descricaoMeta.extrairTextoRespostaMeta({ output_text: ' Uma pessoa sorrindo. ' }), 'Uma pessoa sorrindo.', 'output_text');
+  eq(descricaoMeta.extrairTextoRespostaMeta({ output: [{ content: [{ type: 'output_text', text: 'Logo verde.' }] }] }), 'Logo verde.', 'output content');
+  eq(descricaoMeta.limparTextoDescricaoMeta('  Logo   verde do ParaLelo. ', 'foto').descricao, 'Logo verde do ParaLelo.', 'foto limpa');
+  const cues = descricaoMeta.limparTextoDescricaoMeta('0:00 Uma pessoa entra\n0:07 Ela acena para a camera', 'video');
+  eq(cues.ok, true, 'cues validos');
+  ok(cues.descricao.includes('0:07 Ela acena'), 'cues formatados');
+  eq(descricaoMeta.limparTextoDescricaoMeta('sem tempos aqui', 'video').ok, false, 'cues invalidos recusa');
+  eq(descricaoMeta.classificarErroProvedorMeta(401).codigo, 'chave-recusada', '401 chave');
+  ok(!/chave-teste/.test(descricaoMeta.classificarErroProvedorMeta(401).detalheAdmin), 'erro nao vaza chave');
+  const rota = fs.readFileSync(path.join(__dirname, '..', 'app', 'api', 'descrever', 'route.ts'), 'utf8');
+  ok(rota.includes("'/responses'") || rota.includes('/responses'), 'rota chama Meta de verdade');
+  ok(rota.includes('autenticarUsuarioBanco') && rota.includes('diagnostico'), 'rota exige sessao + diagnostico Admin');
+  const inicio = fs.readFileSync(path.join(__dirname, '..', 'components', 'Inicio.tsx'), 'utf8');
+  ok(!inicio.includes("fetch('/api/descrever', { method: 'POST' })"), 'botao nao chama sem midia');
+  ok((inicio.match(/BotaoDescricaoMeta/g) || []).length >= 4, 'botao foto/video/momento no feed');
+});
+
+test('publicacao comum foto e video separados: RPC retido, fila, aprovar, feed', async () => {
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  let posts = [];
+  let momentos = [];
+  let seq = 0;
+  const json = (dados, status = 200) => ({
+    ok: status >= 200 && status < 300, status,
+    json: async () => dados, text: async () => JSON.stringify(dados),
+    clone() { return this; },
+  });
+  global.window = { location: { origin: 'https://paralelo1.onrender.com' }, sessionStorage: global.sessionStorage, localStorage: global.localStorage };
+  global.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const token = String(init.headers?.Authorization || '').replace('Bearer ', '');
+    const ehAdmin = token === 'token-admin';
+    if (u.includes('/rpc/is_admin')) return json(ehAdmin);
+    if (u.includes('/rpc/meu_perfil')) return json([{ id: 'uid-comum', name: 'Comum', handle: 'comum', account_type: 'pessoal', visivel_na_rede: true }]);
+    if (u.includes('/rest/v1/profiles')) return json([{ id: 'uid-comum', name: 'Comum', handle: 'comum', account_type: 'pessoal', visivel_na_rede: true }]);
+    if (u.includes('/rpc/post_criar_midia')) {
+      if (ehAdmin) return json({ code: '42501', message: 'admin oficial' }, 403);
+      const corpo = JSON.parse(init.body);
+      seq += 1;
+      const linha = { id: `p-comum-${seq}`, author_id: 'uid-comum', autor_oficial: false,
+        content: corpo.p_content, image_url: corpo.p_image_url, image_description: corpo.p_image_description,
+        video_url: corpo.p_video_url, ad_cues: corpo.p_ad_cues, ad_audio_url: corpo.p_ad_audio_url,
+        visibility: corpo.p_visibility, community_name: corpo.p_community_name,
+        moderation_status: corpo.p_image_url || corpo.p_video_url ? 'retido' : 'liberado',
+        created_at: new Date().toISOString(), profiles: { name: 'Comum', handle: 'comum', visivel_na_rede: true, account_type: 'pessoal', business_status: null } };
+      posts = [linha, ...posts];
+      return json({ id: linha.id, author_id: linha.author_id, autor_oficial: false,
+        moderation_status: linha.moderation_status, visibility: linha.visibility,
+        image_url_tamanho: (linha.image_url || '').length,
+        video_url_tamanho: (linha.video_url || '').length, created_at: linha.created_at });
+    }
+    if (u.includes('/rpc/momento_criar_midia')) {
+      const corpo = JSON.parse(init.body);
+      seq += 1;
+      const linha = { id: `m-comum-${seq}`, author_id: 'uid-comum', media_url: corpo.p_media_url,
+        description: corpo.p_description, moderation_status: corpo.p_media_url ? 'retido' : 'liberado',
+        created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(),
+        profiles: { name: 'Comum', handle: 'comum' } };
+      momentos = [linha, ...momentos];
+      return json({ id: linha.id, author_id: linha.author_id, moderation_status: linha.moderation_status,
+        media_url_tamanho: (linha.media_url || '').length, created_at: linha.created_at, expires_at: linha.expires_at });
+    }
+    if (u.includes('/rpc/admin_posts_retidos')) {
+      if (!ehAdmin) return json({ code: '42501', message: 'so admin' }, 403);
+      return json(posts.filter((x) => x.moderation_status === 'retido'));
+    }
+    if (u.includes('/rpc/admin_post_moderar')) {
+      if (!ehAdmin) return json({ code: '42501', message: 'so admin' }, 403);
+      const corpo = JSON.parse(init.body);
+      const alvo = posts.find((x) => x.id === corpo.p_post_id);
+      if (!alvo) return json({ code: 'P0002', message: 'nao encontrado' }, 400);
+      alvo.moderation_status = corpo.p_moderation_status;
+      return json({ id: alvo.id, moderation_status: alvo.moderation_status });
+    }
+    if (u.includes('/rpc/admin_moderar_midia')) {
+      if (!ehAdmin) return json({ code: '42501', message: 'so admin' }, 403);
+      const corpo = JSON.parse(init.body);
+      const alvo = momentos.find((x) => x.id === corpo.p_id);
+      if (!alvo) return json({ code: 'P0002', message: 'nao encontrado' }, 400);
+      alvo.moderation_status = corpo.p_moderation_status;
+      return json({ id: alvo.id, moderation_status: alvo.moderation_status });
+    }
+    if (u.includes('direct_bloqueios') || u.includes('/rest/v1/amizades') || u.includes('/rest/v1/memberships')) return json([]);
+    if (u.includes('/rest/v1/posts')) {
+      return json(posts.filter((x) => x.moderation_status === 'liberado'));
+    }
+    if (u.includes('/rest/v1/momentos')) return json(momentos);
+    if (u.includes('forum_mural') || u.includes('/rest/v1/forum_topics')) return json([]);
+    if (u.includes('post_reactions') || u.includes('/rest/v1/comments')) return json([]);
+    return json({}, 404);
+  };
+  const sessao = (token, uid) => global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: token, refreshToken: 'r', expiraEm: Date.now() + 3600_000, usuarioId: uid, email: `${uid}@exemplo.com`, provedores: ['email'],
+  }));
+  global.localStorage.clear(); global.sessionStorage.clear();
+  sessao('token-comum', 'uid-comum');
+  const basePost = { cor: 'verde', comunidade: null, visibilidade: 'publico', criadoEm: Date.now(),
+    reacoes: { Amei: 0, Curti: 0, 'Boa ideia': 0 }, minhaReacao: null, salvo: false, comentarios: [],
+    moderacao: { status: 'retido', motivo: 'sem-provedor-moderacao', criadoEm: Date.now() } };
+  const foto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==' + 'A'.repeat(500000);
+  const gravadoFoto = await bancoMod.publicarPostBanco(
+    { ...basePost, id: 'local-foto', texto: 'Foto do teste', foto, fotoDescricao: 'Logo verde do ParaLelo' }, undefined, 'retido');
+  ok(gravadoFoto && gravadoFoto.bancoId, 'foto comum grava retida via RPC');
+  const video = 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' + 'A'.repeat(500000);
+  const gravadoVideo = await bancoMod.publicarPostBanco(
+    { ...basePost, id: 'local-video', texto: 'Video do teste', video,
+      adCues: [{ inicio: 0, texto: 'Uma pessoa entra na sala' }] }, undefined, 'retido');
+  ok(gravadoVideo && gravadoVideo.bancoId !== gravadoFoto.bancoId, 'video comum grava retido separado');
+  const momento = await bancoMod.publicarMomentoBanco(
+    { id: 'local-momento', foto, fotoDescricao: 'Logo verde do ParaLelo', criadoEm: Date.now() }, undefined, 'retido');
+  ok(momento && momento.bancoId, 'momento foto grava retido');
+  eq((await bancoMod.buscarPostsBanco()).length, 0, 'retido nao vaza no feed');
+  sessao('token-admin', 'uid-admin');
+  const fila = await bancoMod.buscarRetidosModeracaoBanco();
+  eq(fila.posts.map((x) => x.bancoId).sort(), [gravadoFoto.bancoId, gravadoVideo.bancoId].sort(), 'fila Admin foto+video outro aparelho');
+  eq(fila.momentos.map((x) => x.bancoId), [momento.bancoId], 'fila Admin momento');
+  eq(await bancoMod.decidirModeracaoBanco('post', gravadoFoto.bancoId, 'aprovar'), true, 'aprovar foto grava');
+  eq(await bancoMod.decidirModeracaoBanco('post', gravadoVideo.bancoId, 'aprovar'), true, 'aprovar video grava');
+  eq(await bancoMod.decidirModeracaoBanco('momento', momento.bancoId, 'aprovar'), true, 'aprovar momento grava');
+  sessao('token-comum', 'uid-comum');
+  const feed = await bancoMod.buscarPostsBanco();
+  eq(feed.map((x) => x.bancoId).sort(), [gravadoFoto.bancoId, gravadoVideo.bancoId].sort(), 'feed F5 foto+video liberados');
+  eq(feed.find((x) => x.bancoId === gravadoFoto.bancoId).foto, foto, 'foto no feed');
+  eq(feed.find((x) => x.bancoId === gravadoVideo.bancoId).video, video, 'video no feed');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-publicacao-midia-descricao.sql'), 'utf8');
+  ok(sql.includes('post_criar_midia') && sql.includes('momento_criar_midia') && sql.includes('admin_moderar_midia'), 'SQL24 RPCs comum/momento/moderar');
+  ok(sql.includes('admin_post_oficial_criar') && sql.includes('left join public.profiles'), 'SQL24 inclui oficial ordem 23');
+  ok(!/leandrocanuto|tanko/i.test(sql), 'SQL24 sem nome forcado');
 });

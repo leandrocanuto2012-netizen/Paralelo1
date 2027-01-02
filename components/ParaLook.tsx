@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Acessibilidade } from '../lib/types';
 import { descrever } from '../lib/voz';
+import { pedirDescricaoMeta } from '../lib/descricao-cliente';
 
 interface Props {
   config: Acessibilidade;
@@ -151,23 +152,13 @@ export default function ParaLook({ config }: Props) {
     setCarregando(true);
     setErroApi(null);
     try {
-      const resp = await fetch('/api/descrever', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imagem: dataUrl }),
-      });
-      const dados = (await resp.json().catch(() => null)) as { ok?: boolean; erro?: string; descricao?: string } | null;
-      if (resp.ok && dados?.descricao) {
-        setDescricaoGuardada(dados.descricao);
-        await descrever(dados.descricao, config);
+      const r = await pedirDescricaoMeta({ tipo: 'foto', midia: dataUrl });
+      if (r.ok && r.descricao) {
+        setDescricaoGuardada(r.descricao);
+        await descrever(r.descricao, config);
       } else {
-        setErroApi(
-          dados?.erro ||
-            'A descrição automática ainda não está disponível agora. Escreva a descrição da foto à mão — ela é obrigatória para acessibilidade.',
-        );
+        setErroApi(r.mensagem);
       }
-    } catch {
-      setErroApi('Não consegui falar com o serviço de descrição. Escreva a descrição à mão.');
     } finally {
       setCarregando(false);
     }
