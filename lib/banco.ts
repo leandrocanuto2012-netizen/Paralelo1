@@ -4174,7 +4174,7 @@ export async function resolverHandleBanco(handle: string): Promise<string | null
     if (id) return id;
   }
   const linhas = await linhasBanco<{ id: string }>(
-    `profiles?select=id&handle=eq.${encodeURIComponent(limpo)}&limit=1`,
+    `profiles?select=id&or=(handle.eq.${encodeURIComponent(limpo)},handle.eq.${encodeURIComponent('@' + limpo)})&limit=1`,
   ).catch(() => null);
   return linhas?.[0]?.id || null;
 }

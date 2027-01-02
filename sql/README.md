@@ -57,6 +57,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 
 | 29 | `paralelo-moderacao-permissoes.sql` | Moderação não furável: mídia nasce retida, dono não se autoaprova, retido só dono/Admin, amizade sem autoaceite, Direct imutável exceto lida | **Pendente Leandro rodar inteiro depois da 28 e testes negativos comum/Admin.** |
 
+| 30 | `paralelo-acesso-cadastro-permissoes.sql` | Empresa não se aprova, edição crítica revalida, comunidade privada nasce pendente, @ formato/reservado no banco, menção resolve com/sem @ | **Pendente Leandro rodar inteiro depois da 29 e testes negativos.** |
+
 ## Regras de manutenção
 
 - SQL novo entra nesta pasta, com cabeçalho dizendo projeto, ordem,

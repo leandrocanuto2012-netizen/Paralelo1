@@ -3967,3 +3967,12 @@ test('auditoria 04/01: mencao abre, amigos banco online, SQL29 fecha moderacao/p
   ok(sql29.includes("coalesce(moderation_status, 'liberado') = 'liberado'"), 'retido nao vaza terceiros');
   ok(sql29.includes('guardar_transicao_amizade') && sql29.includes('guardar_direct_mensagem'), 'amizade sem autoaceite e Direct imutavel');
 });
+
+test('auditoria acesso: SQL30 empresa/comunidade/@ e mencao com ou sem arroba', () => {
+  const sql30 = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-acesso-cadastro-permissoes.sql'), 'utf8');
+  ok(sql30.includes("new.business_status := 'pendente'") && sql30.includes('guard_membership'), 'empresa revalida e comunidade privada pendente');
+  ok(sql30.includes('guard_handle_perfil') && sql30.includes("'leandro'"), 'handle reservado no banco');
+  ok(sql30.includes("regexp_replace(coalesce(p.handle, ''), '^@', '')"), 'mencao resolve handle com @');
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(bancoSrc.includes("handle.eq.${encodeURIComponent('@' + limpo)}"), 'fallback mencao com @');
+});
