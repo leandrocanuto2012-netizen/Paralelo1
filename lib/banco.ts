@@ -1649,7 +1649,26 @@ export async function verificarAdminBanco(sessaoConferida?: SessaoBanco): Promis
         return { admin: null, erro: 'Não foi possível concluir agora. Tente novamente.', sessao, ehAdmin: false };
       return { admin: null, erro: 'Não foi possível carregar agora. Tente novamente.', sessao, ehAdmin: false };
     }
-    const ehAdmin = dados === true;
+    let ehAdmin = dados === true;
+    // Link por e-mail pode autenticar outra identidade Auth do mesmo
+    // Admin 2012 (Facebook x e-mail), com UUID fora de public.admins.
+    // A RPC do SQL 28 só reconcilia se o banco confirmar e-mail exato
+    // verificado; sem SQL 28, nada é concedido pelo cliente.
+    if (!ehAdmin && sessao.email.trim().toLowerCase() === 'leandrocanuto2012@gmail.com') {
+      const reconciliou = await fetchJsonComTimeout(`${cfg.url}/rest/v1/rpc/admin_garantir_acesso_email_verificado`, {
+        method: 'POST',
+        headers: cabecalhos(cfg.chave, sessao.accessToken),
+        body: '{}',
+      }, 3500).catch(() => null);
+      if (reconciliou?.resp.ok && (reconciliou.dados as { ok?: boolean } | null)?.ok) {
+        const reconferiu = await fetchJsonComTimeout(`${cfg.url}/rest/v1/rpc/is_admin`, {
+          method: 'POST',
+          headers: cabecalhos(cfg.chave, sessao.accessToken),
+          body: '{}',
+        }, 3500).catch(() => null);
+        ehAdmin = Boolean(reconferiu?.resp.ok && reconferiu.dados === true);
+      }
+    }
     if (!ehAdmin)
       return { admin: null, erro: null, sessao, ehAdmin: false };
     return { admin: { email: sessao.email, usuarioId: sessao.usuarioId }, erro: null, sessao, ehAdmin: true };
@@ -2083,10 +2102,13 @@ async function resolverVoltaLoginBancoSemPrazo(
     });
     return { ...d, sessao: null, perfilBanco: null, ehAdmin: false };
   }
-  const [admin, perfilBruto] = await Promise.all([verificarAdminBanco(sessao), buscarPerfilBanco(sessao)]);
-  // ADM não tem perfil: mesmo que exista linha antiga/órfã ligada ao
-  // login, ela não vira perfil social na entrada/F5 nem cadastro.
-  const perfil = admin.ehAdmin ? { ...perfilBruto, perfil: null, erro: null } : perfilBruto;
+  const admin = await verificarAdminBanco(sessao);
+  // Perfil dentro do ADM (01/01): a entrada/F5/link por e-mail chama
+  // a RPC que vincula @leandro e relê o perfil real antes do gate.
+  // Sem isto, o Admin abria com perfil só local e caía em completar
+  // cadastro, mesmo com SQL 25 rodado.
+  if (admin.ehAdmin) await garantirPerfilAdminLeandroBanco(sessao).catch(() => false);
+  const perfil = await buscarPerfilBanco(sessao);
   const emailLocal = (contexto.perfilLocalEmail || '').trim().toLowerCase();
   const perfilLocalCompativel = Boolean(
     !admin.ehAdmin && contexto.perfilLocalExiste && emailLocal && sessao.email && emailLocal === sessao.email.trim().toLowerCase(),

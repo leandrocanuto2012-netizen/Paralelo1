@@ -203,6 +203,7 @@ import {
   sincronizarPerfilBanco,
   sincronizarPerfilBancoConfirmado,
   buscarPerfilBanco,
+  garantirPerfilAdminLeandroBanco,
   criarTopicoBanco,
   trocarSenhaAdminBanco,
   criarContaBanco,
@@ -533,6 +534,7 @@ function App() {
       const g = avaliarGateBanco({ temSessao: false, perfil: null });
       setGateBanco(g.estado); setGateMensagem(g.mensagem); return g;
     }
+    if (adminAutenticado) await garantirPerfilAdminLeandroBanco().catch(() => false);
     const r = await buscarPerfilBanco().catch(() => null);
     const g = avaliarGateBanco({
       temSessao: true,
@@ -545,7 +547,7 @@ function App() {
     setGateBanco(g.estado); setGateMensagem(g.mensagem);
     if (g.estado === 'liberado') limparStorageSensivel();
     return g;
-  }, []);
+  }, [adminAutenticado]);
   const [ultimoBloqueio, setUltimoBloqueio] = useState<string | null>(null);
   const [marcos, setMarcos] = useState<MarcoUsuarios[]>([]);
   const [sessaoInicio, setSessaoInicio] = useState<number | null>(null);
@@ -2876,7 +2878,7 @@ function App() {
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
           iniciarSessao(r.sessao.email);
-          setAba(abaDestinoSessao({ adminAutenticado: true, abaPedida: abaParam, abaSalva, abaAbertura: ABA_ABERTURA, abasValidas: ABAS_VALIDAS }) as Aba);
+          setAba(r.perfilBanco ? abaDestinoSessao({ adminAutenticado: true, abaPedida: abaParam, abaSalva, abaAbertura: ABA_ABERTURA, abasValidas: ABAS_VALIDAS }) as Aba : 'admin');
           setTela('app');
           void carregarFilasAdminBanco().catch(() => undefined);
           return;

@@ -15,7 +15,7 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
    sem erro.
 4. Não apague dados para “fazer passar”. Erro é sinal para parar e
    diagnosticar.
-5. Se rerodar 13, 15, 18, 20, 21, 22 ou 24 depois da 25, rerode a 25 em seguida para restaurar o perfil @leandro dentro do Admin. Se rerodar 13, 15, 18, 20, 21 ou 22 depois da 24, rerode a 24 e depois a 25: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila; a 23 limpa policies desconhecidas de `posts` e restaura as RPCs só-Admin do post oficial.
+5. Se rerodar 13, 15, 18, 20, 21, 22 ou 24 depois da 25, rerode a 25 e depois a 28 para restaurar o perfil @leandro dentro do Admin. Se rerodar 13, 15, 18, 20, 21 ou 22 depois da 24, rerode a 24, depois a 25 e depois a 28: a 13 volta `feed_pode_ver_post` ao JOIN em profiles e o post oficial `author_id=null` some da leitura/retorno/fila; a 23 limpa policies desconhecidas de `posts` e restaura as RPCs só-Admin do post oficial.
 6. Registre no Hub data, arquivo, resultado e reteste. Arquivo no repo
    não prova que foi executado no banco.
 
@@ -52,6 +52,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 
 | 26 | `paralelo-post-varias-fotos.sql` | Várias fotos por post/momento/tópico/mural: coluna `images` jsonb (1–10, descrição obrigatória por foto, limites 2 MB/foto e 8 MB conjunto), RPCs oficial/comum/momento com `p_images`, fila Admin com conjunto | **Pendente Leandro rodar inteiro depois da 25 e retestar: post comum e oficial com 5–10 fotos retido→fila→aprovar→F5/outro aparelho carrossel, momento/tópico/mural.** |
 | 27 | `paralelo-presenca-leitura-perfil.sql` | Presença real (heartbeat `ultimo_acesso_em`, online <2 min, só amigos aceitos), recibo de leitura Direct (`direct_marcar_lidas`), cartão de perfil privado (só foto/nome/@) e @menção clicável | **Pendente Leandro rodar inteiro depois da 26 e retestar: Amigos online primeiro, Direct ✓✓ Lida F5, nome/@ abre perfil público e privado só foto+aviso.** |
+
+| 28 | `paralelo-admin-email-link-perfil.sql` | Link por e-mail Admin 2012: reconcilia identidade Auth confirmada do mesmo e-mail em `admins`, garante @leandro e impede cair em completar cadastro | **Pendente Leandro rodar inteiro depois da 27 e retestar link e-mail/F5: @leandro + Área Admin.** |
 
 ## Regras de manutenção
 

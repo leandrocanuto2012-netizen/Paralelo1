@@ -3913,3 +3913,44 @@ test('varias fotos e presenca', async () => {
   ok(sql27.includes('presencas_amigos') && sql27.includes('direct_marcar_lidas') && sql27.includes('perfil_cartao'), 'SQL27 presenca/leitura/perfil');
   ok(!/leandrocanuto|tanko/i.test(sql26 + sql27), 'SQL26/27 sem nome forcado');
 });
+
+test('link email Admin 2012: identidade nova reconcilia, garante @leandro e nao cai completar cadastro', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://banco-teste.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'chave-publicavel-teste';
+  global.window = { localStorage: global.localStorage, sessionStorage: global.sessionStorage, location: { hash: '', search: '', pathname: '/', origin: 'https://paralelo1.onrender.com' }, history: { replaceState: () => {} } };
+  delete require.cache[require.resolve('/tmp/paralelo-test/banco.js')];
+  const bancoMod = require('/tmp/paralelo-test/banco.js');
+  const json = (dados, status = 200) => ({ ok: status < 300, status, json: async () => dados, text: async () => JSON.stringify(dados), clone() { return this; } });
+  let admin = false;
+  let perfil = null;
+  const chamadas = [];
+  global.fetch = async (url) => {
+    const u = decodeURIComponent(url);
+    chamadas.push(u);
+    if (u.includes('/rpc/is_admin')) return json(admin);
+    if (u.includes('/rpc/admin_garantir_acesso_email_verificado')) { admin = true; perfil = { id: 'uid-email-novo', name: 'Leandro', handle: '@leandro', account_type: 'pessoal', visivel_na_rede: true }; return json({ ok: true, admin: true, handle: '@leandro' }); }
+    if (u.includes('/rpc/admin_garantir_perfil_leandro')) return json({ ok: true, id: 'uid-email-novo', handle: '@leandro' });
+    if (u.includes('/rpc/meu_perfil')) return json(perfil ? [perfil] : []);
+    return json({}, 404);
+  };
+  global.localStorage.clear(); global.sessionStorage.clear();
+  global.sessionStorage.setItem('paralelo-banco-sessao-v1', JSON.stringify({
+    accessToken: 'token-email', refreshToken: 'r', expiraEm: Date.now() + 3600_000,
+    usuarioId: 'uid-email-novo', email: 'leandrocanuto2012@gmail.com', provedores: ['email'],
+  }));
+  const r = await bancoMod.resolverVoltaLoginBanco({ entrou: true, erro: null }, {
+    perfilLocalExiste: false, perfilLocalEmail: null, empresaLocalBloqueada: false, conviteValido: false,
+  });
+  eq(r.destino, 'admin', 'link email Admin abre Admin');
+  eq(r.ehAdmin, true, 'identidade email reconciliada em admins');
+  eq(r.perfilBanco && r.perfilBanco.usuario, 'leandro', 'perfil @leandro relido do banco');
+  ok(chamadas.some((u) => u.includes('admin_garantir_acesso_email_verificado')), 'RPC SQL28 chamada');
+  ok(chamadas.some((u) => u.includes('admin_garantir_perfil_leandro')), 'garantir perfil chamado na volta');
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(!bancoSrc.includes('ADM não tem perfil: mesmo que exista'), 'regra antiga nao anula perfil Admin');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.tsx'), 'utf8');
+  ok(page.includes('garantirPerfilAdminLeandroBanco') && page.includes("r.perfilBanco ? abaDestinoSessao"), 'gate Admin autocorrige e sem perfil abre Area Admin');
+  const sql28 = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-admin-email-link-perfil.sql'), 'utf8');
+  ok(sql28.includes('admin_garantir_acesso_email_verificado') && sql28.includes('email_confirmed_at is not null'), 'SQL28 so email Admin confirmado');
+  ok(sql28.includes('on conflict (user_id) do nothing') && sql28.includes('perfis_leandro'), 'SQL28 idempotente com conferencia');
+});
