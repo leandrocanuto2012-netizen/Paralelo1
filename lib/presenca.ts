@@ -20,11 +20,12 @@ export function rotuloPresenca(ultimoAcessoEm: number | null | undefined, agora 
 
 // Amigos online primeiro; depois quem foi visto mais recentemente;
 // sem presença conhecida vai para o fim, em ordem de nome.
-export function ordenarPorPresenca<T extends { nome: string }>(
+export function ordenarPorPresenca<T>(
   itens: T[],
   presencaPorId: Map<string, number | null>,
   idDe: (item: T) => string,
   agora = Date.now(),
+  nomeDe: (item: T) => string = (item) => String((item as { nome?: string }).nome || ''),
 ): T[] {
   return [...itens].sort((a, b) => {
     const pa = presencaPorId.get(idDe(a)) ?? null;
@@ -35,6 +36,6 @@ export function ordenarPorPresenca<T extends { nome: string }>(
     if (pa && pb && pa !== pb) return pb - pa;
     if (pa && !pb) return -1;
     if (!pa && pb) return 1;
-    return a.nome.localeCompare(b.nome, 'pt-BR');
+    return nomeDe(a).localeCompare(nomeDe(b), 'pt-BR');
   });
 }

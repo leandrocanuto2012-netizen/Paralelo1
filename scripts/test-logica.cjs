@@ -3954,3 +3954,16 @@ test('link email Admin 2012: identidade nova reconcilia, garante @leandro e nao 
   ok(sql28.includes('admin_garantir_acesso_email_verificado') && sql28.includes('email_confirmed_at is not null'), 'SQL28 so email Admin confirmado');
   ok(sql28.includes('on conflict (user_id) do nothing') && sql28.includes('perfis_leandro'), 'SQL28 idempotente com conferencia');
 });
+
+test('auditoria 04/01: mencao abre, amigos banco online, SQL29 fecha moderacao/permissoes', () => {
+  const mencoes = fs.readFileSync(path.join(__dirname, '..', 'components', 'TextoComMencoes.tsx'), 'utf8');
+  ok(mencoes.includes("paralelo-abrir-perfil") && !mencoes.includes("paralelo:abrir-perfil"), 'evento mencao casa com listener');
+  const amigos = fs.readFileSync(path.join(__dirname, '..', 'components', 'Amigos.tsx'), 'utf8');
+  ok(amigos.includes("a.status === 'aceita'") && amigos.includes('a.outroId') && amigos.includes('presencas.get(a.outroId)'), 'meus amigos aceitos banco online primeiro');
+  const bancoSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'banco.ts'), 'utf8');
+  ok(bancoSrc.indexOf('const bloqueados') < bancoSrc.indexOf('if (linhas === null)'), 'busca legado sem TDZ bloqueados');
+  const sql29 = fs.readFileSync(path.join(__dirname, '..', 'sql', 'paralelo-moderacao-permissoes.sql'), 'utf8');
+  ok(sql29.includes('guardar_moderacao_post') && sql29.includes("moderation_status := 'retido'"), 'midia nasce retida e dono nao autoaprova');
+  ok(sql29.includes("coalesce(moderation_status, 'liberado') = 'liberado'"), 'retido nao vaza terceiros');
+  ok(sql29.includes('guardar_transicao_amizade') && sql29.includes('guardar_direct_mensagem'), 'amizade sem autoaceite e Direct imutavel');
+});

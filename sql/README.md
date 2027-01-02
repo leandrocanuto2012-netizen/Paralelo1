@@ -55,6 +55,8 @@ Supabase são cópias de entrega; a fonte organizada é este repositório.
 
 | 28 | `paralelo-admin-email-link-perfil.sql` | Link por e-mail Admin 2012: reconcilia identidade Auth confirmada do mesmo e-mail em `admins`, garante @leandro e impede cair em completar cadastro | **Pendente Leandro rodar inteiro depois da 27 e retestar link e-mail/F5: @leandro + Área Admin.** |
 
+| 29 | `paralelo-moderacao-permissoes.sql` | Moderação não furável: mídia nasce retida, dono não se autoaprova, retido só dono/Admin, amizade sem autoaceite, Direct imutável exceto lida | **Pendente Leandro rodar inteiro depois da 28 e testes negativos comum/Admin.** |
+
 ## Regras de manutenção
 
 - SQL novo entra nesta pasta, com cabeçalho dizendo projeto, ordem,

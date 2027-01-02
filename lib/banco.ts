@@ -2528,6 +2528,10 @@ export async function buscarAmigosBanco(
         `direct_bloqueios?select=bloqueador_id,bloqueado_id&or=(bloqueador_id.eq.${encodeURIComponent(sessao.usuarioId)},bloqueado_id.eq.${encodeURIComponent(sessao.usuarioId)})`,
       ).catch(() => [] as { bloqueador_id: string; bloqueado_id: string }[]),
     ]);
+    const bloqueados = new Set<string>();
+    for (const b of bloqueios || []) {
+      bloqueados.add(b.bloqueador_id === sessao.usuarioId ? b.bloqueado_id : b.bloqueador_id);
+    }
     if (linhas === null) {
       // Legado sem coluna visivel_na_rede (SQL de visibilidade não
       // rodado): ninguém some silenciosamente — busca por nome/@
@@ -2545,10 +2549,6 @@ export async function buscarAmigosBanco(
           .map(pessoaBuscaDeLinha),
         mensagem: 'Não foi possível concluir agora. Tente novamente.',
       };
-    }
-    const bloqueados = new Set<string>();
-    for (const b of bloqueios || []) {
-      bloqueados.add(b.bloqueador_id === sessao.usuarioId ? b.bloqueado_id : b.bloqueador_id);
     }
     return {
       estado: 'ok',
@@ -3311,6 +3311,7 @@ export interface AmizadeBanco {
   solicitanteId: string;
   amigoId: string;
   status: string;
+  outroId: string;
   outroNome: string;
   outroUsuario?: string;
   euSolicitei: boolean;
@@ -3339,6 +3340,7 @@ export async function listarAmizadesBanco(): Promise<{ estado: 'sem-sessao' | 'o
         solicitanteId: String(l.solicitante_id),
         amigoId: String(l.amigo_id),
         status: String(l.status || 'aceita'),
+        outroId,
         outroNome: nomes.get(outroId)?.nome || 'Pessoa do ParaLelo',
         outroUsuario: nomes.get(outroId)?.usuario,
         euSolicitei,

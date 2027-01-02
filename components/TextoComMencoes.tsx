@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { resolverHandleBanco } from '../lib/banco';
 
 export function abrirPerfil(id: string) {
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('paralelo:abrir-perfil', { detail: id }));
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('paralelo-abrir-perfil', { detail: id }));
 }
 
 export default function TextoComMencoes({ texto }: { texto: string }) {
   const [aviso, setAviso] = useState<string | null>(null);
-  const partes = texto.split(/(@[a-zA-Z0-9_.-]{2,30})/g);
+  const partes = texto.split(/(?<![\w.])(@[a-zA-Z0-9_-]{2,30}(?:\.[a-zA-Z0-9_-]+)*)/g);
   const clicar = async (mencao: string) => {
     const id = await resolverHandleBanco(mencao).catch(() => null);
     if (id) { setAviso(null); abrirPerfil(id); }

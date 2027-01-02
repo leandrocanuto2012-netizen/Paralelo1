@@ -577,7 +577,7 @@ export default function Amigos({
           </div>
         ))}
 
-        <h3 style={{ margin: '24px 0 6px' }}>Meus amigos ({amigos.length})</h3>
+        <h3 style={{ margin: '24px 0 6px' }}>Meus amigos ({amizadesBanco.filter((a) => a.status === 'aceita').length + amigos.length})</h3>
         <div className="lista-item">
           <div className="avatar" style={{ background: '#128C7E' }}>{remetente.trim()[0]?.toUpperCase() || '?'}</div>
           <div className="lista-item-corpo">
@@ -587,7 +587,32 @@ export default function Amigos({
             <div className="lista-item-sub">É você, nesta conta.</div>
           </div>
         </div>
-        {amigos.length === 0 && (
+        {ordenarPorPresenca(amizadesBanco.filter((a) => a.status === 'aceita'), presencas, (a) => a.outroId, agora, (a) => a.outroNome).map((a) => (
+          <div key={`banco-${a.outroId}`} className="lista-item" style={{ flexWrap: 'wrap' }}>
+            <div className="avatar" style={{ background: '#128C7E' }}>{a.outroNome.trim()[0]?.toUpperCase() || '?'}</div>
+            <div className="lista-item-corpo">
+              <div className="lista-item-titulo">
+                <button type="button" onClick={() => abrirPerfil(a.outroId)} aria-label={`Abrir perfil de ${a.outroNome}`}
+                  style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 700, color: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>
+                  {a.outroNome}{a.outroUsuario ? ` · ${a.outroUsuario}` : ''}
+                </button>
+                {rotuloPresenca(presencas.get(a.outroId), agora) && (
+                  <span style={{ marginLeft: 8, fontSize: '0.85rem', fontWeight: 600, color: onlineAgora(presencas.get(a.outroId), agora) ? 'var(--verde)' : 'var(--muted)' }}>
+                    <span aria-hidden="true">{onlineAgora(presencas.get(a.outroId), agora) ? '🟢' : '⚪'}</span>{' '}
+                    {rotuloPresenca(presencas.get(a.outroId), agora)}
+                  </span>
+                )}
+              </div>
+              <div className="lista-item-sub">Amizade aceita no ParaLelo.</div>
+            </div>
+            {onConversarDirect && (
+              <button type="button" className="btn pequeno" onClick={() => onConversarDirect({ id: a.outroId, nome: a.outroNome, usuario: a.outroUsuario })}>
+                Conversar no Direct
+              </button>
+            )}
+          </div>
+        ))}
+        {amigos.length === 0 && amizadesBanco.filter((a) => a.status === 'aceita').length === 0 && (
           <div className="vazio">
             <div className="vazio-icone">👥</div>
             <p><strong>Você ainda não tem amigos adicionados.</strong></p>
