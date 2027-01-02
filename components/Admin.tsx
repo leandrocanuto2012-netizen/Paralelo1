@@ -54,6 +54,10 @@ import { validarVideo } from '../lib/paravivo';
 import { analisarCuesAudiodescricao, validarAudioAudiodescricao } from '../lib/audiodescricao';
 import { adminLiberarHandleBanco, adminReservarHandleBanco } from '../lib/banco';
 import BotaoDescricaoMeta from './BotaoDescricaoMeta';
+import SeletorFotos from './SeletorFotos';
+import CarrosselFotos from './CarrosselFotos';
+import { normalizarFotos } from '../lib/fotos';
+import type { FotoPost } from '../lib/types';
 import { diagnosticarDescricaoMeta, type DiagnosticoDescricaoMeta } from '../lib/descricao-cliente';
 
 function lerArquivoAdmin(arquivo: File): Promise<string> {
@@ -113,9 +117,9 @@ interface Props {
   onCancelarConvite: (id: string) => string | null;
   onMarcarAlertasLidos: () => void;
   onTrocarSenhaAdmin: (input: { senhaAtual: string; novaSenha: string; confirmar: string }) => Promise<string | null>;
-  // Post oficial e convite oficial nascem DENTRO da Área Admin
-  // (ADM só Admin: sem abrir feed/amigos para publicar/convidar).
-  onCriarPostOficial?: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: VisibilidadePost }) => string | null;
+  // Post oficial e convite oficial nascem DENTRO da Área Admin,
+  // separados do perfil social @leandro do mesmo login.
+  onCriarPostOficial?: (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotos?: FotoPost[]; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: VisibilidadePost }) => string | null;
   convitesLink?: ConviteLink[];
   onCriarConviteLink?: (apresentacao: string) => Promise<string | null>;
   onRevogarConviteLink?: (id: string) => Promise<string | null>;
@@ -174,7 +178,7 @@ export default function Admin(props: Props) {
   const [avisoLink, setAvisoLink] = useState<string | null>(null);
   // Post oficial (dentro do Admin).
   const [oficialTexto, setOficialTexto] = useState('');
-  const [oficialFoto, setOficialFoto] = useState<string | undefined>();
+  const [oficialFotos, setOficialFotos] = useState<FotoPost[]>([]);
   const [oficialVideo, setOficialVideo] = useState<string | undefined>();
   const [oficialDescricao, setOficialDescricao] = useState('');
   const [oficialAdTexto, setOficialAdTexto] = useState('');
@@ -401,8 +405,7 @@ export default function Admin(props: Props) {
       const dataUrl = await lerArquivoAdmin(arquivo);
       const erroMidia = tipo === 'foto' ? validarFoto(dataUrl) : tipo === 'video' ? validarVideo(dataUrl) : validarAudioAudiodescricao(dataUrl);
       if (erroMidia) { setOficialMsg(erroMidia); return; }
-      if (tipo === 'foto') { setOficialFoto(dataUrl); setOficialVideo(undefined); }
-      if (tipo === 'video') { setOficialVideo(dataUrl); setOficialFoto(undefined); }
+      if (tipo === 'video') { setOficialVideo(dataUrl); setOficialFotos([]); }
       if (tipo === 'ad') setOficialAdAudio(dataUrl);
       setOficialMsg(null);
     } catch { setOficialMsg('Não consegui ler o arquivo. Tente outro.'); }
@@ -417,15 +420,16 @@ export default function Admin(props: Props) {
     }
     const msg = props.onCriarPostOficial({
       texto: oficialTexto, cor: 'verde', comunidade: null,
-      foto: oficialFoto, fotoDescricao: oficialFoto || oficialVideo ? oficialDescricao : undefined,
+      foto: oficialFotos[0]?.url, fotos: oficialFotos,
+      fotoDescricao: oficialFotos.length ? oficialFotos[0].descricao : oficialVideo ? oficialDescricao : undefined,
       video: oficialVideo, adCues, adAudio: oficialVideo ? oficialAdAudio : undefined,
       visibilidade: 'publico',
     });
     if (msg) { setOficialMsg(msg); return; }
-    setOficialMsg(oficialFoto || oficialVideo
+    setOficialMsg(oficialFotos.length || oficialVideo
       ? 'Post oficial enviado para verificação. Aprove na fila de moderação abaixo; só aparece depois da aprovação gravada.'
       : 'Post oficial enviado. Confira em Posts abaixo e no feed da conta comum.');
-    setOficialTexto(''); setOficialFoto(undefined); setOficialVideo(undefined);
+    setOficialTexto(''); setOficialFotos([]); setOficialVideo(undefined);
     setOficialDescricao(''); setOficialAdTexto(''); setOficialAdAudio(undefined);
   };
   const criarConviteOficial = async () => {
@@ -573,7 +577,7 @@ export default function Admin(props: Props) {
             </div>
           );
         })}
-        <p className="card-sub" style={{ marginTop: 12 }}>Para a conta comum separada (ex.: @leandro), reserve o @ para o e-mail dela: ela cria a conta com o convite usando outro @ inicial e reivindica o @ reservado em Perfil. Perfil antigo sem login não é apagado; o @ dele vira arquivo e o histórico fica.</p>
+        <p className="card-sub" style={{ marginTop: 12 }}>Seu perfil social é @leandro neste mesmo login Admin. Reservar @ continua valendo para outra conta: ela cria com convite usando outro @ inicial e reivindica o reservado em Perfil. Perfil antigo sem login não é apagado; o @ dele vira arquivo e o histórico fica.</p>
         <h3 style={{ margin: '18px 0 6px' }}>Reservar @ para conta comum</h3>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input type="text" value={handleReserva} onChange={(e) => setHandleReserva(e.target.value)} placeholder="@ desejado" aria-label="@ desejado" style={{ flex: 1, minWidth: 140, border: '1.5px solid var(--borda-forte)', borderRadius: 12, padding: '10px 12px' }} />
@@ -592,17 +596,15 @@ export default function Admin(props: Props) {
           <textarea id="oficial-texto" value={oficialTexto} onChange={(e) => setOficialTexto(e.target.value)} rows={4} />
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <label className="btn secundario pequeno">Foto<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'foto')} /></label>
           <label className="btn secundario pequeno">Vídeo<input type="file" accept="video/mp4,video/webm,video/ogg,video/quicktime" style={{ display: 'none' }} onChange={(e) => void escolherMidiaOficial(e.target.files?.[0], 'video')} /></label>
-          {(oficialFoto || oficialVideo) && <button type="button" className="btn secundario pequeno" onClick={() => { setOficialFoto(undefined); setOficialVideo(undefined); setOficialAdAudio(undefined); }}>Tirar mídia</button>}
+          {(oficialFotos.length > 0 || oficialVideo) && <button type="button" className="btn secundario pequeno" onClick={() => { setOficialFotos([]); setOficialVideo(undefined); setOficialAdAudio(undefined); }}>Tirar mídia</button>}
         </div>
-        {oficialFoto && <img src={oficialFoto} alt={oficialDescricao || 'Foto escolhida para o post oficial'} style={{ maxWidth: '100%', borderRadius: 12, marginTop: 10 }} />}
+        <SeletorFotos fotos={oficialFotos} aoMudar={(f) => { setOficialFotos(f); if (f.length) setOficialVideo(undefined); }} aoErro={setOficialMsg} idBase="oficial" mostrarDetalheAdmin />
         {oficialVideo && <video src={oficialVideo} controls style={{ maxWidth: '100%', borderRadius: 12, marginTop: 10 }} aria-label="Vídeo escolhido para o post oficial" />}
-        {(oficialFoto || oficialVideo) && (
+        {oficialVideo && (
           <div className="campo" style={{ marginTop: 10 }}>
-            <label htmlFor="oficial-descricao">Descrição da foto/vídeo (obrigatória)</label>
+            <label htmlFor="oficial-descricao">Descrição do vídeo (obrigatória)</label>
             <textarea id="oficial-descricao" value={oficialDescricao} onChange={(e) => setOficialDescricao(e.target.value)} rows={2} />
-            {oficialFoto && <BotaoDescricaoMeta tipo="foto" midia={oficialFoto} aoReceber={setOficialDescricao} mostrarDetalheAdmin />}
           </div>
         )}
         {oficialVideo && (
@@ -805,19 +807,19 @@ export default function Admin(props: Props) {
         <h2>Moderação de fotos e vídeos</h2>
         <p className="card-sub">Foto/vídeo retido não está no ar. Aprove só o que pode publicar; rejeitar remove e registra reincidência. Dúvida clínica fica aqui para decisão humana.</p>
         {(() => {
-          const itens: { tipo: 'post'|'momento'|'topico'|'grupo'|'perfil'|'mural'; id: string; grupoId?: string; titulo: string; foto?: string; video?: string; motivo: string }[] = [];
-          posts.filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'post', id: x.id, titulo: `Post de ${x.autor || 'usuário'}: ${x.fotoDescricao || x.texto}${x.adCues?.length || x.adAudio ? ` · audiodescrição: ${(x.adCues || []).map((c) => c.texto).join(' | ') || 'faixa gravada'}` : ''}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
-          (props.momentos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'momento', id: x.id, titulo: `Momento: ${x.fotoDescricao || x.texto || 'vídeo'}`, foto: x.foto, video: x.video, motivo: x.moderacao!.motivo }));
-          (props.topicos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'topico', id: x.id, titulo: `Fórum/comunidade: ${x.titulo}`, foto: x.foto, motivo: x.moderacao!.motivo }));
+          const itens: { tipo: 'post'|'momento'|'topico'|'grupo'|'perfil'|'mural'; id: string; grupoId?: string; titulo: string; foto?: string; fotos?: FotoPost[]; video?: string; motivo: string }[] = [];
+          posts.filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'post', id: x.id, titulo: `Post de ${x.autor || 'usuário'}: ${x.fotoDescricao || x.texto}${x.adCues?.length || x.adAudio ? ` · audiodescrição: ${(x.adCues || []).map((c) => c.texto).join(' | ') || 'faixa gravada'}` : ''}`, foto: x.foto, fotos: normalizarFotos(x.fotos, x.foto, x.fotoDescricao), video: x.video, motivo: x.moderacao!.motivo }));
+          (props.momentos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'momento', id: x.id, titulo: `Momento: ${x.fotoDescricao || x.texto || 'vídeo'}`, foto: x.foto, fotos: normalizarFotos(x.fotos, x.foto, x.fotoDescricao), video: x.video, motivo: x.moderacao!.motivo }));
+          (props.topicos || []).filter((x) => x.moderacao?.status === 'retido').forEach((x) => itens.push({ tipo: 'topico', id: x.id, titulo: `Fórum/comunidade: ${x.titulo}`, foto: x.foto, fotos: normalizarFotos(x.fotos, x.foto, x.fotoDescricao), motivo: x.moderacao!.motivo }));
           (props.grupos || []).forEach((g) => g.publicacoes.filter((pub) => pub.moderacao?.status === 'retido').forEach((pub) => itens.push({ tipo: 'grupo', id: pub.id, grupoId: g.id, titulo: `Canal/comunidade ${g.nome}: ${pub.titulo || pub.texto}`, video: pub.url, motivo: pub.moderacao!.motivo })));
-          (props.muralRetidos || []).forEach((x) => itens.push({ tipo: 'mural', id: x.id, titulo: `Mural de ${x.autor}: ${x.fotoDescricao || x.titulo || x.texto}`, foto: x.foto, motivo: 'moderacao-banco' }));
+          (props.muralRetidos || []).forEach((x) => itens.push({ tipo: 'mural', id: x.id, titulo: `Mural de ${x.autor}: ${x.fotoDescricao || x.titulo || x.texto}`, foto: x.foto, fotos: normalizarFotos(x.fotos, x.foto, x.fotoDescricao), motivo: 'moderacao-banco' }));
           if (props.perfilFotoModeracao) itens.push({ tipo: 'perfil', id: 'perfil', titulo: 'Foto de perfil/profissional', foto: props.perfilFotoModeracao.foto, motivo: props.perfilFotoModeracao.motivo });
           if (!itens.length) return <p style={{ color: 'var(--muted)' }}>Nenhuma foto/vídeo aguardando moderação.</p>;
           return itens.map((item) => (
             <div key={`${item.tipo}-${item.id}`} className="lista-item">
               <div className="lista-item-titulo">{item.titulo}</div>
               <div className="lista-item-sub">Motivo da retenção: {item.motivo}</div>
-              {item.foto && <img src={item.foto} alt="Foto retida para moderação" style={{ maxWidth: 240, borderRadius: 12 }} />}
+              {item.fotos?.length ? <CarrosselFotos fotos={item.fotos} rotulo="Fotos retidas para moderação" /> : item.foto && <img src={item.foto} alt="Foto retida para moderação" style={{ maxWidth: 240, borderRadius: 12 }} />}
               {item.video && <video src={item.video} controls playsInline style={{ maxWidth: 320, borderRadius: 12 }} aria-label="Vídeo retido para moderação" />}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                 <button type="button" className="btn pequeno" onClick={() => props.onModerarMidia?.(item.tipo, item.id, 'aprovar', item.grupoId)}>Aprovar e publicar</button>

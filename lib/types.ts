@@ -130,6 +130,9 @@ export interface CueAudiodescricao {
   texto: string;
 }
 
+// Uma foto do conjunto do post: descrição obrigatória por foto.
+export interface FotoPost { url: string; descricao: string; }
+
 export interface Post {
   moderacao?: ModeracaoMidia;
   // Quem pode ver no feed. Ausente em post antigo/local = público
@@ -151,7 +154,8 @@ export interface Post {
   autorId?: string; // id do autor no ParaLelo (auth.users/profiles)
   autorUsuario?: string; // @ do autor real, quando o banco traz
   bancoId?: string; // id na tabela posts; sem ele, o post é só local
-  foto?: string; // data URL gravada no banco (image_url) — F5/outro aparelho relê
+  foto?: string; // primeira foto (image_url), compatibilidade
+  fotos?: FotoPost[]; // conjunto até 10 (banco: images jsonb)
   video?: string; // data URL gravada no banco (video_url)
   fotoDescricao?: string; // descrição obrigatória quando há foto
   adCues?: CueAudiodescricao[]; // audiodescrição em texto com tempos (banco: ad_cues)
@@ -171,6 +175,7 @@ export interface Momento {
   autor?: string;
   texto?: string;
   foto?: string;
+  fotos?: FotoPost[];
   fotoDescricao?: string;
   video?: string; // data URL do vídeo ParaVivo (local, no aparelho)
   duracao?: number; // duração do vídeo em segundos (ParaVivo: até 30)
@@ -194,6 +199,7 @@ export interface Topico {
   comunidade: string | null;
   audiodescricao?: string;
   foto?: string;
+  fotos?: FotoPost[];
   fotoDescricao?: string;
   criadoEm: number;
   respostas: RespostaForum[];

@@ -340,7 +340,7 @@ export default function Perfil({
               <label htmlFor="perfil-usuario">Usuário (@)</label>
               <input id="perfil-usuario" type="text" value={usuario} onChange={(e) => setUsuario(e.target.value)} />
               <p style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>
-                @ reservado pelo administrador para o seu e-mail (ex.: @leandro da conta comum, separado do Admin):
+                @ reservado pelo administrador para o seu e-mail:
                 escreva o @ acima e toque em Reivindicar @. @ de outra pessoa com login nunca é tomado.
               </p>
               <button type="button" className="btn secundario pequeno" onClick={() => void reivindicarHandleBanco(usuario).then((r) => {

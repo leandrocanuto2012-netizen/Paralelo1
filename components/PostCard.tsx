@@ -6,6 +6,9 @@ import Denunciar from './Denunciar';
 import { lerSessaoBanco } from '../lib/banco';
 import IconeRede from './IconeRede';
 import VideoAudiodescricao from './VideoAudiodescricao';
+import CarrosselFotos from './CarrosselFotos';
+import TextoComMencoes from './TextoComMencoes';
+import { normalizarFotos } from '../lib/fotos';
 
 interface Props {
   post: Post;
@@ -52,7 +55,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
     }
     setOuvindo(true);
     const texto = `Post de ${autorNome}. ${post.texto}. ${
-      post.fotoDescricao ? `A foto mostra: ${post.fotoDescricao}.` : ''
+      normalizarFotos(post.fotos, post.foto, post.fotoDescricao).map((f,i,a)=>`Foto ${i+1} de ${a.length}: ${f.descricao}.`).join(' ')
     }`;
     await descreverAteFim(texto, config);
     setOuvindo(false);
@@ -89,14 +92,9 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
         </div>
       </div>
 
-      <p className="post-texto">{post.texto}</p>
+      <p className="post-texto"><TextoComMencoes texto={post.texto} /></p>
 
-      {post.foto && (
-        <figure className="post-foto">
-          <img src={post.foto} alt={post.fotoDescricao || 'Foto do post'} />
-          {post.fotoDescricao && <figcaption>Descrição da foto: {post.fotoDescricao}</figcaption>}
-        </figure>
-      )}
+      <CarrosselFotos fotos={normalizarFotos(post.fotos, post.foto, post.fotoDescricao)} config={config} />
 
       {post.video && (
         <VideoAudiodescricao video={post.video} adCues={post.adCues} adAudio={post.adAudio} config={config} />
@@ -199,7 +197,7 @@ export default function PostCard({ post, perfil, config, verificado = false, onR
                   <span className="comentario-autor">{c.autor || perfil.nome}</span>{' '}
                   <span className="comentario-tempo">{tempoRelativo(c.criadoEm)}</span>
                 </div>
-                <div>{c.texto}</div>
+                <div><TextoComMencoes texto={c.texto} /></div>
                 <button
                   type="button"
                   className="acao-btn"

@@ -6,6 +6,11 @@ import { verificarMidia } from '../lib/filtro-midia';
 import IconeRede from './IconeRede';
 import Denunciar from './Denunciar';
 import BotaoDescricaoMeta from './BotaoDescricaoMeta';
+import SeletorFotos from './SeletorFotos';
+import CarrosselFotos from './CarrosselFotos';
+import TextoComMencoes from './TextoComMencoes';
+import { normalizarFotos } from '../lib/fotos';
+import type { FotoPost } from '../lib/types';
 import {
   buscarForunsBanco, entrarForumBanco, listarMuralBanco, publicarMuralBanco, excluirMuralBanco,
   type ForumBusca, type TopicoBusca, type PublicacaoMural,
@@ -14,7 +19,7 @@ import {
 interface Props {
   topicos: Topico[];
   config: Acessibilidade;
-  onCriarTopico: (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string }) => string | null;
+  onCriarTopico: (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotos?: FotoPost[]; fotoDescricao?: string }) => string | null;
   onResponder: (topicoId: string, texto: string) => string | null;
   onExcluirTopico: (topicoId: string) => void;
   onDenunciar?: (alvo: { tipo: AlvoDenuncia; id: string; texto: string }, motivo: MotivoDenuncia, detalhe?: string) => void;
@@ -87,7 +92,7 @@ function BuscaForuns({ config }: { config: Acessibilidade }) {
           <div className="lista-item-corpo">
             <div className="lista-item-titulo">{t.titulo}</div>
             <div className="lista-item-sub">{[t.comunidade, t.autor, tempoRelativo(t.criadoEm)].filter(Boolean).join(' · ')}</div>
-            {abertoId === t.id && <div className="lista-item-sub" style={{ whiteSpace: 'pre-wrap' }}>{t.texto}</div>}
+            {abertoId === t.id && <div className="lista-item-sub" style={{ whiteSpace: 'pre-wrap' }}><TextoComMencoes texto={t.texto} /></div>}
           </div>
           <button type="button" className="btn secundario pequeno"
             onClick={() => void descrever(`${t.titulo}. ${t.texto}`, config)}>Ouvir tópico</button>
@@ -106,11 +111,9 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
   const [msg, setMsg] = useState<string | null>(null);
   const [titulo, setTitulo] = useState('');
   const [texto, setTexto] = useState('');
-  const [foto, setFoto] = useState<string | undefined>();
-  const [fotoDescricao, setFotoDescricao] = useState('');
+  const [fotos, setFotos] = useState<FotoPost[]>([]);
   const [publicando, setPublicando] = useState(false);
   const [denunciarId, setDenunciarId] = useState<string | null>(null);
-  const inputFoto = useRef<HTMLInputElement>(null);
 
   const carregar = async () => {
     const r = await listarMuralBanco().catch(() => ({ estado: 'erro' as const, publicacoes: [], mensagem: 'Sem conexão agora para abrir o mural.' }));
@@ -126,17 +129,11 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
   };
   useEffect(() => { void carregar(); }, []);
 
-  const escolherFoto = (arquivo: File | undefined) => {
-    if (!arquivo) return;
-    const leitor = new FileReader();
-    leitor.onload = () => setFoto(String(leitor.result));
-    leitor.readAsDataURL(arquivo);
-  };
   const publicar = async () => {
     setPublicando(true);
     try {
-      if (foto) {
-        const filtro = await verificarMidia({ tipo: 'foto', contexto: 'mural', descricao: fotoDescricao, texto, midia: foto }).catch(() => null);
+      if (fotos.length) {
+        const filtro = await verificarMidia({ tipo: 'foto', contexto: 'mural', descricao: fotos.map((f) => f.descricao).join(' '), texto, midia: fotos[0].url }).catch(() => null);
         if (filtro?.decisao === 'bloquear') {
           onMidiaRetida?.(filtro.motivo);
           setMsg(filtro.mensagem);
@@ -145,19 +142,19 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
         }
         if (!filtro || filtro.decisao !== 'liberar') {
           // Retido GRAVA no banco: Admin aprova e republica de verdade.
-          const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao, statusModeracao: 'retido' })
+          const r = await publicarMuralBanco({ titulo, texto, foto: fotos[0]?.url, fotos, fotoDescricao: fotos[0]?.descricao, statusModeracao: 'retido' })
             .catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
           onMidiaRetida?.(filtro?.motivo || 'erro-filtro-retem');
           setMsg(r.mensagem);
-          if (r.ok) { setTitulo(''); setTexto(''); setFoto(undefined); setFotoDescricao(''); await carregar(); }
+          if (r.ok) { setTitulo(''); setTexto(''); setFotos([]); await carregar(); }
           setPublicando(false);
           return;
         }
       }
-    const r = await publicarMuralBanco({ titulo, texto, foto, fotoDescricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
+    const r = await publicarMuralBanco({ titulo, texto, foto: fotos[0]?.url, fotos, fotoDescricao: fotos[0]?.descricao }).catch(() => ({ ok: false, mensagem: 'Sem conexão agora. Nada foi fingido.' }));
       setMsg(r.mensagem); setEstado(r.ok ? 'ok' : 'erro');
       if (r.ok) {
-        setTitulo(''); setTexto(''); setFoto(undefined); setFotoDescricao('');
+        setTitulo(''); setTexto(''); setFotos([]);
         void falar(r.mensagem, config);
         await carregar();
       }
@@ -191,15 +188,10 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
               {pub.autor}{pub.autorUsuario ? ` · ${pub.autorUsuario}` : ''} · {tempoRelativo(pub.criadoEm)}
             </div>
             <div style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{pub.texto}</div>
-            {pub.foto && (
-              <figure className="post-foto">
-                <img src={pub.foto} alt={pub.fotoDescricao || 'Foto do aviso do mural'} />
-                {pub.fotoDescricao && <figcaption>Descrição da foto: {pub.fotoDescricao}</figcaption>}
-              </figure>
-            )}
+            <CarrosselFotos fotos={normalizarFotos(pub.fotos, pub.foto, pub.fotoDescricao)} config={config} rotulo="Fotos do aviso do mural" />
           </div>
           <button type="button" className="btn secundario pequeno"
-            onClick={() => void descrever(`${pub.titulo || 'Aviso no mural'}. ${pub.texto}. ${pub.fotoDescricao || ''}`, config)}>
+            onClick={() => void descrever(`${pub.titulo || 'Aviso no mural'}. ${pub.texto}. ${normalizarFotos(pub.fotos, pub.foto, pub.fotoDescricao).map((f,i,a)=>`Foto ${i+1} de ${a.length}: ${f.descricao}`).join('. ')}`, config)}>
             Ouvir aviso
           </button>
           {pub.meu && (
@@ -238,22 +230,7 @@ function MuralForuns({ config, onDenunciar, onMidiaRetida }: { config: Acessibil
         <textarea id="mural-texto" value={texto} onChange={(e) => setTexto(e.target.value)}
           placeholder="Escreva o aviso para o mural dos Fóruns…" />
       </div>
-      <div className="campo">
-        <label>Foto (opcional)</label>
-        <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
-        {foto && (
-          <>
-            <img src={foto} alt="Pré-visualização da foto do aviso" style={{ marginTop: 10, borderRadius: 12, maxHeight: 200 }} />
-            <div className="campo" style={{ marginTop: 10 }}>
-              <label htmlFor="mural-foto-descricao">Descrição da foto (obrigatória)</label>
-              <input id="mural-foto-descricao" type="text" value={fotoDescricao}
-                onChange={(e) => setFotoDescricao(e.target.value)}
-                placeholder="Descreva a foto para quem não pode ver" />
-            </div>
-            <BotaoDescricaoMeta tipo="foto" midia={foto} aoReceber={setFotoDescricao} />
-          </>
-        )}
-      </div>
+      <SeletorFotos fotos={fotos} aoMudar={setFotos} aoErro={setMsg} idBase="mural" />
       <button type="button" className="btn" onClick={() => void publicar()} disabled={publicando}>
         {publicando ? 'Publicando…' : 'Publicar no mural'}
       </button>
@@ -266,19 +243,11 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
   const [texto, setTexto] = useState('');
   const [comunidade, setComunidade] = useState('');
   const [audiodescricao, setAudiodescricao] = useState('');
-  const [foto, setFoto] = useState<string | undefined>();
-  const [fotoDescricao, setFotoDescricao] = useState('');
+  const [fotos, setFotos] = useState<FotoPost[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [respostas, setRespostas] = useState<Record<string, string>>({});
   const [abertos, setAbertos] = useState<Record<string, boolean>>({});
-  const inputFoto = useRef<HTMLInputElement>(null);
 
-  const escolherFoto = (arquivo: File | undefined) => {
-    if (!arquivo) return;
-    const leitor = new FileReader();
-    leitor.onload = () => setFoto(String(leitor.result));
-    leitor.readAsDataURL(arquivo);
-  };
 
   const criar = () => {
     const msg = onCriarTopico({
@@ -286,8 +255,9 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
       texto,
       comunidade: comunidade || null,
       audiodescricao: audiodescricao || undefined,
-      foto,
-      fotoDescricao: foto ? fotoDescricao : undefined,
+      foto: fotos[0]?.url,
+      fotos,
+      fotoDescricao: fotos[0]?.descricao,
     });
     if (msg) {
       setErro(msg);
@@ -298,8 +268,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
     setTexto('');
     setComunidade('');
     setAudiodescricao('');
-    setFoto(undefined);
-    setFotoDescricao('');
+    setFotos([]);
     void falar('Tópico publicado no fórum!', config);
   };
 
@@ -342,20 +311,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
           <label htmlFor="topico-audio">Audiodescrição (opcional)</label>
           <input id="topico-audio" type="text" value={audiodescricao} onChange={(e) => setAudiodescricao(e.target.value)} placeholder="Descreva o assunto em áudio para quem ouve" />
         </div>
-        <div className="campo">
-          <label>Foto (opcional)</label>
-          <input ref={inputFoto} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => escolherFoto(e.target.files?.[0])} />
-          {foto && (
-            <>
-              <img src={foto} alt="Pré-visualização da foto do tópico" style={{ marginTop: 10, borderRadius: 12, maxHeight: 200 }} />
-              <div className="campo" style={{ marginTop: 10 }}>
-                <label htmlFor="topico-foto-descricao">Descrição da foto (obrigatória)</label>
-                <input id="topico-foto-descricao" type="text" value={fotoDescricao} onChange={(e) => setFotoDescricao(e.target.value)} placeholder="Descreva a foto para quem não pode ver" />
-              </div>
-              <BotaoDescricaoMeta tipo="foto" midia={foto} aoReceber={setFotoDescricao} />
-            </>
-          )}
-        </div>
+        <SeletorFotos fotos={fotos} aoMudar={setFotos} aoErro={setErro} idBase="topico" />
         <button type="button" className="btn" onClick={criar}>Publicar tópico</button>
       </div>
 
@@ -373,21 +329,16 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
           <p className="post-meta" style={{ margin: '4px 0 10px' }}>
             {t.comunidade || 'Sem comunidade'} · {tempoRelativo(t.criadoEm)}
           </p>
-          <p style={{ whiteSpace: 'pre-wrap' }}>{t.texto}</p>
+          <p style={{ whiteSpace: 'pre-wrap' }}><TextoComMencoes texto={t.texto} /></p>
           {t.audiodescricao && <p style={{ color: 'var(--muted)', marginTop: 8 }}>Audiodescrição: {t.audiodescricao}</p>}
-          {t.foto && (
-            <figure className="post-foto">
-              <img src={t.foto} alt={t.fotoDescricao || 'Foto do tópico'} />
-              {t.fotoDescricao && <figcaption>Descrição da foto: {t.fotoDescricao}</figcaption>}
-            </figure>
-          )}
+          <CarrosselFotos fotos={normalizarFotos(t.fotos, t.foto, t.fotoDescricao)} config={config} rotulo="Fotos do tópico" />
           <div className="post-acoes">
             <button type="button" className="acao-btn" onClick={() => void descrever(t.texto, config)}>🔊 Ouvir tópico</button>
             {t.audiodescricao && (
               <button type="button" className="acao-btn" onClick={() => void descrever(t.audiodescricao!, config)}>🔊 Ouvir audiodescrição</button>
             )}
-            {t.fotoDescricao && (
-              <button type="button" className="acao-btn" onClick={() => void descrever(t.fotoDescricao!, config)}>🔊 Ouvir descrição da foto</button>
+            {normalizarFotos(t.fotos, t.foto, t.fotoDescricao).length > 0 && (
+              <button type="button" className="acao-btn" onClick={() => void descrever(normalizarFotos(t.fotos, t.foto, t.fotoDescricao).map((f,i,a)=>`Foto ${i+1} de ${a.length}: ${f.descricao}`).join('. '), config)}>🔊 Ouvir descrições das fotos</button>
             )}
             <button
               type="button"
@@ -412,7 +363,7 @@ export default function Foruns({ topicos, config, onCriarTopico, onResponder, on
                 <div key={r.id} className="comentario">
                   <div className="comentario-corpo">
                     <div className="comentario-tempo">{tempoRelativo(r.criadoEm)}</div>
-                    <div>{r.texto}</div>
+                    <div><TextoComMencoes texto={r.texto} /></div>
                     <button type="button" className="acao-btn" onClick={() => void descrever(r.texto, config)}>🔊 Ouvir resposta</button>
                   </div>
                 </div>

@@ -13,7 +13,9 @@ import { useAnuncioTela } from './useAnuncio';
 import Denunciar from './Denunciar';
 import PassaporteConvite from './PassaporteConvite';
 import IconeRede from './IconeRede';
-import { adicionarAmigoBanco, buscarAmigosBanco, listarAmizadesBanco, responderAmizadeBanco, salvarLocalizacaoContatoBanco, type AmizadeBanco, type PessoaBuscaAmigo } from '../lib/banco';
+import { onlineAgora, ordenarPorPresenca, rotuloPresenca } from '../lib/presenca';
+import { abrirPerfil } from './TextoComMencoes';
+import { adicionarAmigoBanco, buscarAmigosBanco, listarAmizadesBanco, buscarPresencasAmigosBanco, responderAmizadeBanco, salvarLocalizacaoContatoBanco, type AmizadeBanco, type PessoaBuscaAmigo } from '../lib/banco';
 import { buscarLimiteConvitesServidor, type LimiteConvites } from '../lib/convites-cliente';
 
 interface Props {
@@ -117,10 +119,17 @@ export default function Amigos({
   const [confirmandoCancelarEncontroId, setConfirmandoCancelarEncontroId] = useState<string | null>(null);
   const [agora, setAgora] = useState(() => Date.now());
   const [amizadesBanco, setAmizadesBanco] = useState<AmizadeBanco[]>([]);
+  const [presencas, setPresencas] = useState<Map<string, number | null>>(new Map());
   const recarregarAmizades = async () => {
     const r = await listarAmizadesBanco().catch(() => null);
     if (r?.estado === 'ok') setAmizadesBanco(r.amizades);
+    const pres = await buscarPresencasAmigosBanco().catch(() => new Map());
+    if (pres.size) setPresencas(pres);
   };
+  useEffect(() => {
+    const relogio = window.setInterval(() => { void buscarPresencasAmigosBanco().then((pres) => { if (pres.size) setPresencas(pres); }).catch(() => undefined); }, 45000);
+    return () => window.clearInterval(relogio);
+  }, []);
   useEffect(() => { void recarregarAmizades(); }, []);
 
   useAnuncioTela(TEXTO_DESCRICAO_AMIGOS, config);
@@ -585,11 +594,22 @@ export default function Amigos({
             <p>Procure acima quem já está cadastrado, ou mande um convite.</p>
           </div>
         )}
-        {amigos.map((a) => (
+        {ordenarPorPresenca(amigos, presencas, (a) => a.id, agora).map((a) => (
           <div key={a.id} className="lista-item" style={{ flexWrap: 'wrap' }}>
             <div className="avatar" style={{ background: '#128C7E' }}>{a.nome.trim()[0]?.toUpperCase() || '?'}</div>
             <div className="lista-item-corpo">
-              <div className="lista-item-titulo">{a.nome}</div>
+              <div className="lista-item-titulo">
+                <button type="button" onClick={() => abrirPerfil(a.id)} aria-label={`Abrir perfil de ${a.nome}`}
+                  style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 700, color: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>
+                  {a.nome}
+                </button>
+                {rotuloPresenca(presencas.get(a.id), agora) && (
+                  <span style={{ marginLeft: 8, fontSize: '0.85rem', fontWeight: 600, color: onlineAgora(presencas.get(a.id), agora) ? 'var(--verde)' : 'var(--muted)' }}>
+                    <span aria-hidden="true">{onlineAgora(presencas.get(a.id), agora) ? '🟢' : '⚪'}</span>{' '}
+                    {rotuloPresenca(presencas.get(a.id), agora)}
+                  </span>
+                )}
+              </div>
               {a.encontro && (
                 <div className="lista-item-sub">Encontro: {formatarEncontro(a.encontro)}</div>
               )}

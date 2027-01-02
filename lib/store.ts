@@ -2,6 +2,8 @@
 // A rede de verdade vive na conta confirmada; storage não é rede.
 
 import { validarAudioAudiodescricao, validarCuesAudiodescricao } from './audiodescricao';
+import { normalizarFotos, validarFotos } from './fotos';
+import type { FotoPost } from './types';
 
 import {
   Acessibilidade,
@@ -275,18 +277,15 @@ export function acessibilidadePadrao(): Acessibilidade {
 export function validarPost(input: {
   texto: string;
   foto?: string;
+  fotos?: FotoPost[];
   fotoDescricao?: string;
   video?: string;
 }): string | null {
-  if (!input.texto.trim() && !input.foto && !input.video) return 'Escreva algo ou escolha uma foto.';
+  const fotos = normalizarFotos(input.fotos, input.foto, input.fotoDescricao);
+  if (!input.texto.trim() && !fotos.length && !input.video) return 'Escreva algo ou escolha uma foto.';
   if (input.texto.length > 500) return 'O texto pode ter no máximo 500 caracteres.';
-  if (input.foto) {
-    const erroFoto = validarFoto(input.foto);
-    if (erroFoto) return erroFoto;
-  }
-  if (input.foto && (!input.fotoDescricao || input.fotoDescricao.trim().length < 3)) {
-    return 'A foto precisa de uma descrição com pelo menos 3 caracteres (acessibilidade).';
-  }
+  const erroFotos = validarFotos(fotos);
+  if (erroFotos) return erroFotos;
   // Vídeo como post: a descrição (o texto do post) é obrigatória,
   // com no mínimo 3 caracteres, como nos posts de foto.
   if (input.video && input.texto.trim().length < 3) {
@@ -351,7 +350,7 @@ export function validarVideo(videoDataUrl: string | undefined): string | null {
 }
 export function criarPost(
   posts: Post[],
-  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; autor?: string; autorId?: string; autorOficial?: boolean; video?: string; adCues?: Post['adCues']; adAudio?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
+  input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotos?: FotoPost[]; fotoDescricao?: string; autor?: string; autorId?: string; autorOficial?: boolean; video?: string; adCues?: Post['adCues']; adAudio?: string; moderacao?: Post['moderacao']; visibilidade?: Post['visibilidade'] },
 ): Post[] {
   const erro = validarPost(input);
   if (erro) throw new Error(erro);
@@ -378,9 +377,10 @@ export function criarPost(
     autorId: input.autorId,
     autorOficial: input.autorOficial,
     visibilidade: input.visibilidade || 'publico',
-    foto: input.foto,
+    foto: normalizarFotos(input.fotos, input.foto, input.fotoDescricao)[0]?.url,
+    fotos: normalizarFotos(input.fotos, input.foto, input.fotoDescricao),
     video: input.video,
-    fotoDescricao: input.fotoDescricao?.trim(),
+    fotoDescricao: normalizarFotos(input.fotos, input.foto, input.fotoDescricao)[0]?.descricao,
     adCues: cuesValidados.cues.length ? cuesValidados.cues : undefined,
     adAudio: input.adAudio || undefined,
     moderacao: input.moderacao,
@@ -447,19 +447,18 @@ export function mesclarPostsBanco(locais: Post[], remotos: Post[]): Post[] {
 
 export function criarMomento(
   momentos: Momento[],
-  input: { texto?: string; foto?: string; fotoDescricao?: string; video?: string; moderacao?: Momento['moderacao'] },
+  input: { texto?: string; foto?: string; fotos?: FotoPost[]; fotoDescricao?: string; video?: string; moderacao?: Momento['moderacao'] },
 ): Momento[] {
-  if (!input.texto?.trim() && !input.foto) throw new Error('Escreva algo ou escolha uma foto.');
-  const erroFotoMomento = validarFoto(input.foto);
-  if (erroFotoMomento) throw new Error(erroFotoMomento);
-  if (input.foto && (!input.fotoDescricao || input.fotoDescricao.trim().length < 3)) {
-    throw new Error('A foto do momento precisa de uma descrição com pelo menos 3 caracteres.');
-  }
+  const fotos = normalizarFotos(input.fotos, input.foto, input.fotoDescricao);
+  if (!input.texto?.trim() && !fotos.length) throw new Error('Escreva algo ou escolha uma foto.');
+  const erroFotos = validarFotos(fotos);
+  if (erroFotos) throw new Error(erroFotos);
   const momento: Momento = {
     id: novoId(),
     texto: input.texto?.trim(),
-    foto: input.foto,
-    fotoDescricao: input.fotoDescricao?.trim(),
+    foto: fotos[0]?.url,
+    fotos,
+    fotoDescricao: fotos[0]?.descricao,
     moderacao: input.moderacao,
     criadoEm: Date.now(),
   };
@@ -473,21 +472,22 @@ export function momentosAtivos(momentos: Momento[], agora = Date.now()): Momento
 
 export function criarTopico(
   topicos: Topico[],
-  input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string; moderacao?: Topico['moderacao'] },
+  input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotos?: FotoPost[]; fotoDescricao?: string; moderacao?: Topico['moderacao'] },
 ): Topico[] {
   const erro = validarTopico(input);
   if (erro) throw new Error(erro);
-  if (input.foto && (!input.fotoDescricao || input.fotoDescricao.trim().length < 3)) {
-    throw new Error('A foto do tópico precisa de uma descrição com pelo menos 3 caracteres.');
-  }
+  const fotos = normalizarFotos(input.fotos, input.foto, input.fotoDescricao);
+  const erroFotos = validarFotos(fotos);
+  if (erroFotos) throw new Error(erroFotos);
   const topico: Topico = {
     id: novoId(),
     titulo: input.titulo.trim(),
     texto: input.texto.trim(),
     comunidade: input.comunidade,
     audiodescricao: input.audiodescricao?.trim() || undefined,
-    foto: input.foto,
-    fotoDescricao: input.fotoDescricao?.trim(),
+    foto: fotos[0]?.url,
+    fotos,
+    fotoDescricao: fotos[0]?.descricao,
     moderacao: input.moderacao,
     criadoEm: Date.now(),
     respostas: [],

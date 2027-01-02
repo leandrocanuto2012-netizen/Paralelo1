@@ -143,7 +143,7 @@ import { falarAteFim, descrever, falar, pararFala, precarregarAudios } from '../
 import { interpretarComando } from '../lib/comandos';
 import type { AcaoComando } from '../lib/comandos';
 import { descricaoDaAba } from '../lib/telas';
-import { MENSAGEM_ADMIN_SO_ADMIN, abaDestinoSessao, filtrarAbasSessao } from '../lib/admin-sessao';
+import { abaDestinoSessao, filtrarAbasSessao } from '../lib/admin-sessao';
 import { centroFicaColorido, conexoesComSessaoBanco, redesDoMetaverso } from '../lib/metaverso';
 import type { SessaoRedesBanco } from '../lib/metaverso';
 import type { ChaveRede } from '../lib/metaverso';
@@ -198,6 +198,7 @@ import {
   resolverVoltaLoginBanco,
   sairBanco,
   sessaoBancoValida,
+  tocarPresencaBanco,
   temSessaoBancoParaRestaurar,
   sincronizarPerfilBanco,
   sincronizarPerfilBancoConfirmado,
@@ -209,7 +210,6 @@ import {
   recuperacaoSenhaPendente,
   AUTOR_OFICIAL_PARALELO,
   NOME_AUTOR_OFICIAL,
-  MENSAGEM_ADMIN_SEM_PERFIL,
 } from '../lib/banco';
 import type { EmpresaBanco, PerfilBanco, PublicacaoMural } from '../lib/banco';
 import {
@@ -769,16 +769,14 @@ function App() {
   // Admin confirmado: aba/botão só aparecem para quem o
   // banco reconheceu como administrador (is_admin).
   const adminVisivel = abaAdminVisivel({ autenticado: adminAutenticado });
-  // ADM só Admin (Leandro, 30/12): não é só sem perfil/ícone — na
-  // sessão Admin só existem as funções de Admin. Sem feed social,
-  // perfil, amigos, Direct, família, comunidades/fóruns como usuário,
-  // momentos, receituário, busca social, reagir/comentar como pessoa.
-  // Post oficial e convite oficial nascem dentro da Área Admin.
+  // Perfil dentro do ADM (Leandro, 01/01): @leandro usa feed,
+  // perfil, amigos, Direct e comunidades neste mesmo login, além
+  // da Área Admin. Post/convite oficial nascem dentro da Área Admin.
   const abasVisiveis = useMemo(
     () => filtrarAbasSessao(ABAS, { adminAutenticado, adminVisivel }),
     [adminVisivel, adminAutenticado],
   );
-  const abaEfetiva: Aba = adminAutenticado ? 'admin' : aba;
+  const abaEfetiva: Aba = aba;
   // Selo Verificado (laudo aprovado) e pontuação do convidador.
   const verificado = temLaudoAprovado(laudo);
   // Conta empresarial abre aguardando o administrador validar a
@@ -1366,22 +1364,23 @@ function App() {
   }, [perfil.nome]);
 
   const criarPostAcao = useCallback(
-    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: Post['visibilidade'] }): string | null => {
-      if (gateBanco !== 'liberado' && !adminAutenticado) return gateMensagem;
+    (input: { texto: string; cor: CorPost; comunidade: string | null; foto?: string; fotos?: Post['fotos']; fotoDescricao?: string; video?: string; adCues?: Post['adCues']; adAudio?: string; visibilidade: Post['visibilidade']; oficial?: boolean }): string | null => {
+      const oficial = Boolean(input.oficial && adminAutenticado);
+      if (gateBanco !== 'liberado' && !oficial) return gateMensagem;
       try {
-        const temMidia = Boolean(input.foto || input.video);
+        const temMidia = Boolean(input.foto || input.fotos?.length || input.video);
         const avaliacao = temMidia
-          ? avaliarMidiaLocal({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto })
+          ? avaliarMidiaLocal({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: input.texto })
           : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('post', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarPost(posts, {
           ...input,
-          visibilidade: adminAutenticado ? 'publico' : input.visibilidade,
-          comunidade: adminAutenticado ? null : input.comunidade,
-          autor: adminAutenticado ? NOME_AUTOR_OFICIAL : perfil.nome,
-          autorId: adminAutenticado ? AUTOR_OFICIAL_PARALELO : sessaoRedesBanco?.usuarioId || undefined,
-          autorOficial: adminAutenticado || undefined,
+          visibilidade: oficial ? 'publico' : input.visibilidade,
+          comunidade: oficial ? null : input.comunidade,
+          autor: oficial ? NOME_AUTOR_OFICIAL : perfil.nome,
+          autorId: oficial ? AUTOR_OFICIAL_PARALELO : sessaoRedesBanco?.usuarioId || undefined,
+          autorOficial: oficial || undefined,
           moderacao,
         });
         setPosts(novos);
@@ -1392,15 +1391,15 @@ function App() {
           // Retido GRAVA no banco já (foto/vídeo+descrição+status):
           // Admin aprova de qualquer aparelho e F5 não some.
           void (async () => {
-            const gravado = await publicarPostBanco(post, perfil, 'retido').catch(() => null);
+            const gravado = await publicarPostBanco(post, perfil, 'retido', oficial).catch(() => null);
             if (!gravado) {
-              setAvisoErro(adminAutenticado
+              setAvisoErro(oficial
                 ? 'Não consegui guardar no servidor. Nada foi publicado; confira o Diagnóstico do banco na Área Admin.'
                 : 'Não consegui guardar a foto/vídeo para verificação agora. Nada foi publicado; tente de novo.');
               return;
             }
             setPosts((atuais) => atuais.map((x) => x.id === post.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
-            const r = await verificarMidia({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto || input.video }).catch(() => null);
+            const r = await verificarMidia({ tipo: input.video ? 'video' : 'foto', contexto: input.comunidade ? 'comunidade' : 'post', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: input.texto, midia: input.foto || input.video }).catch(() => null);
             if (r?.decisao === 'liberar') {
               const ok = await decidirModeracaoBanco('post', gravado.bancoId, 'aprovar').catch(() => false);
               if (ok) setPosts((atuais) => atuais.map((x) => x.bancoId === gravado.bancoId ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
@@ -1416,7 +1415,7 @@ function App() {
         }
         // Sem mídia: só entra no feed após gravar e ler de volta.
         setPosts(posts);
-        void publicarPostBanco(post, perfil).then((gravado) => {
+        void publicarPostBanco(post, perfil, undefined, oficial).then((gravado) => {
           if (gravado) {
             setPosts((atuais) => {
               const ligados = [{ ...post, bancoId: gravado.bancoId, autorId: gravado.autorId }, ...atuais.filter((p) => p.id !== post.id)];
@@ -1437,11 +1436,10 @@ function App() {
   );
 
   const criarMomentoAcao = useCallback(
-    (input: { texto?: string; foto?: string; fotoDescricao?: string }): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SEM_PERFIL;
+    (input: { texto?: string; foto?: string; fotos?: Momento['fotos']; fotoDescricao?: string }): string | null => {
       if (gateBanco !== 'liberado') return gateMensagem;
       try {
-        const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto }) : null;
+        const avaliacao = input.foto || input.fotos?.length ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'momento', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: input.texto }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('momento', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarMomento(momentos, { ...input, moderacao });
@@ -1454,7 +1452,7 @@ function App() {
             const gravado = await publicarMomentoBanco(momento, perfil, 'retido').catch(() => null);
             if (!gravado) { setAvisoErro('Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'); return; }
             setMomentos((atuais) => atuais.map((x) => x.id === momento.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
-            const r = await verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
+            const r = await verificarMidia({ tipo: 'foto', contexto: 'momento', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
             if (r?.decisao === 'liberar') {
               const ok = await decidirModeracaoBanco('momento', gravado.bancoId, 'aprovar').catch(() => false);
               if (ok) setMomentos((atuais) => atuais.map((x) => x.bancoId === gravado.bancoId ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
@@ -1482,7 +1480,6 @@ function App() {
   // Publica o vídeo gravado no ParaVivo: ele aparece em Momentos.
   const publicarParaVivoAcao = useCallback(
     (video: string, duracaoSegundos: number): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SEM_PERFIL;
       if (gateBanco !== 'liberado') return gateMensagem;
       try {
         const moderacao = { status: 'retido' as const, motivo: 'sem-provedor-moderacao', criadoEm: Date.now() };
@@ -1519,7 +1516,7 @@ function App() {
   const reenviarRetidoAcao = useCallback((post: Post) => {
     if (post.bancoId) return;
     setAvisoErro('Reenviando para verificação…');
-    void publicarPostBanco(post, perfil, 'retido').then((gravado) => {
+    void publicarPostBanco(post, perfil, 'retido', Boolean(post.autorOficial)).then((gravado) => {
       if (gravado) {
         setPosts((atuais) => atuais.map((x) => x.id === post.id ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId } : x));
         setAvisoErro('Guardado no servidor, aguardando aprovação da verificação.');
@@ -1531,7 +1528,6 @@ function App() {
 
   const reagir = useCallback(
     (postId: string, reacao: Reacao) => {
-      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const post = posts.find((p) => p.id === postId);
       if (!post) return;
       const novos = alternarReacao(posts, postId, reacao);
@@ -1552,7 +1548,6 @@ function App() {
 
   const comentar = useCallback(
     (postId: string, texto: string) => {
-      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const post = posts.find((p) => p.id === postId);
       if (!post || !texto.trim()) return;
       if (post.bancoId) {
@@ -1580,7 +1575,6 @@ function App() {
 
   const salvar = useCallback(
     (postId: string) => {
-      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const novos = alternarSalvar(posts, postId);
       setPosts(novos);
       manterEstadoRede(CHAVES.posts, novos);
@@ -1617,7 +1611,6 @@ function App() {
 
   const alternarMembershipAcao = useCallback(
     (comunidade: string) => {
-      if (adminAutenticado) { setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN); return; }
       const novos = alternarMembership(memberships, comunidade);
       setMemberships(novos);
       manterEstadoRede(CHAVES.memberships, novos);
@@ -1628,7 +1621,6 @@ function App() {
   // Comunidades e Canais criados pela pessoa.
   const aplicarGrupos = useCallback(
     (fn: () => GrupoParaLelo[]): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         const novos = fn();
         setGrupos(novos);
@@ -1720,11 +1712,10 @@ function App() {
   );
 
   const criarTopicoAcao = useCallback(
-    (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotoDescricao?: string }): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
+    (input: { titulo: string; texto: string; comunidade: string | null; audiodescricao?: string; foto?: string; fotos?: Topico['fotos']; fotoDescricao?: string }): string | null => {
       if (gateBanco !== 'liberado') return gateMensagem;
       try {
-        const avaliacao = input.foto ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: `${input.titulo} ${input.texto}` }) : null;
+        const avaliacao = input.foto || input.fotos?.length ? avaliarMidiaLocal({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: `${input.titulo} ${input.texto}` }) : null;
         if (avaliacao?.decisao === 'bloquear') { registrarMidia('comunidade', avaliacao.motivo); return avaliacao.mensagem; }
         const moderacao = avaliacao ? { status: 'retido' as const, motivo: avaliacao.motivo, criadoEm: Date.now() } : undefined;
         const novos = criarTopico(topicos, { ...input, moderacao });
@@ -1735,10 +1726,10 @@ function App() {
           setAvisoErro('Foto enviada para verificação. Ela só aparece depois da aprovação.');
           const topico = novos[0];
           void (async () => {
-            const gravado = await criarTopicoBanco({ titulo: input.titulo, texto: input.texto, foto: input.foto, fotoDescricao: input.fotoDescricao, statusModeracao: 'retido' }).catch(() => null);
+            const gravado = await criarTopicoBanco({ titulo: input.titulo, texto: input.texto, foto: input.foto, fotos: input.fotos, fotoDescricao: input.fotoDescricao, statusModeracao: 'retido' }).catch(() => null);
             if (!gravado?.ok || !gravado.id) { setAvisoErro(gravado?.mensagem || 'Não consegui guardar a foto para verificação agora. Nada foi publicado; tente de novo.'); return; }
             setTopicos((atuais) => atuais.map((x) => x.id === topico.id ? { ...x, bancoId: gravado.id } : x));
-            const r = await verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
+            const r = await verificarMidia({ tipo: 'foto', contexto: 'comunidade', descricao: input.fotos?.map((f) => f.descricao).join(' ') || input.fotoDescricao, texto: input.texto, midia: input.foto }).catch(() => null);
             if (r?.decisao === 'liberar') {
               const ok = await decidirModeracaoBanco('topico', gravado.id, 'aprovar').catch(() => false);
               if (ok) setTopicos((atuais) => atuais.map((x) => x.bancoId === gravado.id ? { ...x, moderacao: { status: 'liberado' as const, motivo: r.motivo, criadoEm: moderacao.criadoEm, decididoEm: Date.now() } } : x));
@@ -1767,7 +1758,6 @@ function App() {
 
   const responderAcao = useCallback(
     (topicoId: string, texto: string): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         const novos = responderTopico(topicos, topicoId, texto);
         setTopicos(novos);
@@ -1935,8 +1925,7 @@ function App() {
   const ultimaSincronizacaoConvites = useRef(0);
   const sincronizarConvitesServidor = useCallback(async () => {
     const usuario = perfil.usuario.trim();
-    // Admin não tem perfil: sincroniza mesmo sem @, senão o convite
-    // oficial nunca atualiza aceite/estado na tela do Admin.
+    // Admin sincroniza convites mesmo antes do @leandro carregar.
     if (!usuario && !adminAutenticado) return;
     const agora = Date.now();
     if (agora - ultimaSincronizacaoConvites.current < 60 * 1000) return;
@@ -2039,7 +2028,6 @@ function App() {
 
   const adicionarAmigoAcao = useCallback(
     (input: { nome: string; lugar?: string }): string | null => {
-      if (adminAutenticado) return MENSAGEM_ADMIN_SO_ADMIN;
       try {
         empilharAmizade();
         const novos = adicionarAmigo(amigos, input);
@@ -2353,10 +2341,8 @@ function App() {
   );
 
   const irParaAba = useCallback((novaPedida: Aba) => {
-    // ADM só Admin: qualquer caminho (menu, logo, voz, Metaverso,
-    // link) tentando aba social volta para o Admin com aviso honesto.
-    const nova: Aba = adminAutenticado && novaPedida !== 'admin' ? 'admin' : novaPedida;
-    if (nova !== novaPedida) setAvisoErro(MENSAGEM_ADMIN_SO_ADMIN);
+    // Admin usa a rede como @leandro e também a Área Admin.
+    const nova: Aba = novaPedida;
     setAba(nova);
     // Recarregar a página volta para esta aba (sessionStorage: só nesta
     // sessão do navegador; abertura nova continua no Metaverso).
@@ -2408,20 +2394,11 @@ function App() {
   // última aba salva, ?aba=, estado antigo) — volta e fica no Admin.
   useEffect(() => {
     if (tela !== 'app') return;
-    if (adminAutenticado && aba !== 'admin') {
-      setAba('admin');
-      try { localStorage.setItem('paralelo-ultima-aba', 'admin'); sessionStorage.setItem('paralelo-ultima-aba', 'admin'); } catch { /* ok */ }
-      return;
-    }
     if (aba === 'admin' && !adminVisivel) {
       setAvisoLoginRede('A área do administrador é só para quem é confirmado como administrador.');
       irParaAba(ABA_ABERTURA);
     }
   }, [tela, aba, adminVisivel, adminAutenticado, irParaAba]);
-  // Perfil público social não abre na sessão Admin.
-  useEffect(() => {
-    if (adminAutenticado && perfilPublicoId) setPerfilPublicoId(null);
-  }, [adminAutenticado, perfilPublicoId]);
 
   // ---------- Privacidade e Segurança + filtro do feed ----------
   const salvarPrivacidadeAcao = useCallback(
@@ -2781,6 +2758,19 @@ function App() {
     return () => { vivo = false; };
   }, [hidratado]);
 
+  // Presença real: heartbeat no banco a cada 45s com a conta aberta
+  // (SQL 27). Sem sessão ou sem SQL, nada é marcado — online nunca
+  // é fingido. Fechar a aba para o heartbeat e a pessoa sai do
+  // "online agora" em até 2 minutos.
+  useEffect(() => {
+    if (!hidratado) return;
+    const tocar = () => { if (document.visibilityState === 'visible') void tocarPresencaBanco().catch(() => false); };
+    tocar();
+    const relogio = window.setInterval(tocar, 45000);
+    document.addEventListener('visibilitychange', tocar);
+    return () => { window.clearInterval(relogio); document.removeEventListener('visibilitychange', tocar); };
+  }, [hidratado, adminAutenticado]);
+
   // Volta do login social/link por e-mail (Google, Facebook/Instagram,
   // X, magic link) e sessão da conta já aberta: resolve de ponta a
   // ponta no ParaLelo (sessão + is_admin + perfil) e aplica o destino.
@@ -2877,6 +2867,11 @@ function App() {
           catch { return null; }
         })();
         if (r.destino === 'admin' && r.sessao) {
+          if (r.perfilBanco) aplicarPerfilBanco(r.perfilBanco);
+          else {
+            const perfilAdmin: Perfil = { ...perfilPadrao(), nome: r.sessao.nomeProvedor || 'Leandro', usuario: '@leandro', email: r.sessao.email, tipoConta: 'pessoal', visivelNaRede: true };
+            setPerfil(perfilAdmin); setPerfilExiste(true); manterEstadoRede(CHAVES.perfil, perfilAdmin);
+          }
           setAdminEmail(r.sessao.email);
           setAdminAutenticado(true);
           persistir(CHAVES.sessao, 'dentro');
@@ -3024,7 +3019,7 @@ function App() {
   // Descrição da tela atual, para o ParaTela ler com a voz robótica.
   const descricaoTelaAtual = useMemo(
     () =>
-      descricaoDaAba(adminAutenticado ? 'admin' : aba, {
+      descricaoDaAba(aba, {
         posts: posts.length,
         topicos: topicos.length,
         amigos: amigos.length,
@@ -3050,7 +3045,6 @@ function App() {
   const executarComandoAcao = useCallback(
     (acao: AcaoComando) => {
       if (acao.acao === 'ir-aba') {
-        if (adminAutenticado && acao.aba !== 'admin') { void falar(MENSAGEM_ADMIN_SO_ADMIN, config); irParaAba('admin'); return; }
         void falar(acao.resposta, config);
         irParaAba(acao.aba);
         return;
@@ -3061,7 +3055,6 @@ function App() {
         return;
       }
       if (acao.acao === 'ler-post') {
-        if (adminAutenticado) { void falar(MENSAGEM_ADMIN_SO_ADMIN, config); return; }
         void falar(acao.resposta, config);
         const primeiro = posts[0];
         void descrever(
@@ -3186,7 +3179,7 @@ function App() {
             if (!ok) { falhou(); return; }
           } else if (decisao === 'aprovar' && post) {
             // Legado só local: aprovar tenta gravar liberado de verdade.
-            const gravado = await publicarPostBanco({ ...post, moderacao: undefined }, perfil, 'liberado').catch(() => null);
+            const gravado = await publicarPostBanco({ ...post, moderacao: undefined }, perfil, 'liberado', Boolean(post.autorOficial)).catch(() => null);
             if (!gravado) { falhou(); return; }
             setPosts((atuais) => atuais.map((x) => x.id === id
               ? { ...x, bancoId: gravado.bancoId, autorId: gravado.autorId, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } }
@@ -3222,7 +3215,7 @@ function App() {
             const ok = await decidirModeracaoBanco('topico', topico.bancoId, decisao).catch(() => false);
             if (!ok) { falhou(); return; }
           } else if (decisao === 'aprovar' && topico) {
-            const gravado = await criarTopicoBanco({ titulo: topico.titulo, texto: topico.texto, foto: topico.foto, fotoDescricao: topico.fotoDescricao, statusModeracao: 'liberado' }).catch(() => null);
+            const gravado = await criarTopicoBanco({ titulo: topico.titulo, texto: topico.texto, foto: topico.foto, fotos: topico.fotos, fotoDescricao: topico.fotoDescricao, statusModeracao: 'liberado' }).catch(() => null);
             if (!gravado?.ok || !gravado.id) { falhou(); return; }
             setTopicos((atuais) => atuais.map((x) => x.id === id ? { ...x, bancoId: gravado.id, moderacao: { status: 'liberado' as const, motivo: 'admin-aprovou', criadoEm: x.moderacao?.criadoEm || agora, decididoEm: agora } } : x));
             setAvisoErro('Aprovado e publicado no ParaLelo. ✓');
@@ -3253,7 +3246,7 @@ function App() {
   );
 
   const conteudoAba = useMemo(() => {
-    if (gateBanco !== 'liberado' && !adminAutenticado) {
+    if (gateBanco !== 'liberado' && aba !== 'admin') {
       return (
         <div className="card">
           <h2>{gateBanco === 'conferindo' ? 'Conferindo seu cadastro…' : 'Complete seu cadastro para usar a rede'}</h2>
@@ -3293,7 +3286,7 @@ function App() {
         </div>
       );
     }
-    switch (adminAutenticado ? 'admin' : aba) {
+    switch (aba) {
       case 'inicio':
         return (
           <Inicio
@@ -3537,7 +3530,7 @@ function App() {
             onCancelarConvite={cancelarConviteAcao}
             onMarcarAlertasLidos={marcarAlertasLidosAcao}
             onTrocarSenhaAdmin={trocarSenhaAdminAcao}
-            onCriarPostOficial={criarPostAcao}
+            onCriarPostOficial={(input) => criarPostAcao({ ...input, oficial: true })}
             convitesLink={convitesLink}
             onCriarConviteLink={criarConviteLinkAcao}
             onRevogarConviteLink={revogarConviteLinkAcao}
@@ -3575,13 +3568,13 @@ function App() {
   // cadastro e autorização — antes só era desenhado dentro do app,
   // então quem caía no login não via motivo nenhum.
   const modaisGlobais = (<>
-    {!adminAutenticado && perfilPublicoId && <PerfilPublico perfilId={perfilPublicoId} onFechar={() => setPerfilPublicoId(null)} />}
+    {perfilPublicoId && <PerfilPublico perfilId={perfilPublicoId} onFechar={() => setPerfilPublicoId(null)} />}
     {mostrarRecuperarSenha && <RecuperarSenha onFechar={() => setMostrarRecuperarSenha(false)} />}
   </>);
   const avisoVoltaLogin = (<>{modaisGlobais}{avisoLoginRede ? (
     <div className="card" role="status" style={{ margin: '16px auto 0', maxWidth: 1100, textAlign: 'center' }}>
       <strong>{mensagemUsuario(avisoLoginRede)}</strong>
-      {!adminAutenticado && (
+      {(
         <>
           <button type="button" className="btn secundario pequeno" style={{ marginLeft: 12 }} onClick={() => { voltaLoginProcessada.current = false; setTentativaVoltaLogin((n) => n + 1); }}>
             Tentar novamente
@@ -3893,7 +3886,7 @@ function App() {
     <>
       <header className="header">
         <div className="header-inner">
-          <button type="button" className="logo logo-canto" onClick={() => irParaAba(adminAutenticado ? 'admin' : 'inicio')} aria-label={adminAutenticado ? 'ParaLelo — Área Admin' : 'ParaLelo — ir para o Início'}>
+          <button type="button" className="logo logo-canto" onClick={() => irParaAba('inicio')} aria-label={'ParaLelo — ir para o Início'}>
             <img className="logo-icone" src="/favicon.svg" alt="" width={512} height={512} /><span className="logo-escrita"><span className="logo-nome">Universo ParaLelo</span><span className="logo-tag">Rede Social ParaLelo — inclusão, mobilidade e acessibilidade</span></span>
           </button>
           <span className="header-spacer" />
@@ -3901,7 +3894,7 @@ function App() {
         </div>
       </header>
 
-      {!adminAutenticado && <Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />}
+      {<Ferramentas config={config} descricaoTela={descricaoTelaAtual} onComando={executarComandoAcao} />}
 
       {avisoVoltaLogin}
 
@@ -3933,7 +3926,7 @@ function App() {
               </button>
             ))}
           </nav>
-          {!adminAutenticado && (<>
+          {(<>
           <div className="sidebar-card" style={{ marginTop: 16 }}>
             <MinhaAcessibilidade nome={perfil.nome} descricao={descricaoAcessibilidade} compacto onIrPerfil={() => irParaAba('perfil')} />
           </div>
@@ -3956,7 +3949,7 @@ function App() {
 
         <main className="main-col">{conteudoAba}</main>
 
-        {!adminAutenticado && (
+        {(
         <aside className="right-rail" aria-label="Comunidades e atalhos">
           <div className="card" style={{ marginBottom: 0 }}>
             <h3 style={{ marginBottom: 10 }}>Comunidades</h3>

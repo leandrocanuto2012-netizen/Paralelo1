@@ -10,7 +10,8 @@ import {
   type MensagemDirect,
   type PessoaDirect,
 } from '../lib/direct';
-import { abrirDirectBanco, buscarPerfisBancoResultado } from '../lib/banco';
+import { abrirDirectBanco, buscarPerfisBancoResultado, marcarLidasDirectBanco } from '../lib/banco';
+import TextoComMencoes, { abrirPerfil } from './TextoComMencoes';
 import { descrever } from '../lib/voz';
 
 interface Props {
@@ -90,6 +91,26 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     fimRef.current?.scrollIntoView({ block: 'end' });
   }, [mensagens.length, aberta?.id]);
 
+  // Enquanto a conversa está aberta, relê a cada 15s: mensagem nova
+  // entra, recibo "Lida" atualiza e o que chegou é marcado lido.
+  useEffect(() => {
+    if (!cliente || !aberta) return;
+    const relogio = window.setInterval(() => {
+      void (async () => {
+        const msgs = await cliente.listarMensagens(aberta.id).catch(() => null);
+        if (!msgs) return;
+        setMensagens(msgs);
+        if (msgs.some((m) => m.autorId !== cliente.meuId && !m.lidaEm)) {
+          if (await marcarLidasDirectBanco(aberta.id).catch(() => false)) {
+            const relidas = await cliente.listarMensagens(aberta.id).catch(() => null);
+            if (relidas) setMensagens(relidas);
+          }
+        }
+      })();
+    }, 15000);
+    return () => window.clearInterval(relogio);
+  }, [cliente, aberta]);
+
   const abrirConversa = async (conversa: ConversaDirect) => {
     if (!cliente) return;
     setErro(null);
@@ -99,6 +120,12 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
     try {
       const msgs = await cliente.listarMensagens(conversa.id);
       setMensagens(msgs);
+      // Recibo de leitura: abrir a conversa grava lida_em no banco
+      // e relê, para o outro lado ver "Lida" de verdade.
+      if (msgs.some((m) => m.autorId !== cliente.meuId && !m.lidaEm)) {
+        const marcou = await marcarLidasDirectBanco(conversa.id).catch(() => false);
+        if (marcou) setMensagens(await cliente.listarMensagens(conversa.id).catch(() => msgs));
+      }
     } catch {
       if (!mesmaConversa) setMensagens([]);
       setErro('Não foi possível concluir agora. Tente novamente.');
@@ -238,7 +265,12 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
             ← Conversas
           </button>
           <div style={{ flex: '1 1 160px', minWidth: 0 }}>
-            <h2 style={{ overflowWrap: 'break-word' }}>{aberta.outraPessoa.nome}</h2>
+            <h2 style={{ overflowWrap: 'break-word' }}>
+              <button type="button" onClick={() => abrirPerfil(aberta.outraPessoa.id)} aria-label={`Abrir perfil de ${aberta.outraPessoa.nome}`}
+                style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>
+                {aberta.outraPessoa.nome}
+              </button>
+            </h2>
             {aberta.outraPessoa.usuario && <p className="card-sub">{aberta.outraPessoa.usuario}</p>}
           </div>
           <button type="button" className="btn secundario" style={{ minHeight: 52 }} onClick={ouvirConversa}>
@@ -278,10 +310,13 @@ export default function Direct({ pessoaInicial, config, onDenunciar, onIrPerfil 
                   overflowWrap: 'break-word',
                 }}
               >
-                <p>{m.texto}</p>
+                <p><TextoComMencoes texto={m.texto} /></p>
                 <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: 4 }}>
                   {minha ? 'Você' : aberta.outraPessoa.nome} ·{' '}
                   {new Date(m.criadoEm).toLocaleString('pt-BR')}
+                  {minha && (m.lidaEm
+                    ? ` · ✓✓ Lida às ${new Date(m.lidaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+                    : ' · ✓ Enviada')}
                 </p>
                 {!minha && (
                   <button

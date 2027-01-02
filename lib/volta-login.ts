@@ -130,7 +130,7 @@ export function decidirVoltaLogin(e: EntradaVoltaLogin): DecisaoVoltaLogin {
   if (e.ehAdmin) {
     return {
       destino: 'admin',
-      aviso: 'Administrador confirmado. Área Admin aberta. ✓',
+      aviso: 'Administrador confirmado: perfil @leandro e Área Admin abertos neste login. ✓',
       limparSessao: false,
     };
   }
